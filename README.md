@@ -7,10 +7,10 @@
 ## Features
 
 - 多格式入库：`data/` 下 PDF / TXT / MD 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）
-- 向量检索：LangChain + Chroma + 本地 HuggingFace embedding
-- Web 演示：FastAPI + SSE（`sources` → `token` → `done`），回答可溯源到原文片段
-- 评测脚本：`eval/run_baseline.py`，结果写入 `eval/runs/*.jsonl`
-- 表格窄路径：对「原材料」相关的同比 / 金额问法，从 PDF 表格抽取数值后计算或直接回报
+- 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）
+- Web 演示：FastAPI + SSE（`sources` → `token` → `done`），回答可溯源到原文片段；无命中统一拒答
+- 评测：`eval/run_baseline.py`（问答）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf 金标页召回对比）
+- 表格窄路径：对成本构成表若干行（原材料 / 人工工资 / 折旧 / 能源）的同比或金额问法，从 PDF 抽数后计算或直接回报
 
 ## Stack
 
@@ -60,6 +60,8 @@ FINRAG_MAX_DISTANCE=12
 FINRAG_EMBEDDING_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
 HF_ENDPOINT=https://hf-mirror.com
 FINRAG_REBUILD_INDEX=1
+FINRAG_RETRIEVE_MODE=rrf
+FINRAG_RRF_K=60
 ```
 
 更换切块规则、embedding 模型，或怀疑索引过期时：设置 `FINRAG_REBUILD_INDEX=1` 后重新提问 / 跑评测，或删除项目下的 `chroma_db/` 后重建。
@@ -85,17 +87,19 @@ python cli_demo.py
 ```powershell
 python eval/run_baseline.py
 python eval/run_baseline.py --types numeric
+python eval/run_retrieval_ablation.py
 ```
 
-报告输出到 `eval/runs/<timestamp>.jsonl`。
+问答报告：`eval/runs/<timestamp>.jsonl`。检索消融：`eval/runs/retrieval_ablation_*.json`。
 
 ### Table path smoke test
 
+对点名上述成本行、且含「同比 / 增长」或「成本 / 金额 / 多少」的问句，`pipeline` 会走 `table_calc`：同比题用两年金额计算增长率；金额题返回表内 2025 年数值（单位：千元）。该路由为演示范围，不是通用表格引擎。
+
 ```powershell
 python table_yoy_demo.py
+python table_yoy_demo.py 人工工资
 ```
-
-对含「原材料」且含「同比 / 增长」或「成本 / 金额 / 多少」的问句，`pipeline` 会走 `table_calc`：同比题用两年金额计算增长率；金额题返回表内 2025 年数值（单位：千元）。该路由为演示范围，不是通用表格引擎。
 
 ### Sample documents
 

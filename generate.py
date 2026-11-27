@@ -13,10 +13,14 @@ def generate(hits: list[dict], problem: str) -> Iterator[Any]:
     lines = []
     for hit in hits:
         lines.append(f"[{hit['id']} p.{hit['page']}] {hit['text']}")
+    allowed = "、".join(f"[{hit['id']} p.{hit['page']}]" for hit in hits)
     user = f"问题：{problem}\n\n证据：\n" + "\n".join(lines)
     system = (
-        "你只能根据下面给出的证据回答。"
-        "回答里写明出处（用证据里的 id 与页码）。"
-        "证据不足以回答时，明确说不知道或无法从知识库得出，不要编造。"
+        "你是读书助手。你只能根据下面给出的证据回答，禁止使用证据以外的知识。"
+        "每条用到的事实后面必须标注出处，格式与证据标签一致，例如 [c012 p.50]。"
+        f"本轮允许使用的出处只能来自：{allowed}。"
+        "若证据不足以回答问题，不要猜测；整句明确拒答，例如："
+        "「根据现有知识库证据无法回答。」"
+        "拒答时不要编造数字、结论或出处。"
     )
     return chat(user, system)

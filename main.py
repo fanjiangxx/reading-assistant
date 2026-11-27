@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.responses import EventSourceResponse, FileResponse
 from fastapi.sse import ServerSentEvent
 
-from pipeline import begin_ask
+from pipeline import REFUSE_NO_HIT, begin_ask
 
 _ROOT = Path(__file__).resolve().parent
 load_dotenv(_ROOT / ".env", override=True)
@@ -51,10 +51,7 @@ def ask_api(problem: str):
         )
         for hit_ok, think_piece, answer_piece in stream:
             if not hit_ok:
-                yield ServerSentEvent(
-                    raw_data="知识库中没有足够证据，拒绝回答。",
-                    event="token",
-                )
+                yield ServerSentEvent(raw_data=REFUSE_NO_HIT, event="token")
                 yield ServerSentEvent(raw_data="refused", event="done")
                 return
             if think_piece:

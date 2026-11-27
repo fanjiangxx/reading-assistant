@@ -12,7 +12,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from pipeline import ask
+from pipeline import REFUSE_NO_HIT, ask
 
 load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ def run_cli() -> None:
 
     for hit_ok, think_piece, answer_piece in ask(problem):
         if not hit_ok:
-            print("知识库中没有足够证据，拒绝回答。")
+            print(REFUSE_NO_HIT)
             break
 
         if think_piece:
