@@ -74,7 +74,7 @@ FINRAG_RRF_K=60
 python main.py
 ```
 
-打开 <http://127.0.0.1:8000> 。首次提问会加载本地 embedding 模型并可能写入 `chroma_db/`。
+打开 <http://127.0.0.1:8001/> 。首次提问会加载本地 embedding 模型并可能写入 `chroma_db/`。
 
 同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。点「新会话」清空上下文。进程重启后内存会话会丢，属预期。
 
@@ -92,7 +92,8 @@ python eval/run_baseline.py --types numeric
 python eval/run_retrieval_ablation.py
 ```
 
-问答报告：`eval/runs/<timestamp>.jsonl`。检索消融：`eval/runs/retrieval_ablation_*.json`。
+问答报告：`eval/runs/<timestamp>.jsonl`。检索消融：`eval/runs/retrieval_ablation_*.json`。  
+Failure analysis from eval/demos: [`eval/badcases.md`](eval/badcases.md).
 
 ### Table path smoke test
 
