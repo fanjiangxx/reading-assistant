@@ -3,16 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
   <title>读书助手</title>
   <style>
     :root {
       color-scheme: light;
       --ink: #1c1915;
       --muted: #5c564c;
-      --paper: #f4efe6;
-      --card: #fffdf8;
-      --line: #e2d9cc;
-      --mark: #8c3b2a;
+      --paper: #f3efe6;
+      --card: #fffaf3;
+      --line: #ddd4c4;
+      --mark: #5c4033;
     }
     * { box-sizing: border-box; }
     body {
@@ -43,10 +45,15 @@
       gap: 20px;
       padding: 16px 32px 40px;
     }
-    form {
+    .toolbar {
       display: flex;
       gap: 8px;
       margin-bottom: 16px;
+    }
+    form {
+      display: flex;
+      gap: 8px;
+      flex: 1;
     }
     input {
       flex: 1;
@@ -66,19 +73,39 @@
       font: 15px/1 "Segoe UI", sans-serif;
       cursor: pointer;
     }
+    button.secondary {
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
     button:disabled { opacity: 0.6; cursor: wait; }
-    #answer, #sources {
+    #thread, #sources {
       background: var(--card);
       border: 1px solid var(--line);
       border-radius: 12px;
       min-height: 420px;
       padding: 18px 20px;
     }
-    #answer {
-      white-space: pre-wrap;
+    #thread {
       font-family: "Segoe UI", sans-serif;
       font-size: 16px;
       line-height: 1.65;
+    }
+    .turn {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      background: #fff;
+    }
+    .turn .role {
+      font-size: 12px;
+      color: var(--mark);
+      margin-bottom: 4px;
+      font-weight: 650;
+    }
+    .turn .body {
+      white-space: pre-wrap;
     }
     h2 {
       margin: 0 0 12px;
@@ -110,21 +137,26 @@
     @media (max-width: 800px) {
       main { grid-template-columns: 1fr; padding: 12px; }
       header { padding: 20px 12px 0; }
+      .toolbar { flex-direction: column; }
     }
   </style>
 </head>
 <body>
   <header>
     <h1>读书助手</h1>
-    <p>现在读的是第一本书。回答写在左边，用到的原文页码在右边。点一条可以展开正文。</p>
+    <p>就这本书连续提问；右侧「新会话」可清空对话记忆。回答在左边，用到的原文页码在右边。</p>
   </header>
   <main>
     <section>
-      <form id="ask-form">
-        <input id="problem" name="problem" placeholder="就这本书提一个问题" autocomplete="off" />
-        <button id="go" type="submit">提问</button>
-      </form>
-      <div id="answer" class="empty">回答会出现在这里。</div>
+      <div class="toolbar">
+        <form id="ask-form">
+          <input id="problem" name="problem" placeholder="就这本书提一个问题" autocomplete="off" />
+          <button id="go" type="submit">提问</button>
+        </form>
+        <button id="new-session" class="secondary" type="button">新会话</button>
+      </div>
+      <h2 style="margin:0 0 8px;font-family:'Segoe UI',sans-serif;font-size:16px;">对话记录</h2>
+      <div id="thread"><p class="empty">对话会出现在这里。</p></div>
     </section>
     <aside id="sources">
       <h2>原文</h2>
@@ -134,10 +166,49 @@
   <script>
     const form = document.querySelector("#ask-form");
     const input = document.querySelector("#problem");
-    const answer = document.querySelector("#answer");
+    const thread = document.querySelector("#thread");
     const sources = document.querySelector("#sources");
     const button = document.querySelector("#go");
+    const newSessionBtn = document.querySelector("#new-session");
     let current = null;
+    const SESSION_KEY = "finrag_session_id";
+
+    function getSessionId() {
+      let id = localStorage.getItem(SESSION_KEY);
+      if (!id) {
+        id = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
+        localStorage.setItem(SESSION_KEY, id);
+      }
+      return id;
+    }
+
+    function resetThread() {
+      thread.innerHTML = "";
+      const p = document.createElement("p");
+      p.className = "empty";
+      p.textContent = "对话会出现在这里。";
+      thread.appendChild(p);
+    }
+
+    function ensureThreadReady() {
+      const empty = thread.querySelector(".empty");
+      if (empty) empty.remove();
+    }
+
+    function addTurn(roleLabel, text) {
+      ensureThreadReady();
+      const box = document.createElement("div");
+      box.className = "turn";
+      const role = document.createElement("div");
+      role.className = "role";
+      role.textContent = roleLabel;
+      const body = document.createElement("div");
+      body.className = "body";
+      body.textContent = text;
+      box.append(role, body);
+      thread.appendChild(box);
+      return body;
+    }
 
     function renderHits(hits) {
       sources.innerHTML = "<h2>原文</h2>";
@@ -162,26 +233,55 @@
       });
     }
 
+    newSessionBtn.addEventListener("click", async () => {
+      if (current) {
+        current.close();
+        current = null;
+      }
+      const oldId = getSessionId();
+      try {
+        await fetch("/session/clear?session_id=" + encodeURIComponent(oldId), {
+          method: "POST",
+        });
+      } catch (_) {}
+      localStorage.setItem(
+        SESSION_KEY,
+        (crypto.randomUUID && crypto.randomUUID()) || String(Date.now())
+      );
+      resetThread();
+      sources.innerHTML = "<h2>原文</h2><p class='empty'>检索到的段落会列在这里。</p>";
+      button.disabled = false;
+      input.focus();
+    });
+
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const problem = input.value.trim();
       if (!problem || button.disabled) return;
       if (current) current.close();
-      answer.textContent = "";
-      answer.classList.remove("empty");
+
+      addTurn("你", problem);
+      const answerBody = addTurn("助手", "");
       sources.innerHTML = "<h2>原文</h2><p class='empty'>正在查找原文…</p>";
       button.disabled = true;
-      current = new EventSource("/ask?problem=" + encodeURIComponent(problem));
+      input.value = "";
+
+      const sid = getSessionId();
+      const url =
+        "/ask?problem=" +
+        encodeURIComponent(problem) +
+        "&session_id=" +
+        encodeURIComponent(sid);
+      current = new EventSource(url);
       current.addEventListener("sources", (message) => {
         renderHits(JSON.parse(message.data));
       });
       current.addEventListener("token", (message) => {
-        // FastAPI 对字符串 data 会 JSON 编码，先去掉一层引号
         let piece = message.data;
         try {
           piece = JSON.parse(message.data);
         } catch (_) {}
-        answer.textContent += piece;
+        answerBody.textContent += piece;
       });
       function finish() {
         button.disabled = false;

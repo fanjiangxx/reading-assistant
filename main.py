@@ -7,37 +7,77 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
-from fastapi.responses import EventSourceResponse, FileResponse
+from fastapi.responses import EventSourceResponse, HTMLResponse, JSONResponse
 from fastapi.sse import ServerSentEvent
 
 from pipeline import REFUSE_NO_HIT, begin_ask
+from session_store import append, clear, get
 
 _ROOT = Path(__file__).resolve().parent
 load_dotenv(_ROOT / ".env", override=True)
 logger = logging.getLogger(__name__)
 app = FastAPI()
 
+# 启动时读一次；每次请求再读盘，避免改 HTML 后还像旧页。
+_HTML_PATH = _ROOT / "static" / "index.html"
+
+
+def _load_home_html() -> str:
+    return _HTML_PATH.read_text(encoding="utf-8")
+
 
 @app.get("/")
 def home():
-    """读书页：提问、回答、右侧原文。"""
-    return FileResponse(_ROOT / "static" / "index.html")
+    """读书页：每次从磁盘读 HTML，并禁止缓存。"""
+    html = _load_home_html()
+    return HTMLResponse(
+        content=html,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
+
+
+@app.get("/version")
+def version():
+    """打开这个地址可确认是否连上新后端。"""
+    text = _load_home_html()
+    return JSONResponse(
+        {
+            "multi_turn": True,
+            "has_new_session_button": "新会话" in text,
+            "project_root": str(_ROOT),
+            "html_path": str(_HTML_PATH),
+        }
+    )
+
+
+@app.post("/session/clear")
+def session_clear(session_id: str = ""):
+    """清空多轮会话（前端「新会话」）。"""
+    clear(session_id)
+    return JSONResponse({"ok": True})
 
 
 @app.get("/ask", response_class=EventSourceResponse)
-def ask_api(problem: str):
-    """先发 event=sources（页码和原文），再发 event=token（回答增量）。"""
+def ask_api(problem: str, session_id: str = ""):
+    """先发 event=sources，再发 event=token。session_id 非空则多轮。"""
     text = (problem or "").strip()
+    sid = (session_id or "").strip()
     if not text:
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
         return
 
+    history = get(sid) if sid else []
     shown_think_title = False
     shown_answer_title = False
     last_was_think = False
+    answer_parts: list[str] = []
     try:
-        hits, stream = begin_ask(text)
+        hits, stream = begin_ask(text, history=history)
         yield ServerSentEvent(
             event="sources",
             data=[
@@ -52,6 +92,10 @@ def ask_api(problem: str):
         for hit_ok, think_piece, answer_piece in stream:
             if not hit_ok:
                 yield ServerSentEvent(raw_data=REFUSE_NO_HIT, event="token")
+                answer_parts.append(REFUSE_NO_HIT)
+                if sid:
+                    append(sid, "user", text)
+                    append(sid, "assistant", REFUSE_NO_HIT)
                 yield ServerSentEvent(raw_data="refused", event="done")
                 return
             if think_piece:
@@ -67,7 +111,11 @@ def ask_api(problem: str):
                     yield ServerSentEvent(raw_data="回答:\n", event="token")
                     shown_answer_title = True
                 yield ServerSentEvent(raw_data=answer_piece, event="token")
+                answer_parts.append(answer_piece)
                 last_was_think = False
+        if sid:
+            append(sid, "user", text)
+            append(sid, "assistant", "".join(answer_parts) or REFUSE_NO_HIT)
         yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("网页问答失败")
@@ -82,4 +130,6 @@ if __name__ == "__main__":
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    port = 8001
+    print(f"读书助手启动 → http://127.0.0.1:{port}/")
+    uvicorn.run(app, host="127.0.0.1", port=port)
