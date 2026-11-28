@@ -8,7 +8,8 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 data/*.pdf
-data/uploads/
+data/uploads/*
+!data/uploads/
 !data/uploads/.gitkeep
 chroma_db/
 eval/chroma_db/

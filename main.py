@@ -11,6 +11,7 @@ from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import EventSourceResponse, HTMLResponse, JSONResponse
 from fastapi.sse import ServerSentEvent
 
+from ingest_pdf import list_data_files
 from pipeline import REFUSE_NO_HIT, begin_ask
 from reindex import rebuild_all
 from session_store import append, clear, get
@@ -65,6 +66,31 @@ def session_clear(session_id: str = ""):
     """清空多轮会话（前端「新会话」）。"""
     clear(session_id)
     return JSONResponse({"ok": True})
+
+
+@app.get("/library")
+def library():
+    """侧栏书库：列出 data/（含 uploads）下已支持文档。"""
+    data_root = _ROOT / "data"
+    books = []
+    for path in list_data_files(data_root):
+        try:
+            rel = path.relative_to(data_root).as_posix()
+        except ValueError:
+            rel = path.name
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = 0
+        books.append(
+            {
+                "name": path.name,
+                "path_rel": rel,
+                "suffix": path.suffix.lower(),
+                "size": size,
+            }
+        )
+    return JSONResponse({"ok": True, "books": books})
 
 
 def _safe_filename(name: str) -> str:
