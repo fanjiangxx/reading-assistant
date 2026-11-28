@@ -124,12 +124,16 @@ def ask_api(problem: str, session_id: str = ""):
 
 
 if __name__ == "__main__":
+    import os
+
     import uvicorn
 
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    port = 8001
-    print(f"读书助手启动 → http://127.0.0.1:{port}/")
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    # 本机默认只绑回环；Compose 里设 FINRAG_HOST=0.0.0.0 才能从宿主机访问。
+    host = (os.getenv("FINRAG_HOST") or "127.0.0.1").strip() or "127.0.0.1"
+    port = int((os.getenv("FINRAG_PORT") or "8001").strip() or "8001")
+    print(f"读书助手启动 → http://{host}:{port}/")
+    uvicorn.run(app, host=host, port=port)

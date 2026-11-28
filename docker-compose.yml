@@ -1,0 +1,23 @@
+# Minimal compose: one API service. Put secrets in .env (see env.example).
+# Host needs Docker Desktop. PDF stays on the host under ./data (gitignored).
+services:
+  api:
+    build: .
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      FINRAG_HOST: "0.0.0.0"
+      FINRAG_PORT: "8001"
+      # Reuse the host HuggingFace cache so first ask does not re-download the embedding model.
+      HF_HOME: /cache/huggingface
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+    volumes:
+      - ./data:/app/data:ro
+      - chroma_data:/app/chroma_db
+      - ${USERPROFILE}/.cache/huggingface:/cache/huggingface
+    restart: unless-stopped
+
+volumes:
+  chroma_data:

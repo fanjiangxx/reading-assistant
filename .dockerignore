@@ -1,0 +1,15 @@
+.venv
+.git
+.idea
+.agents
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.mypy_cache
+.env
+chroma_db
+eval/chroma_db
+*.log
+data/*.pdf
+临时.py

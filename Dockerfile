@@ -1,0 +1,37 @@
+# Minimal runtime for the reading-assistant API (local demo, not production hardening).
+FROM python:3.13-slim-bookworm
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install deps before copying app code so rebuilds stay faster when only .py changes.
+COPY pyproject.toml README.md ./
+# CPU torch first: default PyPI torch pulls multi-GB CUDA wheels and can fail in slim images.
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir \
+        torch \
+        --index-url https://download.pytorch.org/whl/cpu \
+    && pip install --no-cache-dir \
+        "fastapi[standard]>=0.142.2" \
+        "langchain-chroma>=1.1.0" \
+        "langchain-core>=1.6.7" \
+        "langchain-huggingface>=1.2.2" \
+        "openai>=3.24.0" \
+        "pymupdf>=1.28.2" \
+        "python-dotenv>=1.2.4" \
+        "rank-bm25>=0.2.2" \
+        "sentence-transformers>=3.0.0"
+
+COPY . .
+
+ENV FINRAG_HOST=0.0.0.0
+ENV FINRAG_PORT=8001
+ENV PYTHONUNBUFFERED=1
+ENV HF_HOME=/cache/huggingface
+
+EXPOSE 8001
+
+CMD ["python", "main.py"]

@@ -18,7 +18,7 @@ Python 3.13+ · FastAPI · LangChain · Chroma · PyMuPDF · OpenAI-compatible L
 
 ## Requirements
 
-- Python `>=3.13`
+- Python `>=3.13`（本机 venv 路径）或 **Docker Desktop**（Compose 路径）
 - LLM API Key（DeepSeek 或兼容 OpenAI Chat Completions 的服务）
 - 可选：将年报 PDF 放到 `data/2025年美的财务报告.pdf`（该路径已加入 `.gitignore`）
 
@@ -68,7 +68,7 @@ FINRAG_RRF_K=60
 
 ## Usage
 
-### Web
+### Web（本机）
 
 ```powershell
 python main.py
@@ -77,6 +77,19 @@ python main.py
 打开 <http://127.0.0.1:8001/> 。首次提问会加载本地 embedding 模型并可能写入 `chroma_db/`。
 
 同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。点「新会话」清空上下文。进程重启后内存会话会丢，属预期。
+
+### Docker Compose（推荐演示「能一键起」）
+
+先装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，保证 `.env` 已填密钥，`data/` 里有年报 PDF（或至少有样例 TXT/MD）。
+
+```powershell
+docker compose up --build
+```
+
+浏览器打开 <http://127.0.0.1:8001/> ，问一题；右侧应出现原文页码。  
+`chroma_db` 与 HuggingFace 模型缓存在 named volume 里，重建容器不丢索引/缓存。停服务：`Ctrl+C` 或另开终端 `docker compose down`。
+
+首次构建会装 PyTorch / sentence-transformers，体积与耗时都偏大，属本地 embedding 演示的代价。
 
 ### CLI
 
@@ -119,10 +132,11 @@ python table_yoy_demo.py 人工工资
 | `pipeline.py` | 问答编排（含表格路由） |
 | `main.py` / `static/` | Web 入口与前端 |
 | `eval/` | 题集、runner、历史跑次 |
+| `Dockerfile` / `docker-compose.yml` | 最小容器启动（单 api 服务） |
 
 ## Limitations
 
-当前版本不包含：文档上传 UI、混合检索、重排序、通用表格解析、账号体系、业务数据库、以及生产级部署配置。
+当前版本不包含：文档上传 UI、重排序、通用表格解析、账号体系、业务数据库、以及生产级多副本/鉴权部署。混合检索（向量 + BM25 + RRF）已包含；Compose 仅为单机演示，不是云上生产方案。
 
 ## License
 
