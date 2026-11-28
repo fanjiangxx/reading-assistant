@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import EventSourceResponse, HTMLResponse, JSONResponse
 from fastapi.sse import ServerSentEvent
 
 from pipeline import REFUSE_NO_HIT, begin_ask
+from reindex import rebuild_all
 from session_store import append, clear, get
 
 _ROOT = Path(__file__).resolve().parent
@@ -20,6 +22,10 @@ app = FastAPI()
 
 # 启动时读一次；每次请求再读盘，避免改 HTML 后还像旧页。
 _HTML_PATH = _ROOT / "static" / "index.html"
+_UPLOAD_DIR = _ROOT / "data" / "uploads"
+_ALLOWED_UPLOAD = {".pdf", ".txt", ".md", ".markdown", ".epub"}
+_DEFERRED_UPLOAD = {".mobi", ".azw", ".azw3"}
+_SAFE_NAME = re.compile(r"[^\w.\u4e00-\u9fff\-]+", re.UNICODE)
 
 
 def _load_home_html() -> str:
@@ -59,6 +65,60 @@ def session_clear(session_id: str = ""):
     """清空多轮会话（前端「新会话」）。"""
     clear(session_id)
     return JSONResponse({"ok": True})
+
+
+def _safe_filename(name: str) -> str:
+    base = Path(name or "book").name
+    cleaned = _SAFE_NAME.sub("_", base).strip("._") or "book"
+    return cleaned[:180]
+
+
+@app.post("/upload")
+async def upload_book(file: UploadFile = File(...)):
+    """导入一本书到 data/uploads/，并重建索引。"""
+    raw_name = file.filename or ""
+    suffix = Path(raw_name).suffix.lower()
+    if suffix in _DEFERRED_UPLOAD:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "本版暂不支持 MOBI/AZW3。行程已排后续支持；请先用 PDF、TXT、MD 或 EPUB。",
+            },
+            status_code=400,
+        )
+    if suffix not in _ALLOWED_UPLOAD:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": f"不支持的格式 {suffix or '(无后缀)'}。请上传 PDF / TXT / MD / EPUB。",
+            },
+            status_code=400,
+        )
+    _UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    dest_name = _safe_filename(raw_name)
+    if not dest_name.lower().endswith(suffix):
+        dest_name = dest_name + suffix
+    dest = _UPLOAD_DIR / dest_name
+    try:
+        data = await file.read()
+        if not data:
+            return JSONResponse({"ok": False, "error": "文件是空的。"}, status_code=400)
+        dest.write_bytes(data)
+        info = rebuild_all()
+    except Exception as exc:
+        logger.exception("上传或重建索引失败")
+        return JSONResponse(
+            {"ok": False, "error": f"导入失败：{exc}"},
+            status_code=500,
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "filename": dest_name,
+            "chunks": info["chunks"],
+            "docs": info["docs"],
+        }
+    )
 
 
 @app.get("/ask", response_class=EventSourceResponse)

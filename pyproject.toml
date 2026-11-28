@@ -3,6 +3,8 @@ name = "finrag-min-hand"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+    "beautifulsoup4>=4.12.0",
+    "ebooklib>=0.18",
     "fastapi[standard]>=0.142.2",
     "langchain-chroma>=1.1.0",
     "langchain-core>=1.6.7",

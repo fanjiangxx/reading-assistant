@@ -1,12 +1,13 @@
 # Reading Assistant（读书助手）
 
-面向本地文档的检索增强问答（RAG）演示项目：将 PDF / TXT / Markdown 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
+面向本地文档的检索增强问答（RAG）演示项目：将 PDF / TXT / Markdown / EPUB 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
 
-当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。固定评测集基线结果为 **18/34**（见 `eval/runs/`）。
+当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集基线结果为 **18/34**（见 `eval/runs/`）。
 
 ## Features
 
-- 多格式入库：`data/` 下 PDF / TXT / MD 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）
+- 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号
+- 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后重建向量库与 BM25；**本版不支持 MOBI/AZW3**（行程后续）
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）
 - Web 演示：FastAPI + SSE（`sources` → `token` → `done`），回答可溯源到原文片段；无命中统一拒答
 - 评测：`eval/run_baseline.py`（问答）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf 金标页召回对比）
@@ -75,6 +76,8 @@ python main.py
 ```
 
 打开 <http://127.0.0.1:8001/> 。首次提问会加载本地 embedding 模型并可能写入 `chroma_db/`。
+
+顶栏可「导入书籍」（PDF / TXT / MD / EPUB）。上传成功后索引会重建，可立刻就新书提问。大文件在 `data/uploads/`（已 gitignore）。若选 MOBI/AZW3，页面会明确提示本版暂不支持。
 
 同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。点「新会话」清空上下文。进程重启后内存会话会丢，属预期。
 
