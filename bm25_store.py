@@ -38,18 +38,17 @@ def ensure_bm25(chunks: list[dict], rebuild: bool = False) -> None:
     _bm25 = BM25Okapi(_tokenized) if _tokenized else None
 
 
-def search_bm25(query: str, k: int = 5) -> list[dict]:
-    """返回 BM25 分最高的 k 条；每项含 id/doc_id/page/text/bm25_score。"""
-    if _bm25 is None or not _chunks:
-        return []
-    scores = _bm25.get_scores(tokenize(query))
-    # 取 top-k 下标
+def _hits_from_scores(
+    chunks: list[dict],
+    scores: Any,
+    k: int,
+) -> list[dict]:
     ranked = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:k]
     hits: list[dict] = []
     for i in ranked:
         if scores[i] <= 0:
             continue
-        c = _chunks[i]
+        c = chunks[i]
         hits.append(
             {
                 "id": c["id"],
@@ -60,6 +59,28 @@ def search_bm25(query: str, k: int = 5) -> list[dict]:
             }
         )
     return hits
+
+
+def search_bm25(query: str, k: int = 5, doc_id: str | None = None) -> list[dict]:
+    """返回 BM25 分最高的 k 条；每项含 id/doc_id/page/text/bm25_score。
+
+    doc_id 非空时只在该文档切块子集上临时打分，不改动进程内全库 BM25 缓存。
+    """
+    if doc_id:
+        if not _chunks:
+            return []
+        scoped = [c for c in _chunks if c.get("doc_id") == doc_id]
+        if not scoped:
+            return []
+        tokenized = [tokenize(c.get("text") or "") for c in scoped]
+        bm25 = BM25Okapi(tokenized) if tokenized else None
+        if bm25 is None:
+            return []
+        return _hits_from_scores(scoped, bm25.get_scores(tokenize(query)), k)
+
+    if _bm25 is None or not _chunks:
+        return []
+    return _hits_from_scores(_chunks, _bm25.get_scores(tokenize(query)), k)
 
 
 def reset_bm25() -> None:

@@ -64,18 +64,23 @@ def _stream(
             yield True, "", answer_piece
 
 
-def run_once(problem: str, history: list[dict] | None = None) -> dict:
+def run_once(
+    problem: str,
+    history: list[dict] | None = None,
+    doc_id: str | None = None,
+) -> dict:
     """一次问答：hit_ok / answer / hits 同源。
 
     评测归因用这个，不要先 ask 再另调一次 retrieve。
     成本构成表演示题走抽表/计算；其它题仍是 retrieve + generate。
+    doc_id 非空则只检索该书（评测默认不传=全库）。
     返回键：hit_ok (bool)、answer (str)、hits (list)。
     """
     if is_cost_table_question(problem):
         hits, answer = cost_table_answer(problem)
         return {"hit_ok": True, "answer": answer, "hits": hits}
 
-    hits = retrieve(_retrieve_query(problem, history))
+    hits = retrieve(_retrieve_query(problem, history), doc_id=doc_id)
     if not hits:
         return {"hit_ok": False, "answer": REFUSE_NO_HIT, "hits": []}
     parts: list[str] = []
@@ -88,27 +93,30 @@ def run_once(problem: str, history: list[dict] | None = None) -> dict:
 def begin_ask(
     problem: str,
     history: list[dict] | None = None,
+    doc_id: str | None = None,
 ) -> tuple[list[dict], Iterator[tuple[bool, str, str]]]:
     """返回命中和同一轮的流。网页要用命中画原文，不要再取第二次。
 
     成本构成表题：hits 来自表格证据句，stream 直接吐抽表/计算回答。
     其它问题：仍 retrieve 一次，再 generate 流式。
+    doc_id 非空则只检索该书。
     """
     if is_cost_table_question(problem):
         hits, answer = cost_table_answer(problem)
         return hits, _stream_fixed_answer(answer)
 
-    hits = retrieve(_retrieve_query(problem, history))
+    hits = retrieve(_retrieve_query(problem, history), doc_id=doc_id)
     return hits, _stream(hits, problem, history=history)
 
 
 def ask(
     problem: str,
     history: list[dict] | None = None,
+    doc_id: str | None = None,
 ) -> Iterator[tuple[bool, str, str]]:
     """流式问答。每一圈是 (hit_ok, think_piece, answer_piece)。
 
     hit_ok 为假时只交出一圈空片段，调用方应拒答且不再调模型。
     """
-    _hits, stream = begin_ask(problem, history=history)
+    _hits, stream = begin_ask(problem, history=history, doc_id=doc_id)
     yield from stream

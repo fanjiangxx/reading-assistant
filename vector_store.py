@@ -71,16 +71,20 @@ def ensure_indexed(chunks: list[dict], rebuild: bool | None = None) -> None:
     store.add_documents(documents=documents, ids=ids)
 
 
-def search(query: str, k: int = 5) -> list[dict]:
+def search(query: str, k: int = 5, doc_id: str | None = None) -> list[dict]:
     """返回带 distance 的命中。Chroma 距离越小越相似。
 
+    doc_id 非空时只在该文档的切块里搜（metadata 过滤）。
     FINRAG_MAX_DISTANCE：超过该距离的命中丢弃（本项目约定）。
     本库实测：相关问句 top 距离常在约 4～9；明显乱问可到 15+。
     默认 12：挡住明显不相关，不挡同域跨公司题（拒答仍靠题型与提示词）。
     """
     raw = (os.environ.get("FINRAG_MAX_DISTANCE") or "12").strip()
     max_distance = float(raw)
-    pairs = _get_store().similarity_search_with_score(query, k=k)
+    kwargs: dict = {"k": k}
+    if doc_id:
+        kwargs["filter"] = {"doc_id": doc_id}
+    pairs = _get_store().similarity_search_with_score(query, **kwargs)
     hits = []
     for doc, distance in pairs:
         if distance > max_distance:

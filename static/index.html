@@ -524,7 +524,7 @@
     <div class="workspace">
       <header class="workspace-top">
         <div class="current-book">
-          <div class="label">当前选中</div>
+          <div class="label">当前选中（提问只检索这本书；未选则全库）</div>
           <div class="title" id="current-book-title">尚未选择</div>
         </div>
         <button type="button" class="btn secondary" id="open-import-top">导入</button>
@@ -1057,11 +1057,14 @@
       input.value = "";
 
       const sid = getSessionId();
-      const url =
+      let url =
         "/ask?problem=" +
         encodeURIComponent(problem) +
         "&session_id=" +
         encodeURIComponent(sid);
+      if (selectedBook) {
+        url += "&doc_id=" + encodeURIComponent(selectedBook);
+      }
       current = new EventSource(url);
       current.addEventListener("sources", (message) => {
         renderHits(JSON.parse(message.data));
