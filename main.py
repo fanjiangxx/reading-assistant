@@ -148,14 +148,21 @@ async def upload_book(file: UploadFile = File(...)):
 
 
 @app.get("/ask", response_class=EventSourceResponse)
-def ask_api(problem: str, session_id: str = "", doc_id: str = ""):
+def ask_api(
+    problem: str,
+    session_id: str = "",
+    doc_id: str = "",
+    passage: str = "",
+):
     """先发 event=sources，再发 event=token。session_id 非空则多轮。
 
     doc_id 非空则只检索该书（与侧栏书名 / chunk.doc_id 一致）；空=全库。
+    passage 非空则带上阅读区框选原文（P2）。
     """
     text = (problem or "").strip()
     sid = (session_id or "").strip()
     scope = (doc_id or "").strip() or None
+    focus = (passage or "").strip() or None
     if not text:
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
@@ -167,7 +174,9 @@ def ask_api(problem: str, session_id: str = "", doc_id: str = ""):
     last_was_think = False
     answer_parts: list[str] = []
     try:
-        hits, stream = begin_ask(text, history=history, doc_id=scope)
+        hits, stream = begin_ask(
+            text, history=history, doc_id=scope, passage=focus
+        )
         yield ServerSentEvent(
             event="sources",
             data=[

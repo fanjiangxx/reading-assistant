@@ -12,10 +12,12 @@ def generate(
     hits: list[dict],
     problem: str,
     history: list[dict] | None = None,
+    passage: str | None = None,
 ) -> Iterator[Any]:
     """返回模型流。证据行格式为 [id p.页码] 正文。
 
     history: 可选，元素含 role/content（user|assistant），用于多轮追问。
+    passage: 可选，用户在阅读区框选的原文；作为提问焦点写入提示。
     """
     lines = []
     for hit in hits:
@@ -35,8 +37,17 @@ def generate(
         if parts:
             history_block = "最近对话：\n" + "\n".join(parts) + "\n\n"
 
+    passage_block = ""
+    focus = (passage or "").strip()
+    if focus:
+        # 过长选段截断，避免撑爆上下文；仍保留首尾便于对齐
+        if len(focus) > 1200:
+            focus = focus[:900] + "\n…\n" + focus[-200:]
+        passage_block = f"用户框选段落：\n{focus}\n\n"
+
     user = (
         f"{history_block}"
+        f"{passage_block}"
         f"问题：{problem}\n\n"
         f"证据：\n" + "\n".join(lines)
     )
@@ -44,6 +55,8 @@ def generate(
         "你是读书助手。你只能根据下面给出的证据回答，禁止使用证据以外的知识。"
         "若有「最近对话」，用它理解追问里的指代（如「那它」「营业收入呢」），"
         "但事实仍必须来自本轮证据。"
+        "若有「用户框选段落」，那是提问焦点：优先结合证据解释或回答与该段相关的问题，"
+        "不要抛开框选去扯无关章节；框选本身不是可标注的出处标签，出处仍只能用证据里的标签。"
         "每条用到的事实后面必须标注出处，格式与证据标签一致，例如 [c012 p.50]。"
         f"本轮允许使用的出处只能来自：{allowed}。"
         "若证据不足以回答问题，不要猜测；整句明确拒答，例如："

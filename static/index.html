@@ -227,6 +227,38 @@
     }
     .ask-block { flex-shrink: 0; margin-bottom: var(--space-md); }
     #ask-form { display: flex; gap: var(--space-sm); }
+    .passage-chip {
+      display: none;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-sm);
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--mark-soft);
+      font-family: var(--sans);
+      font-size: 12px;
+      color: var(--mark);
+      line-height: 1.4;
+    }
+    .passage-chip.on { display: flex; }
+    .passage-chip .passage-preview {
+      min-width: 0;
+      flex: 1;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    #ask-from-selection:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    #reader-body {
+      user-select: text;
+      cursor: text;
+    }
     #problem {
       flex: 1;
       border: 1px solid var(--line);
@@ -533,6 +565,13 @@
       <div class="workspace-main">
         <section class="panel" id="chat-panel">
           <div class="ask-block">
+            <div class="passage-chip" id="passage-chip">
+              <div>
+                <strong>将带上框选段落</strong>
+                <div class="passage-preview" id="passage-preview"></div>
+              </div>
+              <button type="button" class="btn ghost" id="clear-passage">清除</button>
+            </div>
             <form id="ask-form">
               <input id="problem" name="problem" placeholder="就这本书提一个问题" autocomplete="off" />
               <button class="btn" id="go" type="submit">提问</button>
@@ -546,9 +585,14 @@
         </section>
 
         <section class="panel" id="reader" aria-label="阅读区">
-          <div class="panel-head"><h2>正在读</h2></div>
+          <div class="panel-head">
+            <h2>正在读</h2>
+            <button type="button" class="btn secondary" id="ask-from-selection" disabled>
+              就选中内容提问
+            </button>
+          </div>
           <p class="reader-meta empty" id="reader-meta">尚未打开段落</p>
-          <div class="reader-body empty" id="reader-body">点右侧原文，或回答里的出处，这里会显示对应段落。</div>
+          <div class="reader-body empty" id="reader-body">点右侧原文，或回答里的出处，这里会显示对应段落。打开后可划词，再点「就选中内容提问」。</div>
         </section>
 
         <aside class="panel" id="sources">
@@ -598,10 +642,16 @@
       document.querySelector("#open-import-top"),
     ];
     const closeImportBtn = document.querySelector("#close-import");
+    const askFromSelectionBtn = document.querySelector("#ask-from-selection");
+    const passageChip = document.querySelector("#passage-chip");
+    const passagePreview = document.querySelector("#passage-preview");
+    const clearPassageBtn = document.querySelector("#clear-passage");
 
     let current = null;
     let lastHits = [];
     let selectedBook = "";
+    let pendingPassage = "";
+    let liveSelection = "";
     let queue = [];
     let queueRunning = false;
     let queueSeq = 0;
@@ -635,6 +685,47 @@
         btn.classList.toggle("active", btn.dataset.name === selectedBook);
       });
     }
+
+    function setPendingPassage(text) {
+      pendingPassage = (text || "").trim();
+      if (!pendingPassage) {
+        passageChip.classList.remove("on");
+        passagePreview.textContent = "";
+        return;
+      }
+      passagePreview.textContent = pendingPassage;
+      passageChip.classList.add("on");
+    }
+
+    function selectionInsideReader() {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return "";
+      const text = String(sel.toString() || "").trim();
+      if (!text) return "";
+      const range = sel.getRangeAt(0);
+      const node = range.commonAncestorContainer;
+      const el = node.nodeType === 1 ? node : node.parentElement;
+      if (!el || !readerBody.contains(el)) return "";
+      return text;
+    }
+
+    function refreshSelectionButton() {
+      liveSelection = selectionInsideReader();
+      askFromSelectionBtn.disabled = !liveSelection;
+    }
+
+    document.addEventListener("selectionchange", refreshSelectionButton);
+    askFromSelectionBtn.addEventListener("click", () => {
+      const text = liveSelection || selectionInsideReader();
+      if (!text) return;
+      setPendingPassage(text);
+      if (!input.value.trim()) {
+        input.value = "请解释我选中的这段话";
+      }
+      input.focus();
+      input.select();
+    });
+    clearPassageBtn.addEventListener("click", () => setPendingPassage(""));
 
     async function refreshLibrary(preferName) {
       try {
@@ -1065,6 +1156,14 @@
       if (selectedBook) {
         url += "&doc_id=" + encodeURIComponent(selectedBook);
       }
+      // GET 长度有限：框选过长时截断发送（服务端仍会再截）
+      const passageToSend = pendingPassage
+        ? pendingPassage.slice(0, 800)
+        : "";
+      if (passageToSend) {
+        url += "&passage=" + encodeURIComponent(passageToSend);
+      }
+      setPendingPassage("");
       current = new EventSource(url);
       current.addEventListener("sources", (message) => {
         renderHits(JSON.parse(message.data));
