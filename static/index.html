@@ -255,10 +255,6 @@
       opacity: 0.45;
       cursor: not-allowed;
     }
-    #reader-body {
-      user-select: text;
-      cursor: text;
-    }
     #problem {
       flex: 1;
       border: 1px solid var(--line);
@@ -289,14 +285,40 @@
       font-weight: 650;
       margin: 0 0 var(--space-sm);
     }
-    #reader .reader-body {
+    #reader-body {
       flex: 1;
       min-height: 0;
       overflow: auto;
       overscroll-behavior: contain;
-      white-space: pre-wrap;
       font-size: 17px;
       line-height: 1.75;
+      user-select: text;
+      cursor: text;
+    }
+    #reader-body.empty {
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 14px;
+      white-space: pre-wrap;
+    }
+    .chunk {
+      padding: 10px 8px;
+      margin: 0 0 4px;
+      border-radius: 8px;
+      white-space: pre-wrap;
+      border-left: 3px solid transparent;
+    }
+    .chunk .chunk-label {
+      display: block;
+      font-family: var(--sans);
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+      font-weight: 650;
+    }
+    .chunk.highlight {
+      background: var(--mark-soft);
+      border-left-color: var(--mark);
     }
     .turn {
       border: 1px solid var(--line);
@@ -591,8 +613,8 @@
               就选中内容提问
             </button>
           </div>
-          <p class="reader-meta empty" id="reader-meta">尚未打开段落</p>
-          <div class="reader-body empty" id="reader-body">点右侧原文，或回答里的出处，这里会显示对应段落。打开后可划词，再点「就选中内容提问」。</div>
+          <p class="reader-meta empty" id="reader-meta">请先在左侧选一本书</p>
+          <div class="reader-body empty" id="reader-body">选书后这里会加载连续正文，可往下读、划词提问。提问命中或出处会跳到书中对应位置，而不是只丢一段残片。</div>
         </section>
 
         <aside class="panel" id="sources">
@@ -652,6 +674,8 @@
     let selectedBook = "";
     let pendingPassage = "";
     let liveSelection = "";
+    let bookChunks = [];
+    let bookLoadToken = 0;
     let queue = [];
     let queueRunning = false;
     let queueSeq = 0;
@@ -684,6 +708,92 @@
       bookList.querySelectorAll("button[data-name]").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.name === selectedBook);
       });
+      if (selectedBook) loadBook(selectedBook);
+      else showReaderEmpty("请先在左侧选一本书", "选书后这里会加载连续正文。");
+    }
+
+    function showReaderEmpty(meta, body) {
+      bookChunks = [];
+      readerMeta.className = "reader-meta empty";
+      readerMeta.textContent = meta;
+      readerBody.className = "empty";
+      readerBody.id = "reader-body";
+      readerBody.textContent = body;
+    }
+
+    async function loadBook(docId) {
+      const token = ++bookLoadToken;
+      readerMeta.className = "reader-meta";
+      readerMeta.textContent = "正在打开「" + docId + "」…";
+      readerBody.className = "empty";
+      readerBody.textContent = "加载正文中…";
+      try {
+        const res = await fetch("/book?doc_id=" + encodeURIComponent(docId));
+        const data = await res.json();
+        if (token !== bookLoadToken) return;
+        if (!res.ok || !data || !data.ok) {
+          showReaderEmpty(
+            "无法打开",
+            (data && data.error) || "加载失败（HTTP " + res.status + "）。"
+          );
+          return;
+        }
+        bookChunks = data.chunks || [];
+        renderBookBody(docId, bookChunks);
+      } catch (err) {
+        if (token !== bookLoadToken) return;
+        showReaderEmpty(
+          "无法打开",
+          "加载失败：" + (err && err.message ? err.message : err)
+        );
+      }
+    }
+
+    function renderBookBody(docId, chunks) {
+      readerMeta.className = "reader-meta";
+      readerMeta.textContent =
+        docId + " · 共 " + chunks.length + " 段 · 可划词提问";
+      readerBody.className = "";
+      readerBody.innerHTML = "";
+      if (!chunks.length) {
+        readerBody.className = "empty";
+        readerBody.textContent = "这本书没有可显示的切块。";
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      chunks.forEach((c) => {
+        const block = document.createElement("section");
+        block.className = "chunk";
+        block.dataset.chunkId = String(c.id || "");
+        const label = document.createElement("span");
+        label.className = "chunk-label";
+        label.textContent =
+          (c.id || "段") + " · 第 " + (c.page != null ? c.page : "?") + " 页";
+        const text = document.createElement("div");
+        text.textContent = c.text || "";
+        block.append(label, text);
+        frag.appendChild(block);
+      });
+      readerBody.appendChild(frag);
+    }
+
+    function jumpToChunk(chunkId, metaText) {
+      if (!chunkId || !bookChunks.length) return false;
+      let el = null;
+      readerBody.querySelectorAll(".chunk").forEach((node) => {
+        if (node.dataset.chunkId === String(chunkId)) el = node;
+      });
+      if (!el) return false;
+      readerBody.querySelectorAll(".chunk.highlight").forEach((node) => {
+        node.classList.remove("highlight");
+      });
+      el.classList.add("highlight");
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (metaText) {
+        readerMeta.className = "reader-meta";
+        readerMeta.textContent = metaText;
+      }
+      return true;
     }
 
     function setPendingPassage(text) {
@@ -978,22 +1088,51 @@
     });
 
     function resetReader() {
-      readerMeta.className = "reader-meta empty";
-      readerMeta.textContent = "尚未打开段落";
-      readerBody.className = "reader-body empty";
-      readerBody.textContent = "点右侧原文，或回答里的出处，这里会显示对应段落。";
+      readerBody.querySelectorAll(".chunk.highlight").forEach((node) => {
+        node.classList.remove("highlight");
+      });
+      if (selectedBook && bookChunks.length) {
+        readerMeta.className = "reader-meta";
+        readerMeta.textContent =
+          selectedBook + " · 共 " + bookChunks.length + " 段 · 可划词提问";
+      } else if (selectedBook) {
+        loadBook(selectedBook);
+      } else {
+        showReaderEmpty(
+          "请先在左侧选一本书",
+          "选书后这里会加载连续正文，可往下读、划词提问。"
+        );
+      }
     }
 
-    function openInReader(hit) {
+    async function openInReader(hit) {
       if (!hit) return;
-      readerMeta.className = "reader-meta";
-      readerMeta.textContent =
-        (hit.id || "片段") + " · 第 " + (hit.page != null ? hit.page : "?") + " 页";
-      readerBody.className = "reader-body";
-      readerBody.textContent = hit.text || "（无正文）";
       document.querySelectorAll(".hit").forEach((el) => {
         el.classList.toggle("active", el.dataset.hitId === String(hit.id || ""));
       });
+      const meta =
+        "定位：" +
+        (hit.id || "片段") +
+        " · 第 " +
+        (hit.page != null ? hit.page : "?") +
+        " 页（可上下查看上下文）";
+      if (jumpToChunk(hit.id, meta)) return;
+      const needDoc = hit.doc_id || selectedBook;
+      if (needDoc) {
+        if (needDoc !== selectedBook) {
+          selectedBook = needDoc;
+          localStorage.setItem(SELECTED_KEY, selectedBook);
+          currentBookTitle.textContent = selectedBook;
+          bookList.querySelectorAll("button[data-name]").forEach((btn) => {
+            btn.classList.toggle("active", btn.dataset.name === selectedBook);
+          });
+        }
+        await loadBook(needDoc);
+      }
+      if (!jumpToChunk(hit.id, meta)) {
+        readerMeta.className = "reader-meta";
+        readerMeta.textContent = "未在当前书中找到该段";
+      }
     }
 
     function findHit(id, page) {
@@ -1046,11 +1185,11 @@
         btn.addEventListener("click", () => {
           const hit = findHit(btn.dataset.citeId, btn.dataset.citePage);
           if (hit) openInReader(hit);
-          else {
+          else if (
+            !jumpToChunk(btn.dataset.citeId, "定位：" + btn.textContent)
+          ) {
             readerMeta.className = "reader-meta";
-            readerMeta.textContent = "未在本轮命中中找到该出处";
-            readerBody.className = "reader-body empty";
-            readerBody.textContent = "标签：" + btn.textContent + "。可先点右侧原文。";
+            readerMeta.textContent = "未在当前书中找到该出处";
           }
         });
       });

@@ -15,6 +15,7 @@ from ingest_pdf import list_data_files
 from pipeline import REFUSE_NO_HIT, begin_ask
 from reindex import rebuild_all
 from session_store import append, clear, get
+from store import load_chunks
 
 _ROOT = Path(__file__).resolve().parent
 load_dotenv(_ROOT / ".env", override=True)
@@ -91,6 +92,37 @@ def library():
             }
         )
     return JSONResponse({"ok": True, "books": books})
+
+
+@app.get("/book")
+def book_chunks(doc_id: str = ""):
+    """阅读器：返回某书按入库顺序的切块列表，供连续浏览与命中定位。"""
+    name = (doc_id or "").strip()
+    if not name:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id（书名）。"},
+            status_code=400,
+        )
+    try:
+        chunks = load_chunks()
+    except FileNotFoundError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    ordered = [c for c in chunks if c.get("doc_id") == name]
+    if not ordered:
+        return JSONResponse(
+            {"ok": False, "error": f"书库中没有「{name}」。"},
+            status_code=404,
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "doc_id": name,
+            "chunks": [
+                {"id": c["id"], "page": c["page"], "text": c["text"]}
+                for c in ordered
+            ],
+        }
+    )
 
 
 def _safe_filename(name: str) -> str:
