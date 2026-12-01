@@ -193,7 +193,7 @@
     .workspace-main {
       flex: 1;
       display: grid;
-      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.2fr) minmax(220px, 0.8fr);
+      grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.15fr) minmax(0, 1.15fr);
       gap: var(--space-md);
       padding: var(--space-md) var(--space-lg) var(--space-lg);
       align-items: stretch;
@@ -277,7 +277,7 @@
       font-size: 15px;
       line-height: 1.65;
     }
-    #reader .reader-meta {
+    .reader-meta {
       flex-shrink: 0;
       font-family: var(--sans);
       font-size: 13px;
@@ -285,40 +285,60 @@
       font-weight: 650;
       margin: 0 0 var(--space-sm);
     }
-    #reader-body {
+    .reader-meta.empty { color: var(--muted); font-weight: 500; }
+    .book-stream {
       flex: 1;
       min-height: 0;
       overflow: auto;
       overscroll-behavior: contain;
       font-size: 17px;
-      line-height: 1.75;
+      line-height: 1.8;
       user-select: text;
       cursor: text;
+      white-space: pre-wrap;
     }
-    #reader-body.empty {
+    .book-stream.empty {
       color: var(--muted);
       font-family: var(--sans);
       font-size: 14px;
-      white-space: pre-wrap;
+      cursor: default;
     }
-    .chunk {
-      padding: 10px 8px;
-      margin: 0 0 4px;
-      border-radius: 8px;
-      white-space: pre-wrap;
-      border-left: 3px solid transparent;
+    .book-stream mark.hit-mark {
+      background: color-mix(in srgb, var(--mark) 28%, #fff3a8);
+      color: var(--ink);
+      padding: 0 2px;
+      border-radius: 3px;
     }
-    .chunk .chunk-label {
-      display: block;
+    #sources {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    #sources-list {
+      flex: 0 0 auto;
+      max-height: 28%;
+      min-height: 72px;
+      overflow: auto;
+      margin-bottom: var(--space-sm);
+      border-bottom: 1px solid var(--line);
+      padding-bottom: var(--space-sm);
       font-family: var(--sans);
-      font-size: 11px;
-      color: var(--muted);
-      margin-bottom: 4px;
-      font-weight: 650;
+      font-size: 14px;
+      line-height: 1.5;
     }
-    .chunk.highlight {
-      background: var(--mark-soft);
-      border-left-color: var(--mark);
+    .evidence-toolbar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: var(--space-sm);
+      font-family: var(--sans);
+    }
+    .evidence-toolbar .reader-meta {
+      margin: 0;
+      flex: 1;
+      min-width: 0;
     }
     .turn {
       border: 1px solid var(--line);
@@ -614,12 +634,17 @@
             </button>
           </div>
           <p class="reader-meta empty" id="reader-meta">请先在左侧选一本书</p>
-          <div class="reader-body empty" id="reader-body">选书后这里会加载连续正文，可往下读、划词提问。提问命中或出处会跳到书中对应位置，而不是只丢一段残片。</div>
+          <div class="book-stream empty" id="reader-body">选书后加载全书连续正文。这里只供自由阅读与划词；点证据不会抢走滚动位置。</div>
         </section>
 
         <aside class="panel" id="sources">
-          <div class="panel-head"><h2>原文</h2></div>
-          <div id="sources-list"><p class="empty">检索到的段落会列在这里。</p></div>
+          <div class="panel-head"><h2>AI 证据 · 同款全书</h2></div>
+          <div id="sources-list"><p class="empty">检索命中列在这里。点击后，下方同款全书跳到原文位置。</p></div>
+          <div class="evidence-toolbar">
+            <p class="reader-meta empty" id="evidence-meta">右侧与中间是同一本书</p>
+            <button type="button" class="btn secondary" id="sync-to-mid" disabled>同步到我正在读</button>
+          </div>
+          <div class="book-stream empty" id="evidence-body">点命中后，这里跳到全书对应位置并高亮（不是前后碎片段）。</div>
         </aside>
       </div>
     </div>
@@ -650,6 +675,9 @@
     const sourcesList = document.querySelector("#sources-list");
     const readerMeta = document.querySelector("#reader-meta");
     const readerBody = document.querySelector("#reader-body");
+    const evidenceMeta = document.querySelector("#evidence-meta");
+    const evidenceBody = document.querySelector("#evidence-body");
+    const syncToMidBtn = document.querySelector("#sync-to-mid");
     const button = document.querySelector("#go");
     const newSessionBtn = document.querySelector("#new-session");
     const bookFile = document.querySelector("#book-file");
@@ -674,8 +702,9 @@
     let selectedBook = "";
     let pendingPassage = "";
     let liveSelection = "";
-    let bookChunks = [];
     let bookLoadToken = 0;
+    let bookFullText = "";
+    let lastLocate = null;
     let queue = [];
     let queueRunning = false;
     let queueSeq = 0;
@@ -709,26 +738,58 @@
         btn.classList.toggle("active", btn.dataset.name === selectedBook);
       });
       if (selectedBook) loadBook(selectedBook);
-      else showReaderEmpty("请先在左侧选一本书", "选书后这里会加载连续正文。");
+      else showReaderEmpty("请先在左侧选一本书", "选书后加载全书连续正文。");
     }
 
     function showReaderEmpty(meta, body) {
-      bookChunks = [];
+      bookFullText = "";
+      lastLocate = null;
+      syncToMidBtn.disabled = true;
       readerMeta.className = "reader-meta empty";
       readerMeta.textContent = meta;
-      readerBody.className = "empty";
-      readerBody.id = "reader-body";
+      readerBody.className = "book-stream empty";
       readerBody.textContent = body;
+      evidenceMeta.className = "reader-meta empty";
+      evidenceMeta.textContent = "右侧与中间是同一本书";
+      evidenceBody.className = "book-stream empty";
+      evidenceBody.textContent =
+        "点命中后，这里跳到全书对应位置并高亮（不是前后碎片段）。";
+    }
+
+    function paintBookStream(el, text, highlight) {
+      el.className = "book-stream";
+      el.textContent = "";
+      const full = text || "";
+      if (!highlight || highlight.start == null || highlight.end == null) {
+        el.textContent = full || "（空书）";
+        return null;
+      }
+      const start = Math.max(0, Math.min(Number(highlight.start), full.length));
+      const end = Math.max(start, Math.min(Number(highlight.end), full.length));
+      el.appendChild(document.createTextNode(full.slice(0, start)));
+      const mark = document.createElement("mark");
+      mark.className = "hit-mark";
+      mark.id = "evidence-hit";
+      mark.textContent = full.slice(start, end);
+      el.appendChild(mark);
+      el.appendChild(document.createTextNode(full.slice(end)));
+      return mark;
     }
 
     async function loadBook(docId) {
       const token = ++bookLoadToken;
+      lastLocate = null;
+      syncToMidBtn.disabled = true;
       readerMeta.className = "reader-meta";
       readerMeta.textContent = "正在打开「" + docId + "」…";
-      readerBody.className = "empty";
-      readerBody.textContent = "加载正文中…";
+      readerBody.className = "book-stream empty";
+      readerBody.textContent = "加载全书中…";
+      evidenceMeta.className = "reader-meta";
+      evidenceMeta.textContent = "同步加载同款全书…";
+      evidenceBody.className = "book-stream empty";
+      evidenceBody.textContent = "加载全书中…";
       try {
-        const res = await fetch("/book?doc_id=" + encodeURIComponent(docId));
+        const res = await fetch("/book/text?doc_id=" + encodeURIComponent(docId));
         const data = await res.json();
         if (token !== bookLoadToken) return;
         if (!res.ok || !data || !data.ok) {
@@ -738,8 +799,17 @@
           );
           return;
         }
-        bookChunks = data.chunks || [];
-        renderBookBody(docId, bookChunks);
+        bookFullText = data.text || "";
+        const chars = data.char_count != null ? data.char_count : bookFullText.length;
+        readerMeta.className = "reader-meta";
+        readerMeta.textContent =
+          "全书 · " + chars + " 字 · 可划词提问（证据跳转只动右侧）";
+        paintBookStream(readerBody, bookFullText, null);
+        readerBody.scrollTop = 0;
+        evidenceMeta.className = "reader-meta";
+        evidenceMeta.textContent = "同款全书 · 点上方命中后跳转此处";
+        paintBookStream(evidenceBody, bookFullText, null);
+        evidenceBody.scrollTop = 0;
       } catch (err) {
         if (token !== bookLoadToken) return;
         showReaderEmpty(
@@ -749,52 +819,78 @@
       }
     }
 
-    function renderBookBody(docId, chunks) {
-      readerMeta.className = "reader-meta";
-      readerMeta.textContent =
-        docId + " · 共 " + chunks.length + " 段 · 可划词提问";
-      readerBody.className = "";
-      readerBody.innerHTML = "";
-      if (!chunks.length) {
-        readerBody.className = "empty";
-        readerBody.textContent = "这本书没有可显示的切块。";
-        return;
+    function jumpEvidenceToLocate(data) {
+      lastLocate = data;
+      syncToMidBtn.disabled = !(bookFullText && data);
+      evidenceMeta.className = "reader-meta";
+      evidenceMeta.textContent =
+        "命中 " +
+        (data.chunk_id || "") +
+        " · 约第 " +
+        (data.page || "?") +
+        " 页单元 · 已跳到全书位置";
+      const mark = paintBookStream(evidenceBody, bookFullText, data);
+      if (mark && mark.scrollIntoView) {
+        mark.scrollIntoView({ block: "center", behavior: "smooth" });
       }
-      const frag = document.createDocumentFragment();
-      chunks.forEach((c) => {
-        const block = document.createElement("section");
-        block.className = "chunk";
-        block.dataset.chunkId = String(c.id || "");
-        const label = document.createElement("span");
-        label.className = "chunk-label";
-        label.textContent =
-          (c.id || "段") + " · 第 " + (c.page != null ? c.page : "?") + " 页";
-        const text = document.createElement("div");
-        text.textContent = c.text || "";
-        block.append(label, text);
-        frag.appendChild(block);
-      });
-      readerBody.appendChild(frag);
     }
 
-    function jumpToChunk(chunkId, metaText) {
-      if (!chunkId || !bookChunks.length) return false;
-      let el = null;
-      readerBody.querySelectorAll(".chunk").forEach((node) => {
-        if (node.dataset.chunkId === String(chunkId)) el = node;
+    async function openEvidence(hit) {
+      if (!hit) return;
+      document.querySelectorAll(".hit").forEach((el) => {
+        el.classList.toggle("active", el.dataset.hitId === String(hit.id || ""));
       });
-      if (!el) return false;
-      readerBody.querySelectorAll(".chunk.highlight").forEach((node) => {
-        node.classList.remove("highlight");
-      });
-      el.classList.add("highlight");
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      if (metaText) {
-        readerMeta.className = "reader-meta";
-        readerMeta.textContent = metaText;
+      const doc = hit.doc_id || selectedBook;
+      if (!doc || !hit.id) {
+        evidenceMeta.className = "reader-meta empty";
+        evidenceMeta.textContent = "无法定位：缺少书名或切块 id";
+        return;
       }
-      return true;
+      if (selectedBook !== doc) {
+        selectedBook = doc;
+        localStorage.setItem(SELECTED_KEY, selectedBook);
+        currentBookTitle.textContent = selectedBook;
+        bookList.querySelectorAll("button[data-name]").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.name === selectedBook);
+        });
+        await loadBook(doc);
+      } else if (!bookFullText) {
+        await loadBook(doc);
+      }
+      evidenceMeta.className = "reader-meta";
+      evidenceMeta.textContent = "正在定位命中…";
+      try {
+        const res = await fetch(
+          "/book/locate?doc_id=" +
+            encodeURIComponent(doc) +
+            "&chunk_id=" +
+            encodeURIComponent(hit.id)
+        );
+        const data = await res.json();
+        if (!res.ok || !data || !data.ok) {
+          evidenceMeta.className = "reader-meta empty";
+          evidenceMeta.textContent =
+            (data && data.error) || "定位失败（HTTP " + res.status + "）";
+          return;
+        }
+        jumpEvidenceToLocate(data);
+      } catch (err) {
+        evidenceMeta.className = "reader-meta empty";
+        evidenceMeta.textContent =
+          "定位失败：" + (err && err.message ? err.message : String(err));
+      }
     }
+
+    syncToMidBtn.addEventListener("click", () => {
+      if (!lastLocate || !bookFullText) return;
+      const mark = paintBookStream(readerBody, bookFullText, lastLocate);
+      readerMeta.className = "reader-meta";
+      readerMeta.textContent =
+        "已同步到证据位置 · 可继续划词（之后滚动仍由你控制）";
+      if (mark && mark.scrollIntoView) {
+        mark.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    });
 
     function setPendingPassage(text) {
       pendingPassage = (text || "").trim();
@@ -1088,50 +1184,25 @@
     });
 
     function resetReader() {
-      readerBody.querySelectorAll(".chunk.highlight").forEach((node) => {
-        node.classList.remove("highlight");
-      });
-      if (selectedBook && bookChunks.length) {
-        readerMeta.className = "reader-meta";
-        readerMeta.textContent =
-          selectedBook + " · 共 " + bookChunks.length + " 段 · 可划词提问";
-      } else if (selectedBook) {
-        loadBook(selectedBook);
+      if (selectedBook) {
+        if (bookFullText) {
+          readerMeta.className = "reader-meta";
+          readerMeta.textContent =
+            "全书已打开 · 可划词提问（证据跳转只动右侧）";
+          paintBookStream(readerBody, bookFullText, null);
+          evidenceMeta.className = "reader-meta";
+          evidenceMeta.textContent = "同款全书 · 点上方命中后跳转此处";
+          paintBookStream(evidenceBody, bookFullText, null);
+          lastLocate = null;
+          syncToMidBtn.disabled = true;
+        } else {
+          loadBook(selectedBook);
+        }
       } else {
         showReaderEmpty(
           "请先在左侧选一本书",
-          "选书后这里会加载连续正文，可往下读、划词提问。"
+          "选书后加载全书连续正文。点证据只滚动右侧同款全书。"
         );
-      }
-    }
-
-    async function openInReader(hit) {
-      if (!hit) return;
-      document.querySelectorAll(".hit").forEach((el) => {
-        el.classList.toggle("active", el.dataset.hitId === String(hit.id || ""));
-      });
-      const meta =
-        "定位：" +
-        (hit.id || "片段") +
-        " · 第 " +
-        (hit.page != null ? hit.page : "?") +
-        " 页（可上下查看上下文）";
-      if (jumpToChunk(hit.id, meta)) return;
-      const needDoc = hit.doc_id || selectedBook;
-      if (needDoc) {
-        if (needDoc !== selectedBook) {
-          selectedBook = needDoc;
-          localStorage.setItem(SELECTED_KEY, selectedBook);
-          currentBookTitle.textContent = selectedBook;
-          bookList.querySelectorAll("button[data-name]").forEach((btn) => {
-            btn.classList.toggle("active", btn.dataset.name === selectedBook);
-          });
-        }
-        await loadBook(needDoc);
-      }
-      if (!jumpToChunk(hit.id, meta)) {
-        readerMeta.className = "reader-meta";
-        readerMeta.textContent = "未在当前书中找到该段";
       }
     }
 
@@ -1184,12 +1255,16 @@
       root.querySelectorAll(".cite").forEach((btn) => {
         btn.addEventListener("click", () => {
           const hit = findHit(btn.dataset.citeId, btn.dataset.citePage);
-          if (hit) openInReader(hit);
-          else if (
-            !jumpToChunk(btn.dataset.citeId, "定位：" + btn.textContent)
-          ) {
-            readerMeta.className = "reader-meta";
-            readerMeta.textContent = "未在当前书中找到该出处";
+          if (hit) openEvidence(hit);
+          else if (selectedBook && btn.dataset.citeId) {
+            openEvidence({
+              id: btn.dataset.citeId,
+              page: btn.dataset.citePage,
+              doc_id: selectedBook,
+            });
+          } else {
+            evidenceMeta.className = "reader-meta empty";
+            evidenceMeta.textContent = "未找到该出处对应的证据。";
           }
         });
       });
@@ -1243,11 +1318,11 @@
         const preview = document.createElement("p");
         preview.className = "preview";
         preview.textContent = hit.text || "";
-        toggle.addEventListener("click", () => openInReader(hit));
+        toggle.addEventListener("click", () => openEvidence(hit));
         box.append(toggle, preview);
         sourcesList.appendChild(box);
       });
-      openInReader(lastHits[0]);
+      // 不自动抢走中间阅读位置；仅在右侧列表就绪
     }
 
     newSessionBtn.addEventListener("click", async () => {
@@ -1267,7 +1342,8 @@
       );
       resetThread();
       lastHits = [];
-      sourcesList.innerHTML = "<p class='empty'>检索到的段落会列在这里。</p>";
+      sourcesList.innerHTML =
+        "<p class='empty'>检索命中列在这里。点击后，下方同款全书跳到原文位置。</p>";
       resetReader();
       button.disabled = false;
       input.focus();

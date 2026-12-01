@@ -11,6 +11,7 @@ from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import EventSourceResponse, HTMLResponse, JSONResponse
 from fastapi.sse import ServerSentEvent
 
+from book_view import book_context, book_locate, book_section, book_text, book_toc
 from ingest_pdf import list_data_files
 from pipeline import REFUSE_NO_HIT, begin_ask
 from reindex import rebuild_all
@@ -94,9 +95,48 @@ def library():
     return JSONResponse({"ok": True, "books": books})
 
 
+@app.get("/book/text")
+def book_text_api(doc_id: str = ""):
+    """全书连续正文（中栏/右栏同款阅读流）。"""
+    name = (doc_id or "").strip()
+    if not name:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id（书名）。"},
+            status_code=400,
+        )
+    try:
+        return JSONResponse(book_text(name))
+    except FileNotFoundError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except Exception as exc:
+        logger.exception("读取全书失败")
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+
+@app.get("/book/locate")
+def book_locate_api(doc_id: str = "", chunk_id: str = ""):
+    """把检索切块落到全书连续正文的字符区间；供右侧跳转高亮。"""
+    name = (doc_id or "").strip()
+    cid = (chunk_id or "").strip()
+    if not name or not cid:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id 与 chunk_id。"},
+            status_code=400,
+        )
+    try:
+        return JSONResponse(book_locate(name, cid))
+    except FileNotFoundError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except KeyError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except Exception as exc:
+        logger.exception("定位切块失败")
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+
 @app.get("/book")
 def book_chunks(doc_id: str = ""):
-    """阅读器：返回某书按入库顺序的切块列表，供连续浏览与命中定位。"""
+    """兼容旧接口：仍返回检索切块列表（阅读请用 /book/text）。"""
     name = (doc_id or "").strip()
     if not name:
         return JSONResponse(
@@ -123,6 +163,70 @@ def book_chunks(doc_id: str = ""):
             ],
         }
     )
+
+
+@app.get("/book/toc")
+def book_toc_api(doc_id: str = ""):
+    """阅读目录：章（EPUB）/ 页（PDF）/ 全文（TXT·MD）。"""
+    name = (doc_id or "").strip()
+    if not name:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id（书名）。"},
+            status_code=400,
+        )
+    try:
+        return JSONResponse(book_toc(name))
+    except FileNotFoundError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except Exception as exc:
+        logger.exception("读取目录失败")
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+
+@app.get("/book/section")
+def book_section_api(doc_id: str = "", section_id: str = ""):
+    """阅读正文：连续章节/页，无检索切块 overlap。"""
+    name = (doc_id or "").strip()
+    sid = (section_id or "").strip()
+    if not name or not sid:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id 与 section_id。"},
+            status_code=400,
+        )
+    try:
+        return JSONResponse(book_section(name, sid))
+    except FileNotFoundError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except KeyError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except Exception as exc:
+        logger.exception("读取章节失败")
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+
+@app.get("/book/context")
+def book_context_api(doc_id: str = "", chunk_id: str = "", neighbor: int = 1):
+    """右侧证据上下文：命中块 ± 邻块，不推动中间自由阅读位置。"""
+    name = (doc_id or "").strip()
+    cid = (chunk_id or "").strip()
+    if not name or not cid:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id 与 chunk_id。"},
+            status_code=400,
+        )
+    try:
+        n = max(0, min(int(neighbor), 3))
+    except ValueError:
+        n = 1
+    try:
+        return JSONResponse(book_context(name, cid, neighbor=n))
+    except FileNotFoundError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except KeyError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except Exception as exc:
+        logger.exception("读取证据上下文失败")
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
 
 
 def _safe_filename(name: str) -> str:
@@ -214,6 +318,7 @@ def ask_api(
             data=[
                 {
                     "id": hit.get("id"),
+                    "doc_id": hit.get("doc_id"),
                     "page": hit.get("page"),
                     "text": hit.get("text") or "",
                 }
