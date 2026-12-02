@@ -389,7 +389,7 @@ def ask_api(
                     yield ServerSentEvent(raw_data=answer_piece, event="token")
                     answer_parts.append(answer_piece)
                     last_was_think = False
-            # 切片 5：流式收工后校验出处（仅 /ask；Tutor 不强制改写）
+            # 切片 5：流式收工后校验出处（/ask；Tutor 见 tutor_api）
             final_answer = "".join(answer_parts) or REFUSE_NO_HIT
             guarded, cite_report = apply_cite_guard(final_answer, hits)
             if not cite_report["ok"] and guarded != final_answer:
@@ -483,7 +483,15 @@ def tutor_api(
                 for hit in result.hits
             ],
         )
-        answer = result.answer or ""
+        # 与 /ask 同源：Tutor 本轮工具命中当作允许出处
+        answer, cite_report = apply_cite_guard(
+            result.answer or "", result.hits
+        )
+        if not cite_report.get("ok"):
+            logger.info(
+                "tutor cite_guard unknown=%s",
+                cite_report.get("unknown_cites") or [],
+            )
         yield ServerSentEvent(raw_data="回答:\n" + answer, event="token")
         if result.notes_saved:
             yield ServerSentEvent(event="notes", data=result.notes_saved)

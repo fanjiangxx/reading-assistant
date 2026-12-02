@@ -68,4 +68,10 @@ if __name__ == "__main__":
     assert r1["ok"] and r1["cite_count"] == 1
     assert not r2["ok"] and "fake_id" in r2["unknown_cites"][0]
     assert "【引用校验】" in out and not r3["ok"]
-    print("cite_check self-check OK")
+    # Tutor 与 /ask 共用同一函数：工具命中列表 = hits
+    tutor_out, tutor_r = apply_cite_guard(
+        "Tutor 瞎标 [no_such_chunk p.1]",
+        [{"id": "from_search_book", "page": 2}],
+    )
+    assert "【引用校验】" in tutor_out and not tutor_r["ok"]
+    print("cite_check self-check OK (ask + tutor same guard)")

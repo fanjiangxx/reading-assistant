@@ -93,7 +93,7 @@ Numbers below point to checked-in artifacts under `eval/runs/` or vault `项目/
 |----|------|
 | **Symptom** | Model could emit `[some_id p.N]` that never appeared in this turn’s `hits` (prompt asked for cites but nothing verified). |
 | **Root cause** | **生成** unconstrained by post-check; UI could still linkify looking strings. |
-| **Status** | Slice 5 (2026-12-02): `cite_check.py` on `/ask` + `run_once`; unknown cites get a trailing 【引用校验】 note. Tutor path not force-rewritten yet. Self-check: `python cite_check.py`. Refuse subset cite_ok 100% on 20261202_121908. |
+| **Status** | Slice 5 + Tutor 对齐（2026-12-02）：`cite_check.py` 用于 `/ask`、`run_once`、**`/tutor`**；假出处追加【引用校验】。Self-check: `python cite_check.py`。全量 cite_ok 34/34 on 20261202_191041. |
 | **Reproduce** | `python cite_check.py`; or craft answer with fake id against real hits in a unit-style call to `apply_cite_guard`. |
 
 ---
