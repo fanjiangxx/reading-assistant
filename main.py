@@ -340,9 +340,19 @@ def ask_api(
     )
     try:
         with ask_ctx:
-            hits, stream = begin_ask(
+            hits, stream, ask_meta = begin_ask(
                 text, history=history, doc_id=scope, passage=focus
             )
+            rq = (ask_meta.get("retrieve_query") or "").strip()
+            rm = (ask_meta.get("rewrite_method") or "").strip()
+            if rq:
+                yield ServerSentEvent(
+                    event="rewrite",
+                    data={
+                        "retrieve_query": rq,
+                        "method": rm,
+                    },
+                )
             yield ServerSentEvent(
                 event="sources",
                 data=[

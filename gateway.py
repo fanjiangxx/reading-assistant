@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
+from langsmith.wrappers import wrap_openai
 from openai import OpenAI
 
 logger = logging.getLogger(__name__)
@@ -16,7 +17,10 @@ _client: OpenAI | None = None
 
 
 def _get_client() -> OpenAI:
-    """进程内复用一个客户端。缺密钥立刻失败。"""
+    """进程内复用一个客户端。缺密钥立刻失败。
+
+    wrap_openai：/ask 走原生 OpenAI SDK 时也能进 LangSmith（需 LANGSMITH_TRACING=true）。
+    """
     global _client
     if _client is not None:
         return _client
@@ -26,12 +30,38 @@ def _get_client() -> OpenAI:
         raise RuntimeError("缺少环境变量 DEEPSEEK_API_KEY，请检查项目根目录 .env")
     if not base_url:
         raise RuntimeError("缺少环境变量 DEEPSEEK_BASE_URL，请检查项目根目录 .env")
-    _client = OpenAI(
-        api_key=api_key,
-        base_url=base_url,
-        max_retries=3,
+    _client = wrap_openai(
+        OpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            max_retries=3,
+        )
     )
     return _client
+
+
+def chat_once(user: str, system: str, *, model: str | None = None) -> str:
+    """非流式短调用（Query Rewrite 等）。默认关深度思考，降低延迟与费用。"""
+    use_model = (model or os.environ.get("FINRAG_MODEL") or "").strip()
+    if not use_model:
+        raise RuntimeError("缺少环境变量 FINRAG_MODEL，请检查项目根目录 .env")
+    client = _get_client()
+    started = time.perf_counter()
+    response = client.chat.completions.create(
+        model=use_model,
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        stream=False,
+        extra_body={"thinking": {"type": "disabled"}},
+    )
+    elapsed = time.perf_counter() - started
+    text = ""
+    if response.choices:
+        text = (response.choices[0].message.content or "").strip()
+    logger.info("chat_once 耗时 %.3f 秒 chars=%s", elapsed, len(text))
+    return text
 
 
 def chat(user: str, system: str) -> Iterator[Any]:

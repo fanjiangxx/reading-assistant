@@ -1,7 +1,7 @@
 """问答编排：先检索，再生成。评测与命令行共用这一层。
 
 切片 4：若问句命中成本构成表临时规则（行名+同比/金额），走抽表/计算，不调用大模型心算。
-多轮：可选 history；检索用「上一条用户问 + 本问」拼接，生成带最近对话。
+多轮：可选 history；检索经 Query Rewrite（失败则拼接回退）；生成仍用用户原文 + 最近对话。
 """
 
 from __future__ import annotations
@@ -10,15 +10,22 @@ from collections.abc import Iterator
 
 from cite_check import apply_cite_guard
 from generate import generate
+from query_rewrite import rewrite_for_retrieve
 from retrieve import retrieve
-from session_store import last_user_question
 from table_calc import is_cost_table_question, cost_table_answer
 
 # 检索无命中（或全被距离门槛丢掉）时的统一拒答文案；网页/CLI/评测同源。
 REFUSE_NO_HIT = "知识库中没有足够证据，拒绝回答。"
 
 
-def _with_cite_guard(answer: str, hits: list[dict], *, hit_ok: bool) -> dict:
+def _with_cite_guard(
+    answer: str,
+    hits: list[dict],
+    *,
+    hit_ok: bool,
+    retrieve_query: str = "",
+    rewrite_method: str = "",
+) -> dict:
     """答完后校验出处；返回 run_once 统一字段。"""
     fixed, report = apply_cite_guard(answer, hits)
     return {
@@ -28,24 +35,9 @@ def _with_cite_guard(answer: str, hits: list[dict], *, hit_ok: bool) -> dict:
         "cite_ok": bool(report["ok"]),
         "cite_count": int(report["cite_count"]),
         "unknown_cites": list(report["unknown_cites"]),
+        "retrieve_query": retrieve_query,
+        "rewrite_method": rewrite_method,
     }
-
-
-def _retrieve_query(
-    problem: str,
-    history: list[dict] | None,
-    passage: str | None = None,
-) -> str:
-    """有上轮用户问时拼进检索；有框选时再拼选段前缀，帮助命中同一段落附近。"""
-    prev = last_user_question(history or [])
-    parts: list[str] = []
-    focus = (passage or "").strip()
-    if focus:
-        parts.append(focus[:400])
-    if prev:
-        parts.append(prev)
-    parts.append(problem)
-    return " ".join(parts)
 
 
 def _iter_pieces(
@@ -103,16 +95,19 @@ def run_once(
     成本构成表演示题走抽表/计算；其它题仍是 retrieve + generate。
     doc_id 非空则只检索该书（评测默认不传=全库）。
     passage 非空则框选段落参与检索拼接与生成提示。
-    返回键：hit_ok、answer、hits、cite_ok、cite_count、unknown_cites。
+    返回键：hit_ok、answer、hits、cite_ok、cite_count、unknown_cites、
+    retrieve_query、rewrite_method。
     """
     if is_cost_table_question(problem):
         hits, answer = cost_table_answer(problem)
-        return _with_cite_guard(answer, hits, hit_ok=True)
+        return _with_cite_guard(
+            answer, hits, hit_ok=True, retrieve_query=problem, rewrite_method="table"
+        )
 
-    hits = retrieve(
-        _retrieve_query(problem, history, passage=passage),
-        doc_id=doc_id,
+    retrieve_query, method = rewrite_for_retrieve(
+        problem, history=history, passage=passage
     )
+    hits = retrieve(retrieve_query, doc_id=doc_id)
     if not hits:
         return {
             "hit_ok": False,
@@ -121,6 +116,8 @@ def run_once(
             "cite_ok": True,
             "cite_count": 0,
             "unknown_cites": [],
+            "retrieve_query": retrieve_query,
+            "rewrite_method": method,
         }
     parts: list[str] = []
     for _think, answer_piece in _iter_pieces(
@@ -128,7 +125,13 @@ def run_once(
     ):
         if answer_piece:
             parts.append(answer_piece)
-    return _with_cite_guard("".join(parts), hits, hit_ok=True)
+    return _with_cite_guard(
+        "".join(parts),
+        hits,
+        hit_ok=True,
+        retrieve_query=retrieve_query,
+        rewrite_method=method,
+    )
 
 
 def begin_ask(
@@ -136,22 +139,24 @@ def begin_ask(
     history: list[dict] | None = None,
     doc_id: str | None = None,
     passage: str | None = None,
-) -> tuple[list[dict], Iterator[tuple[bool, str, str]]]:
-    """返回命中和同一轮的流。网页要用命中画原文，不要再取第二次。
+) -> tuple[list[dict], Iterator[tuple[bool, str, str]], dict]:
+    """返回命中、同一轮的流、检索元信息。网页要用命中画原文，不要再取第二次。
 
     成本构成表题：hits 来自表格证据句，stream 直接吐抽表/计算回答。
-    其它问题：仍 retrieve 一次，再 generate 流式。
-    doc_id 非空则只检索该书；passage 为阅读区框选。
+    其它问题：Query Rewrite（或回退）后 retrieve 一次，再 generate 流式。
+    第三项 meta：retrieve_query / rewrite_method。
     """
     if is_cost_table_question(problem):
         hits, answer = cost_table_answer(problem)
-        return hits, _stream_fixed_answer(answer)
+        meta = {"retrieve_query": problem, "rewrite_method": "table"}
+        return hits, _stream_fixed_answer(answer), meta
 
-    hits = retrieve(
-        _retrieve_query(problem, history, passage=passage),
-        doc_id=doc_id,
+    retrieve_query, method = rewrite_for_retrieve(
+        problem, history=history, passage=passage
     )
-    return hits, _stream(hits, problem, history=history, passage=passage)
+    meta = {"retrieve_query": retrieve_query, "rewrite_method": method}
+    hits = retrieve(retrieve_query, doc_id=doc_id)
+    return hits, _stream(hits, problem, history=history, passage=passage), meta
 
 
 def ask(
@@ -164,7 +169,7 @@ def ask(
 
     hit_ok 为假时只交出一圈空片段，调用方应拒答且不再调模型。
     """
-    _hits, stream = begin_ask(
+    _hits, stream, _meta = begin_ask(
         problem, history=history, doc_id=doc_id, passage=passage
     )
     yield from stream

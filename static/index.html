@@ -1853,6 +1853,7 @@
       );
       let rawAnswer = "";
       let stepLines = [];
+      let rewriteNote = "";
       sourcesList.innerHTML = "<p class='empty'>正在查找原文…</p>";
       button.disabled = true;
       input.value = "";
@@ -1904,8 +1905,24 @@
         answerBody.textContent =
           (stepLines.length ? stepLines.join("\n") + "\n\n" : "") + rawAnswer;
       });
+      current.addEventListener("rewrite", (message) => {
+        try {
+          const meta = JSON.parse(message.data);
+          const q = (meta.retrieve_query || "").trim();
+          const m = (meta.method || "").trim();
+          if (!q) return;
+          rewriteNote =
+            (m === "rewrite" ? "检索改写： " : "检索问句： ") + q;
+        } catch (_) {}
+      });
       current.addEventListener("sources", (message) => {
         renderHits(JSON.parse(message.data));
+        if (rewriteNote) {
+          const note = document.createElement("p");
+          note.className = "empty";
+          note.textContent = rewriteNote;
+          sourcesList.insertBefore(note, sourcesList.firstChild);
+        }
       });
       current.addEventListener("notes", () => {
         refreshNotes();

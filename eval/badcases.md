@@ -98,11 +98,34 @@ Numbers below point to checked-in artifacts under `eval/runs/` or vault `项目/
 
 ---
 
+## 9. Follow-up pronouns broke naive retrieval concat (pre–5f)
+
+| | |
+|----|------|
+| **Symptom** | User asks “AC profit?” then “What about revenue?”. Old path glued both strings into one retrieve query; works sometimes but is not a real Query Rewrite and is hard to demo as such. |
+| **Root cause** | **检索** used string concat only; generation already saw dialogue, retrieval did not get a standalone question. |
+| **Status** | Slice 5f (2026-12-02): `query_rewrite.py` LLM rewrite before retrieve; `FINRAG_QUERY_REWRITE=0` → concat fallback. Smoke: `python eval/demo_query_rewrite.py`. |
+| **Reproduce** | Web multi-turn without Tutor; or demo script above. |
+
+---
+
+## 10. Shorter chunks raise recall@5 but inflate index size
+
+| | |
+|----|------|
+| **Symptom** | Same RRF k=5 gold-page set: `fixed@400/80` beats default `fixed@600/80`; recursive at 600 is only a small bump. |
+| **Root cause** | **切块。** Smaller windows hit keyword/number pages more often; also ~48% more chunks (911→1352) → embed cost and fragmentation. |
+| **Status** | Ablation 2026-12-02 (`chunk_ablation_20261202_124116.json`): fixed@600 **75.0%**, recursive@600 **78.1%**, fixed@400 **81.2%**. **Default kept fixed/600/80** until end-to-end 18/34 is re-run; env knobs exist. |
+| **Reproduce** | `python eval/run_chunk_ablation.py --k 5`. |
+
+---
+
 ## Interview cheat-sheet (pick two)
 
 1. **Dense weak → hybrid RRF** (case 1 + 2): show ablation percentages.  
 2. **Refuse when evidence wrong company** (case 4): `refuse 2/2` + generation constraint.  
 3. **Measured Rerank no-gain** (case 7): maturity signal, not a missing feature.  
-4. **Cite check** (case 8): not prompt-only.
+4. **Cite check** (case 8): not prompt-only.  
+5. **Query Rewrite for follow-ups** (case 9): rewrite ≠ string concat.
 
 Also see vault `项目/FinRAG/面试口述-数字与演示.md`.

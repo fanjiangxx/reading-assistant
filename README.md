@@ -6,10 +6,11 @@
 
 ## Features
 
-- 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号
+- 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号；切块可配 `FINRAG_CHUNK_MODE=fixed|recursive`、`FINRAG_CHUNK_SIZE`、`FINRAG_CHUNK_OVERLAP`（默认 **fixed/600/80**；5b 消融见下）
 - 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后重建向量库与 BM25；**本版不支持 MOBI/AZW3**（行程后续）
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
-- Web 演示：FastAPI + SSE（`sources` → `token` → `done`）；中栏/右栏同款全书连续正文（`GET /book/text`），点命中经 `GET /book/locate` 只滚动右侧高亮；无命中统一拒答
+- Web 演示：FastAPI + SSE（可选 `rewrite` → `sources` → `token` → `done`）；中栏/右栏同款全书连续正文（`GET /book/text`），点命中经 `GET /book/locate` 只滚动右侧高亮；无命中统一拒答
+- Query Rewrite（5f）：多轮追问经 `query_rewrite.py` 改成独立检索问句再 RRF（`FINRAG_QUERY_REWRITE` 默认开；失败回退「上轮+本问」拼接）；生成仍用用户原文 + 会话
 - Tutor Agent（可选）：勾选「Tutor 模式」走 `GET /tutor`（Agentic RAG：`langchain.agents.create_agent` + `search_book` / `open_passage` / `save_note` / `list_notes` / `quiz_or_feynman`）；可用 `FINRAG_TUTOR_MODEL` 指定支持 tool-calling 的模型
 - 费曼/小测（P5）：勾选「费曼/小测」自动开 Tutor，并带 `mode=feynman|quiz`；Agent 先调 `quiz_or_feynman` 拿书内要点再请你讲解或出简答题，批改带出处
 - 主动笔记：`data/notes/*.md`（Obsidian 友好）；`GET/POST /notes`；网页「存成笔记」与侧栏列表；Tutor 也可落盘（工具写长期记忆；本版不用空挂 DB）
@@ -158,7 +159,13 @@ python main.py
 
 顶栏可「导入书籍」（PDF / TXT / MD / EPUB）。上传成功后索引会重建，可立刻就新书提问。大文件在 `data/uploads/`（已 gitignore）。若选 MOBI/AZW3，页面会明确提示本版暂不支持。
 
-同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。点「新会话」清空上下文。进程重启后内存会话会丢，属预期。
+同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。追问默认走 **Query Rewrite**（命中栏顶可见「检索改写」）；`FINRAG_QUERY_REWRITE=0` 则回退字符串拼接。点「新会话」清空上下文。进程重启后内存会话会丢，属预期。
+
+自检改写（需 API key）：
+
+```powershell
+python eval/demo_query_rewrite.py
+```
 
 ### Docker Compose（推荐演示「能一键起」）
 
@@ -185,9 +192,13 @@ python cli_demo.py
 python eval/run_baseline.py
 python eval/run_baseline.py --types numeric
 python eval/run_retrieval_ablation.py
+python eval/run_chunk_ablation.py
+python eval/demo_query_rewrite.py
 ```
 
 问答报告：`eval/runs/<timestamp>.jsonl`。检索消融：`eval/runs/retrieval_ablation_*.json`。  
+切块消融（5b）：`eval/runs/chunk_ablation_*.json`（例：fixed@600/80=75%、recursive@600/80=78.1%、fixed@400/80=81.2%；**默认仍 fixed/600/80**）。  
+Query Rewrite 自检：`eval/demo_query_rewrite.py`（打印 concat vs rewrite）。  
 **失败分析 / 面试可讲 badcase：** [`eval/badcases.md`](eval/badcases.md)（≥8 条；含 RRF vs Rerank、refuse/cite）。
 
 ### Table path smoke test
@@ -215,6 +226,7 @@ python table_yoy_demo.py 人工工资
 | `rerank.py` | CrossEncoder 精排（RRF 后可选） |
 | `mcp_server.py` | MCP：`search_filings` / `list_docs` → retrieve |
 | `cite_check.py` | 回答出处校验（假 `[id p.N]` 拦截说明） |
+| `query_rewrite.py` | 多轮指代 → 检索问句改写（失败回退拼接） |
 | `observability.py` | LangSmith tracing 开关与启动日志 |
 | `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |
