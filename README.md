@@ -10,6 +10,7 @@
 - 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后重建向量库与 BM25；**本版不支持 MOBI/AZW3**（行程后续）
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）
 - Web 演示：FastAPI + SSE（`sources` → `token` → `done`）；中栏/右栏同款全书连续正文（`GET /book/text`），点命中经 `GET /book/locate` 只滚动右侧高亮；无命中统一拒答
+- Tutor Agent（可选）：勾选「Tutor 模式」走 `GET /tutor`（Agentic RAG：`langchain.agents.create_agent` + `search_book` / `open_passage`）；可用 `FINRAG_TUTOR_MODEL` 指定支持 tool-calling 的模型
 - 评测：`eval/run_baseline.py`（问答）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf 金标页召回对比）
 - 表格窄路径：对成本构成表若干行（原材料 / 人工工资 / 折旧 / 能源）的同比或金额问法，从 PDF 抽数后计算或直接回报
 

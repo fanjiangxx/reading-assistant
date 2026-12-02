@@ -226,6 +226,23 @@
       font-weight: 650;
     }
     .ask-block { flex-shrink: 0; margin-bottom: var(--space-md); }
+    .mode-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: var(--space-sm);
+      font-family: var(--sans);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .mode-row label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .mode-row input { accent-color: var(--mark); }
     #ask-form { display: flex; gap: var(--space-sm); }
     .passage-chip {
       display: none;
@@ -614,6 +631,12 @@
               </div>
               <button type="button" class="btn ghost" id="clear-passage">清除</button>
             </div>
+            <div class="mode-row">
+              <label>
+                <input type="checkbox" id="tutor-mode" />
+                Tutor 模式（Agentic RAG：可多轮检索再答）
+              </label>
+            </div>
             <form id="ask-form">
               <input id="problem" name="problem" placeholder="就这本书提一个问题" autocomplete="off" />
               <button class="btn" id="go" type="submit">提问</button>
@@ -696,6 +719,7 @@
     const passageChip = document.querySelector("#passage-chip");
     const passagePreview = document.querySelector("#passage-preview");
     const clearPassageBtn = document.querySelector("#clear-passage");
+    const tutorMode = document.querySelector("#tutor-mode");
 
     let current = null;
     let lastHits = [];
@@ -1355,31 +1379,55 @@
       if (!problem || button.disabled) return;
       if (current) current.close();
 
+      const useTutor = !!(tutorMode && tutorMode.checked);
       addTurn("你", problem);
-      const answerBody = addTurn("助手", "");
+      const answerBody = addTurn(useTutor ? "Tutor" : "助手", "");
       let rawAnswer = "";
+      let stepLines = [];
       sourcesList.innerHTML = "<p class='empty'>正在查找原文…</p>";
       button.disabled = true;
       input.value = "";
 
       const sid = getSessionId();
+      const endpoint = useTutor ? "/tutor" : "/ask";
       let url =
-        "/ask?problem=" +
+        endpoint +
+        "?problem=" +
         encodeURIComponent(problem) +
         "&session_id=" +
         encodeURIComponent(sid);
       if (selectedBook) {
         url += "&doc_id=" + encodeURIComponent(selectedBook);
       }
-      // GET 长度有限：框选过长时截断发送（服务端仍会再截）
-      const passageToSend = pendingPassage
-        ? pendingPassage.slice(0, 800)
-        : "";
-      if (passageToSend) {
-        url += "&passage=" + encodeURIComponent(passageToSend);
+      if (!useTutor) {
+        const passageToSend = pendingPassage
+          ? pendingPassage.slice(0, 800)
+          : "";
+        if (passageToSend) {
+          url += "&passage=" + encodeURIComponent(passageToSend);
+        }
       }
       setPendingPassage("");
       current = new EventSource(url);
+      current.addEventListener("step", (message) => {
+        let step = null;
+        try {
+          step = JSON.parse(message.data);
+        } catch (_) {
+          return;
+        }
+        if (!step) return;
+        if (step.type === "tool_call") {
+          const args = step.args ? JSON.stringify(step.args) : "";
+          stepLines.push("→ " + (step.name || "tool") + " " + args);
+        } else if (step.type === "tool_result") {
+          stepLines.push(
+            "← " + (step.name || "tool") + "：" + (step.preview || "")
+          );
+        }
+        answerBody.textContent =
+          (stepLines.length ? stepLines.join("\n") + "\n\n" : "") + rawAnswer;
+      });
       current.addEventListener("sources", (message) => {
         renderHits(JSON.parse(message.data));
       });
@@ -1389,12 +1437,16 @@
           piece = JSON.parse(message.data);
         } catch (_) {}
         rawAnswer += piece;
-        answerBody.textContent = rawAnswer;
+        answerBody.textContent =
+          (stepLines.length ? stepLines.join("\n") + "\n\n" : "") + rawAnswer;
       });
       function finish() {
         button.disabled = false;
-        if (rawAnswer) {
-          answerBody.innerHTML = linkifyCites(rawAnswer);
+        if (rawAnswer || stepLines.length) {
+          const merged =
+            (stepLines.length ? escapeHtml(stepLines.join("\n")) + "\n\n" : "") +
+            linkifyCites(rawAnswer);
+          answerBody.innerHTML = merged.replace(/\n/g, "<br>");
           bindCiteClicks(answerBody);
         }
         if (current) {

@@ -17,6 +17,7 @@ from pipeline import REFUSE_NO_HIT, begin_ask
 from reindex import rebuild_all
 from session_store import append, clear, get
 from store import load_chunks
+from tutor_agent import run_tutor
 
 _ROOT = Path(__file__).resolve().parent
 load_dotenv(_ROOT / ".env", override=True)
@@ -356,6 +357,53 @@ def ask_api(
     except Exception:
         logger.exception("网页问答失败")
         yield ServerSentEvent(raw_data="出错了，详见服务端日志。", event="token")
+        yield ServerSentEvent(raw_data="error", event="done")
+
+
+@app.get("/tutor", response_class=EventSourceResponse)
+def tutor_api(
+    problem: str,
+    session_id: str = "",
+    doc_id: str = "",
+):
+    """P3 Tutor：Agentic RAG（create_agent）；工具 search_book / open_passage。
+
+    事件：step → sources → token → done。框选 passage 仍走 /ask。
+    """
+    text = (problem or "").strip()
+    sid = (session_id or "").strip()
+    scope = (doc_id or "").strip() or None
+    if not text:
+        yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
+        yield ServerSentEvent(raw_data="ok", event="done")
+        return
+
+    history = get(sid) if sid else []
+    try:
+        result = run_tutor(text, doc_id=scope, history=history)
+        for step in result.steps:
+            yield ServerSentEvent(event="step", data=step)
+        yield ServerSentEvent(
+            event="sources",
+            data=[
+                {
+                    "id": hit.get("id"),
+                    "doc_id": hit.get("doc_id"),
+                    "page": hit.get("page"),
+                    "text": hit.get("text") or "",
+                }
+                for hit in result.hits
+            ],
+        )
+        answer = result.answer or ""
+        yield ServerSentEvent(raw_data="回答:\n" + answer, event="token")
+        if sid:
+            append(sid, "user", text)
+            append(sid, "assistant", answer)
+        yield ServerSentEvent(raw_data="ok", event="done")
+    except Exception:
+        logger.exception("Tutor 问答失败")
+        yield ServerSentEvent(raw_data="Tutor 出错了，详见服务端日志。", event="token")
         yield ServerSentEvent(raw_data="error", event="done")
 
 

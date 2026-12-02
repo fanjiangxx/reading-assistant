@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -15,6 +16,7 @@ from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
 
 _store: Chroma | None = None
+_STORE_LOCK = threading.Lock()
 
 
 def _get_store() -> Chroma:
@@ -22,17 +24,20 @@ def _get_store() -> Chroma:
     global _store
     if _store is not None:
         return _store
-    model_name = (
-        os.getenv("FINRAG_EMBEDDING_MODEL")
-        or "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-    ).strip()
-    embeddings = HuggingFaceEmbeddings(model_name=model_name)
-    _store = Chroma(
-        collection_name="finrag_chunks",
-        embedding_function=embeddings,
-        persist_directory=str(_ROOT / "chroma_db"),
-    )
-    return _store
+    with _STORE_LOCK:
+        if _store is not None:
+            return _store
+        model_name = (
+            os.getenv("FINRAG_EMBEDDING_MODEL")
+            or "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+        ).strip()
+        embeddings = HuggingFaceEmbeddings(model_name=model_name)
+        _store = Chroma(
+            collection_name="finrag_chunks",
+            embedding_function=embeddings,
+            persist_directory=str(_ROOT / "chroma_db"),
+        )
+        return _store
 
 
 def _indexed_count() -> int:
