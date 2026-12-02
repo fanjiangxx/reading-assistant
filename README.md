@@ -9,7 +9,7 @@
 - 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号；切块可配 `FINRAG_CHUNK_MODE=fixed|recursive`、`FINRAG_CHUNK_SIZE`、`FINRAG_CHUNK_OVERLAP`（默认 **fixed/600/80**；5b 消融见下）
 - 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后重建向量库与 BM25；**本版不支持 MOBI/AZW3**（行程后续）
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
-- Web 演示：FastAPI + SSE（可选 `rewrite` → `sources` → `token` → `done`）；中栏/右栏同款全书连续正文（`GET /book/text`），点命中经 `GET /book/locate` 只滚动右侧高亮；无命中统一拒答
+- Web 演示：FastAPI + SSE（可选 `rewrite` → `sources` → `token` → `done`）；中栏/右栏同款全书（`GET /book/text`），点命中经 `GET /book/locate` 只动右侧高亮；**大书（约 >8 万字）分段显示 + 右侧点命中再加载**，避免年报双栏卡死；无命中统一拒答
 - Query Rewrite（5f）：多轮追问经 `query_rewrite.py` 改成独立检索问句再 RRF（`FINRAG_QUERY_REWRITE` 默认开；失败回退「上轮+本问」拼接）；生成仍用用户原文 + 会话
 - Tutor Agent（可选）：勾选「Tutor 模式」走 `GET /tutor`（Agentic RAG：`langchain.agents.create_agent` + `search_book` / `open_passage` / `save_note` / `list_notes` / `quiz_or_feynman`）；可用 `FINRAG_TUTOR_MODEL` 指定支持 tool-calling 的模型
 - 费曼/小测（P5）：勾选「费曼/小测」自动开 Tutor，并带 `mode=feynman|quiz`；Agent 先调 `quiz_or_feynman` 拿书内要点再请你讲解或出简答题，批改带出处

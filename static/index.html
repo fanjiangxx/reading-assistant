@@ -929,6 +929,9 @@
     let liveSelection = "";
     let bookLoadToken = 0;
     let bookFullText = "";
+    let bookIsLarge = false;
+    let midWindowCenter = 0;
+    let readerScrollTimer = null;
     let lastLocate = null;
     let lastAnswerText = "";
     let lastQuestionText = "";
@@ -942,6 +945,9 @@
     const CITE_RE = /\[([^\]\n]+?)\s+p\.(\d+)\]/g;
     const DEFERRED_EXT = /\.(mobi|azw3?)$/i;
     const ALLOWED_EXT = /\.(pdf|txt|md|markdown|epub)$/i;
+    // 超过此字数：中间栏窗口化、右侧先不装全书（避免年报双栏卡死）
+    const LARGE_BOOK_CHARS = 80000;
+    const BOOK_WINDOW_RADIUS = 14000;
 
     function getSessionId() {
       let id = localStorage.getItem(SESSION_KEY);
@@ -971,6 +977,8 @@
 
     function showReaderEmpty(meta, body) {
       bookFullText = "";
+      bookIsLarge = false;
+      midWindowCenter = 0;
       lastLocate = null;
       syncToMidBtn.disabled = true;
       readerMeta.className = "reader-meta empty";
@@ -984,38 +992,160 @@
         "点命中后，这里跳到全书对应位置并高亮（不是前后碎片段）。";
     }
 
-    function paintBookStream(el, text, highlight) {
+    function windowBounds(fullLen, center, radius) {
+      let start = Math.max(0, Math.floor(center) - radius);
+      let end = Math.min(fullLen, Math.floor(center) + radius);
+      const want = radius * 2;
+      if (end - start < want) {
+        if (start === 0) end = Math.min(fullLen, want);
+        else if (end === fullLen) start = Math.max(0, fullLen - want);
+      }
+      return { start: start, end: end };
+    }
+
+    function paintBookWindow(el, full, opts) {
+      opts = opts || {};
       el.className = "book-stream";
       el.textContent = "";
-      const full = text || "";
-      if (!highlight || highlight.start == null || highlight.end == null) {
-        el.textContent = full || "（空书）";
+      const text = full || "";
+      if (!text) {
+        el.textContent = "（空书）";
         return null;
       }
-      const start = Math.max(0, Math.min(Number(highlight.start), full.length));
-      const end = Math.max(start, Math.min(Number(highlight.end), full.length));
-      el.appendChild(document.createTextNode(full.slice(0, start)));
-      const mark = document.createElement("mark");
-      mark.className = "hit-mark";
-      mark.id = "evidence-hit";
-      mark.textContent = full.slice(start, end);
-      el.appendChild(mark);
-      el.appendChild(document.createTextNode(full.slice(end)));
+      const useWindow = !!opts.forceWindow || (bookIsLarge && text.length > LARGE_BOOK_CHARS);
+      if (!useWindow) {
+        if (!opts.highlight || opts.highlight.start == null || opts.highlight.end == null) {
+          el.textContent = text;
+          return null;
+        }
+        const hs = Math.max(0, Math.min(Number(opts.highlight.start), text.length));
+        const he = Math.max(hs, Math.min(Number(opts.highlight.end), text.length));
+        el.appendChild(document.createTextNode(text.slice(0, hs)));
+        const markFull = document.createElement("mark");
+        markFull.className = "hit-mark";
+        markFull.id = opts.markId || "evidence-hit";
+        markFull.textContent = text.slice(hs, he);
+        el.appendChild(markFull);
+        el.appendChild(document.createTextNode(text.slice(he)));
+        return markFull;
+      }
+
+      let center = opts.center != null ? Number(opts.center) : 0;
+      if (opts.highlight && opts.highlight.start != null) {
+        const hs0 = Number(opts.highlight.start);
+        const he0 =
+          opts.highlight.end != null ? Number(opts.highlight.end) : hs0;
+        center = Math.floor((hs0 + he0) / 2);
+      }
+      const bounds = windowBounds(text.length, center, BOOK_WINDOW_RADIUS);
+      if (opts.trackMid) midWindowCenter = center;
+
+      if (bounds.start > 0) {
+        const tip = document.createElement("p");
+        tip.className = "empty";
+        tip.textContent =
+          "……上文已省略（约前 " + bounds.start + " 字）。滚到顶部可加载更前。";
+        el.appendChild(tip);
+      }
+      const slice = text.slice(bounds.start, bounds.end);
+      let mark = null;
+      if (opts.highlight && opts.highlight.start != null && opts.highlight.end != null) {
+        const hs = Number(opts.highlight.start);
+        const he = Number(opts.highlight.end);
+        const localS = Math.max(0, Math.min(hs - bounds.start, slice.length));
+        const localE = Math.max(localS, Math.min(he - bounds.start, slice.length));
+        if (hs < bounds.end && he > bounds.start) {
+          el.appendChild(document.createTextNode(slice.slice(0, localS)));
+          mark = document.createElement("mark");
+          mark.className = "hit-mark";
+          mark.id = opts.markId || "evidence-hit";
+          mark.textContent = slice.slice(localS, localE);
+          el.appendChild(mark);
+          el.appendChild(document.createTextNode(slice.slice(localE)));
+        } else {
+          el.appendChild(document.createTextNode(slice));
+        }
+      } else {
+        el.appendChild(document.createTextNode(slice));
+      }
+      if (bounds.end < text.length) {
+        const tip2 = document.createElement("p");
+        tip2.className = "empty";
+        tip2.textContent =
+          "……下文已省略（还剩约 " +
+          (text.length - bounds.end) +
+          " 字）。滚到底部可加载更后。";
+        el.appendChild(tip2);
+      }
       return mark;
     }
+
+    function paintMidPane(center, highlight) {
+      const mark = paintBookWindow(readerBody, bookFullText, {
+        center: center != null ? center : midWindowCenter,
+        highlight: highlight || null,
+        forceWindow: bookIsLarge,
+        trackMid: true,
+        markId: "mid-hit",
+      });
+      return mark;
+    }
+
+    function paintEvidencePlaceholder() {
+      evidenceMeta.className = "reader-meta";
+      evidenceMeta.textContent = bookIsLarge
+        ? "大书模式：点上方命中后再加载附近原文（避免卡住）"
+        : "同款全书 · 点上方命中后跳转此处";
+      evidenceBody.className = "book-stream empty";
+      evidenceBody.textContent = bookIsLarge
+        ? "右侧暂不装入全书。点检索命中后，这里只打开命中附近一段并高亮。"
+        : "点命中后跳到全书对应位置。";
+    }
+
+    function onReaderScrollNearEdge() {
+      if (!bookIsLarge || !bookFullText) return;
+      const el = readerBody;
+      const nearTop = el.scrollTop < 48;
+      const nearBottom =
+        el.scrollTop + el.clientHeight > el.scrollHeight - 48;
+      if (!nearTop && !nearBottom) return;
+      const win = windowBounds(
+        bookFullText.length,
+        midWindowCenter,
+        BOOK_WINDOW_RADIUS
+      );
+      const ratio =
+        el.scrollHeight > 0 ? el.scrollTop / el.scrollHeight : 0;
+      const approx = win.start + ratio * (win.end - win.start);
+      const step = BOOK_WINDOW_RADIUS;
+      if (nearBottom && win.end < bookFullText.length) {
+        paintMidPane(Math.min(bookFullText.length, approx + step), null);
+        el.scrollTop = Math.min(el.scrollHeight * 0.35, el.scrollHeight / 3);
+      } else if (nearTop && win.start > 0) {
+        paintMidPane(Math.max(0, approx - step), null);
+        el.scrollTop = Math.max(el.scrollHeight * 0.45, 80);
+      }
+    }
+
+    readerBody.addEventListener("scroll", () => {
+      if (!bookIsLarge) return;
+      if (readerScrollTimer) clearTimeout(readerScrollTimer);
+      readerScrollTimer = setTimeout(onReaderScrollNearEdge, 120);
+    });
 
     async function loadBook(docId) {
       const token = ++bookLoadToken;
       lastLocate = null;
       syncToMidBtn.disabled = true;
+      midWindowCenter = 0;
       readerMeta.className = "reader-meta";
       readerMeta.textContent = "正在打开「" + docId + "」…";
       readerBody.className = "book-stream empty";
       readerBody.textContent = "加载全书中…";
       evidenceMeta.className = "reader-meta";
-      evidenceMeta.textContent = "同步加载同款全书…";
+      evidenceMeta.textContent = "准备阅读区…";
       evidenceBody.className = "book-stream empty";
-      evidenceBody.textContent = "加载全书中…";
+      evidenceBody.textContent = "加载中…";
       try {
         const res = await fetch("/book/text?doc_id=" + encodeURIComponent(docId));
         const data = await res.json();
@@ -1028,16 +1158,25 @@
           return;
         }
         bookFullText = data.text || "";
-        const chars = data.char_count != null ? data.char_count : bookFullText.length;
+        const chars =
+          data.char_count != null ? data.char_count : bookFullText.length;
+        bookIsLarge = chars > LARGE_BOOK_CHARS;
         readerMeta.className = "reader-meta";
-        readerMeta.textContent =
-          "全书 · " + chars + " 字 · 可划词提问（证据跳转只动右侧）";
-        paintBookStream(readerBody, bookFullText, null);
+        readerMeta.textContent = bookIsLarge
+          ? "大书 · " +
+            chars +
+            " 字 · 分段显示（滚动接上下段）· 可划词提问"
+          : "全书 · " + chars + " 字 · 可划词提问（证据跳转只动右侧）";
+        paintMidPane(0, null);
         readerBody.scrollTop = 0;
-        evidenceMeta.className = "reader-meta";
-        evidenceMeta.textContent = "同款全书 · 点上方命中后跳转此处";
-        paintBookStream(evidenceBody, bookFullText, null);
-        evidenceBody.scrollTop = 0;
+        if (bookIsLarge) {
+          paintEvidencePlaceholder();
+        } else {
+          evidenceMeta.className = "reader-meta";
+          evidenceMeta.textContent = "同款全书 · 点上方命中后跳转此处";
+          paintBookWindow(evidenceBody, bookFullText, { forceWindow: false });
+          evidenceBody.scrollTop = 0;
+        }
       } catch (err) {
         if (token !== bookLoadToken) return;
         showReaderEmpty(
@@ -1056,10 +1195,16 @@
         (data.chunk_id || "") +
         " · 约第 " +
         (data.page || "?") +
-        " 页单元 · 已跳到全书位置";
-      const mark = paintBookStream(evidenceBody, bookFullText, data);
+        " 页单元 · 已跳到附近原文";
+      const mark = paintBookWindow(evidenceBody, bookFullText, {
+        highlight: data,
+        forceWindow: bookIsLarge,
+        markId: "evidence-hit",
+      });
       if (mark && mark.scrollIntoView) {
         mark.scrollIntoView({ block: "center", behavior: "smooth" });
+      } else {
+        evidenceBody.scrollTop = 0;
       }
     }
 
@@ -1111,12 +1256,14 @@
 
     syncToMidBtn.addEventListener("click", () => {
       if (!lastLocate || !bookFullText) return;
-      const mark = paintBookStream(readerBody, bookFullText, lastLocate);
+      const mark = paintMidPane(null, lastLocate);
       readerMeta.className = "reader-meta";
       readerMeta.textContent =
         "已同步到证据位置 · 可继续划词（之后滚动仍由你控制）";
       if (mark && mark.scrollIntoView) {
         mark.scrollIntoView({ block: "center", behavior: "smooth" });
+      } else {
+        readerBody.scrollTop = Math.min(120, readerBody.scrollHeight / 4);
       }
     });
 
@@ -1580,15 +1727,21 @@
     function resetReader() {
       if (selectedBook) {
         if (bookFullText) {
+          midWindowCenter = 0;
           readerMeta.className = "reader-meta";
-          readerMeta.textContent =
-            "全书已打开 · 可划词提问（证据跳转只动右侧）";
-          paintBookStream(readerBody, bookFullText, null);
-          evidenceMeta.className = "reader-meta";
-          evidenceMeta.textContent = "同款全书 · 点上方命中后跳转此处";
-          paintBookStream(evidenceBody, bookFullText, null);
+          readerMeta.textContent = bookIsLarge
+            ? "大书已打开 · 分段显示 · 可划词提问"
+            : "全书已打开 · 可划词提问（证据跳转只动右侧）";
+          paintMidPane(0, null);
+          readerBody.scrollTop = 0;
           lastLocate = null;
           syncToMidBtn.disabled = true;
+          if (bookIsLarge) paintEvidencePlaceholder();
+          else {
+            evidenceMeta.className = "reader-meta";
+            evidenceMeta.textContent = "同款全书 · 点上方命中后跳转此处";
+            paintBookWindow(evidenceBody, bookFullText, { forceWindow: false });
+          }
         } else {
           loadBook(selectedBook);
         }
@@ -1854,6 +2007,16 @@
       let rawAnswer = "";
       let stepLines = [];
       let rewriteNote = "";
+      let streamRaf = 0;
+      function flushStreamView() {
+        streamRaf = 0;
+        answerBody.textContent =
+          (stepLines.length ? stepLines.join("\n") + "\n\n" : "") + rawAnswer;
+      }
+      function scheduleStreamView() {
+        if (streamRaf) return;
+        streamRaf = requestAnimationFrame(flushStreamView);
+      }
       sourcesList.innerHTML = "<p class='empty'>正在查找原文…</p>";
       button.disabled = true;
       input.value = "";
@@ -1902,8 +2065,7 @@
             "← " + (step.name || "tool") + "：" + (step.preview || "")
           );
         }
-        answerBody.textContent =
-          (stepLines.length ? stepLines.join("\n") + "\n\n" : "") + rawAnswer;
+        scheduleStreamView();
       });
       current.addEventListener("rewrite", (message) => {
         try {
@@ -1934,10 +2096,13 @@
         } catch (_) {}
         rawAnswer += piece;
         lastAnswerText = rawAnswer.replace(/^回答:\n/, "");
-        answerBody.textContent =
-          (stepLines.length ? stepLines.join("\n") + "\n\n" : "") + rawAnswer;
+        scheduleStreamView();
       });
       function finish() {
+        if (streamRaf) {
+          cancelAnimationFrame(streamRaf);
+          streamRaf = 0;
+        }
         button.disabled = false;
         lastAnswerText = rawAnswer.replace(/^回答:\n/, "");
         if (rawAnswer || stepLines.length) {
