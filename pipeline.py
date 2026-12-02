@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from cite_check import apply_cite_guard
 from generate import generate
 from retrieve import retrieve
 from session_store import last_user_question
@@ -15,6 +16,19 @@ from table_calc import is_cost_table_question, cost_table_answer
 
 # 检索无命中（或全被距离门槛丢掉）时的统一拒答文案；网页/CLI/评测同源。
 REFUSE_NO_HIT = "知识库中没有足够证据，拒绝回答。"
+
+
+def _with_cite_guard(answer: str, hits: list[dict], *, hit_ok: bool) -> dict:
+    """答完后校验出处；返回 run_once 统一字段。"""
+    fixed, report = apply_cite_guard(answer, hits)
+    return {
+        "hit_ok": hit_ok,
+        "answer": fixed,
+        "hits": hits,
+        "cite_ok": bool(report["ok"]),
+        "cite_count": int(report["cite_count"]),
+        "unknown_cites": list(report["unknown_cites"]),
+    }
 
 
 def _retrieve_query(
@@ -89,25 +103,32 @@ def run_once(
     成本构成表演示题走抽表/计算；其它题仍是 retrieve + generate。
     doc_id 非空则只检索该书（评测默认不传=全库）。
     passage 非空则框选段落参与检索拼接与生成提示。
-    返回键：hit_ok (bool)、answer (str)、hits (list)。
+    返回键：hit_ok、answer、hits、cite_ok、cite_count、unknown_cites。
     """
     if is_cost_table_question(problem):
         hits, answer = cost_table_answer(problem)
-        return {"hit_ok": True, "answer": answer, "hits": hits}
+        return _with_cite_guard(answer, hits, hit_ok=True)
 
     hits = retrieve(
         _retrieve_query(problem, history, passage=passage),
         doc_id=doc_id,
     )
     if not hits:
-        return {"hit_ok": False, "answer": REFUSE_NO_HIT, "hits": []}
+        return {
+            "hit_ok": False,
+            "answer": REFUSE_NO_HIT,
+            "hits": [],
+            "cite_ok": True,
+            "cite_count": 0,
+            "unknown_cites": [],
+        }
     parts: list[str] = []
     for _think, answer_piece in _iter_pieces(
         hits, problem, history=history, passage=passage
     ):
         if answer_piece:
             parts.append(answer_piece)
-    return {"hit_ok": True, "answer": "".join(parts), "hits": hits}
+    return _with_cite_guard("".join(parts), hits, hit_ok=True)
 
 
 def begin_ask(

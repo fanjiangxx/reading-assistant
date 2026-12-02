@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import nullcontext
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import EventSourceResponse, HTMLResponse, JSONResponse
 from fastapi.sse import ServerSentEvent
+from langsmith import trace as ls_trace
 
 from book_view import book_context, book_locate, book_section, book_text, book_toc
 from ingest_pdf import list_data_files
 from notes_store import get_note, list_notes, save_note
+from cite_check import apply_cite_guard
+from observability import langsmith_tracing_on, log_langsmith_status
 from pipeline import REFUSE_NO_HIT, begin_ask
 from reindex import rebuild_all
 from session_store import append, clear, get
@@ -21,9 +25,15 @@ from store import load_chunks
 from tutor_agent import run_tutor
 
 _ROOT = Path(__file__).resolve().parent
+# 必须在首次 LLM/Agent 调用前把 .env 灌进 os.environ（含 LANGSMITH_*）
 load_dotenv(_ROOT / ".env", override=True)
 logger = logging.getLogger(__name__)
 app = FastAPI()
+
+
+@app.on_event("startup")
+def _log_observability() -> None:
+    log_langsmith_status(logger)
 
 # 启动时读一次；每次请求再读盘，避免改 HTML 后还像旧页。
 _HTML_PATH = _ROOT / "static" / "index.html"
@@ -61,6 +71,7 @@ def version():
             "has_new_session_button": "新会话" in text,
             "project_root": str(_ROOT),
             "html_path": str(_HTML_PATH),
+            "langsmith_tracing": langsmith_tracing_on(),
         }
     )
 
@@ -311,50 +322,75 @@ def ask_api(
     shown_answer_title = False
     last_was_think = False
     answer_parts: list[str] = []
+    # /ask 走 OpenAI SDK：用官方 trace 包一层根 run，LLM 由 wrap_openai 挂到其下
+    ask_ctx = (
+        ls_trace(
+            name="ask",
+            run_type="chain",
+            inputs={
+                "problem": text,
+                "doc_id": scope or "",
+                "has_passage": bool(focus),
+            },
+            tags=["ask"],
+            metadata={"doc_id": scope or "", "session_id": sid},
+        )
+        if langsmith_tracing_on()
+        else nullcontext()
+    )
     try:
-        hits, stream = begin_ask(
-            text, history=history, doc_id=scope, passage=focus
-        )
-        yield ServerSentEvent(
-            event="sources",
-            data=[
-                {
-                    "id": hit.get("id"),
-                    "doc_id": hit.get("doc_id"),
-                    "page": hit.get("page"),
-                    "text": hit.get("text") or "",
-                }
-                for hit in hits
-            ],
-        )
-        for hit_ok, think_piece, answer_piece in stream:
-            if not hit_ok:
-                yield ServerSentEvent(raw_data=REFUSE_NO_HIT, event="token")
-                answer_parts.append(REFUSE_NO_HIT)
-                if sid:
-                    append(sid, "user", text)
-                    append(sid, "assistant", REFUSE_NO_HIT)
-                yield ServerSentEvent(raw_data="refused", event="done")
-                return
-            if think_piece:
-                if not shown_think_title:
-                    yield ServerSentEvent(raw_data="思考中:\n", event="token")
-                    shown_think_title = True
-                yield ServerSentEvent(raw_data=think_piece, event="token")
-                last_was_think = True
-            if answer_piece:
-                if not shown_answer_title:
-                    if last_was_think:
-                        yield ServerSentEvent(raw_data="\n", event="token")
-                    yield ServerSentEvent(raw_data="回答:\n", event="token")
-                    shown_answer_title = True
-                yield ServerSentEvent(raw_data=answer_piece, event="token")
-                answer_parts.append(answer_piece)
-                last_was_think = False
-        if sid:
-            append(sid, "user", text)
-            append(sid, "assistant", "".join(answer_parts) or REFUSE_NO_HIT)
-        yield ServerSentEvent(raw_data="ok", event="done")
+        with ask_ctx:
+            hits, stream = begin_ask(
+                text, history=history, doc_id=scope, passage=focus
+            )
+            yield ServerSentEvent(
+                event="sources",
+                data=[
+                    {
+                        "id": hit.get("id"),
+                        "doc_id": hit.get("doc_id"),
+                        "page": hit.get("page"),
+                        "text": hit.get("text") or "",
+                    }
+                    for hit in hits
+                ],
+            )
+            for hit_ok, think_piece, answer_piece in stream:
+                if not hit_ok:
+                    yield ServerSentEvent(raw_data=REFUSE_NO_HIT, event="token")
+                    answer_parts.append(REFUSE_NO_HIT)
+                    if sid:
+                        append(sid, "user", text)
+                        append(sid, "assistant", REFUSE_NO_HIT)
+                    yield ServerSentEvent(raw_data="refused", event="done")
+                    return
+                if think_piece:
+                    if not shown_think_title:
+                        yield ServerSentEvent(raw_data="思考中:\n", event="token")
+                        shown_think_title = True
+                    yield ServerSentEvent(raw_data=think_piece, event="token")
+                    last_was_think = True
+                if answer_piece:
+                    if not shown_answer_title:
+                        if last_was_think:
+                            yield ServerSentEvent(raw_data="\n", event="token")
+                        yield ServerSentEvent(raw_data="回答:\n", event="token")
+                        shown_answer_title = True
+                    yield ServerSentEvent(raw_data=answer_piece, event="token")
+                    answer_parts.append(answer_piece)
+                    last_was_think = False
+            # 切片 5：流式收工后校验出处（仅 /ask；Tutor 不强制改写）
+            final_answer = "".join(answer_parts) or REFUSE_NO_HIT
+            guarded, cite_report = apply_cite_guard(final_answer, hits)
+            if not cite_report["ok"] and guarded != final_answer:
+                extra = guarded[len(final_answer) :]
+                if extra:
+                    yield ServerSentEvent(raw_data=extra, event="token")
+                final_answer = guarded
+            if sid:
+                append(sid, "user", text)
+                append(sid, "assistant", final_answer)
+            yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("网页问答失败")
         yield ServerSentEvent(raw_data="出错了，详见服务端日志。", event="token")

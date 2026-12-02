@@ -8,17 +8,20 @@
 
 - 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号
 - 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后重建向量库与 BM25；**本版不支持 MOBI/AZW3**（行程后续）
-- 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）
+- 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
 - Web 演示：FastAPI + SSE（`sources` → `token` → `done`）；中栏/右栏同款全书连续正文（`GET /book/text`），点命中经 `GET /book/locate` 只滚动右侧高亮；无命中统一拒答
 - Tutor Agent（可选）：勾选「Tutor 模式」走 `GET /tutor`（Agentic RAG：`langchain.agents.create_agent` + `search_book` / `open_passage` / `save_note` / `list_notes` / `quiz_or_feynman`）；可用 `FINRAG_TUTOR_MODEL` 指定支持 tool-calling 的模型
 - 费曼/小测（P5）：勾选「费曼/小测」自动开 Tutor，并带 `mode=feynman|quiz`；Agent 先调 `quiz_or_feynman` 拿书内要点再请你讲解或出简答题，批改带出处
 - 主动笔记：`data/notes/*.md`（Obsidian 友好）；`GET/POST /notes`；网页「存成笔记」与侧栏列表；Tutor 也可落盘（工具写长期记忆；本版不用空挂 DB）
-- 评测：`eval/run_baseline.py`（问答）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf 金标页召回对比）
+- LangSmith 观测（P6 最小）：可选 env 打开 tracing；`/tutor` 根 run 名 `tutor`（含 tool calls），`/ask` 根 run 名 `ask`（`wrap_openai`）；无 key 时本地问答照常
+- MCP 检索（竖切 6）：`mcp_server.py` 暴露 `search_filings` / `list_docs`（stdio，供 Cursor 调用）；内部走同一套 `retrieve`，**不在 MCP 里调大模型**（Cursor 已验收）
+- 引用校验（切片 5）：`cite_check.py` 核对回答里的 `[id p.N]` 是否属于本轮 hits；`/ask` 与 `run_once` 收工后若有假出处会追加【引用校验】说明（Tutor 暂不强制改写）
+- 评测：`eval/run_baseline.py`（问答，汇总 refuse / cite_ok）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf/rrf_rerank 金标页召回对比）
 - 表格窄路径：对成本构成表若干行（原材料 / 人工工资 / 折旧 / 能源）的同比或金额问法，从 PDF 抽数后计算或直接回报
 
 ## Stack
 
-Python 3.13+ · FastAPI · LangChain · Chroma · PyMuPDF · OpenAI-compatible LLM API（默认 DeepSeek）
+Python 3.13+ · FastAPI · LangChain · Chroma · PyMuPDF · MCP（FastMCP）· OpenAI-compatible LLM API（默认 DeepSeek）
 
 ## Requirements
 
@@ -66,9 +69,81 @@ HF_ENDPOINT=https://hf-mirror.com
 FINRAG_REBUILD_INDEX=1
 FINRAG_RETRIEVE_MODE=rrf
 FINRAG_RRF_K=60
+FINRAG_RERANK=0
+# FINRAG_RERANK=1
+# FINRAG_RERANK_MODEL=cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
 ```
 
+Rerank（粗排→精排）：官方推荐两阶段检索；本仓用本地 CrossEncoder（[retrieval-optimization](https://docs.langchain.com/oss/python/langchain/retrieval-optimization#rerank-retrieved-documents)），默认关闭以免拖慢演示。用户验收消融（`python eval/run_retrieval_ablation.py`，recall@5，金标页，2026-12-02）：vector 34.4% · bm25 81.2% · **rrf 75.0%** · **rrf_rerank 75.0%**（本集精排无增益 → 默认关；诚实可讲）。报告：`eval/runs/retrieval_ablation_20261202_110935.json`。
+
+### Observability（LangSmith）
+
+可选。官方环境变量打开自动追踪（[Trace with LangChain](https://docs.langchain.com/langsmith/trace-with-langchain)），不配则不影响本地问答。
+
+```text
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=your_langsmith_key
+LANGSMITH_PROJECT=finrag-tutor
+```
+
+验收：
+
+1. 填好上述变量后重启 `python main.py`（日志应出现 `LangSmith tracing on`；`GET /version` 里 `langsmith_tracing: true`）
+2. 网页勾选 **Tutor 模式**，就当前书问一题
+3. 打开 [smith.langchain.com](https://smith.langchain.com) → 项目 `finrag-tutor`（或你设的名字）→ 看到名为 **`tutor`** 的 run，可展开 `search_book` / `open_passage` / `quiz_or_feynman` 等工具步
+4. 普通提问（不勾 Tutor）应出现名为 **`ask`** 的 run
+5. 删掉 key 或设 `LANGSMITH_TRACING=false` 后重启：问答仍可用，只是不上报
+
 更换切块规则、embedding 模型，或怀疑索引过期时：设置 `FINRAG_REBUILD_INDEX=1` 后重新提问 / 跑评测，或删除项目下的 `chroma_db/` 后重建。
+
+### MCP（给 Cursor 用检索工具）
+
+把书库检索暴露成 MCP 工具（官方 [MCP Python SDK · FastMCP](https://py.sdk.modelcontextprotocol.io/v1/)；默认 **stdio**）。**只检索、不生成回答。**
+
+工具：
+
+- `list_docs`：看有哪些书（`doc_id` = 文件名）
+- `search_filings(query, doc_id?, top_k?)`：检索片段，带 `page`
+
+**1）先确认本机能直接调通（不经过 Cursor）：**
+
+```powershell
+cd "D:\obsidian\试用\ai应用开发\finrag_min_hand"
+.\.venv\Scripts\python.exe -c "from mcp_server import list_docs, search_filings; print(list_docs()); print(search_filings('营业收入', top_k=2))"
+```
+
+应打印文档列表，以及带 `page=` 的命中。
+
+**2）加到 Cursor：**
+
+打开 Cursor → Settings → MCP → Add new global MCP server（或编辑你的 `mcp.json`），加入（路径按你本机改）：
+
+```json
+{
+  "mcpServers": {
+    "finrag-search": {
+      "command": "D:\\obsidian\\试用\\ai应用开发\\finrag_min_hand\\.venv\\Scripts\\python.exe",
+      "args": [
+        "D:\\obsidian\\试用\\ai应用开发\\finrag_min_hand\\mcp_server.py"
+      ],
+      "cwd": "D:\\obsidian\\试用\\ai应用开发\\finrag_min_hand"
+    }
+  }
+}
+```
+
+保存后看 MCP 面板：`finrag-search` 应为已连接，工具列表里有 `search_filings` / `list_docs`。
+
+**3）验收调用：**
+
+在 Cursor 对话里让助手调用 `search_filings`，例如查询「营业收入」，或先 `list_docs` 再带上某本书的 `doc_id`。  
+过关：返回里有 `page=` 和原文片段。没过关：工具列表没有，或调用报错。
+
+可选：终端自检协议层（会挂起等 stdin，一般用 Cursor 即可）：
+
+```powershell
+.\.venv\Scripts\python.exe mcp_server.py
+```
 
 ## Usage
 
@@ -136,6 +211,11 @@ python table_yoy_demo.py 人工工资
 | `retrieve.py` / `generate.py` / `gateway.py` | 检索、生成、LLM 网关 |
 | `table_calc.py` | 表格抽取与同比计算 |
 | `pipeline.py` | 问答编排（含表格路由） |
+| `rerank.py` | CrossEncoder 精排（RRF 后可选） |
+| `mcp_server.py` | MCP：`search_filings` / `list_docs` → retrieve |
+| `cite_check.py` | 回答出处校验（假 `[id p.N]` 拦截说明） |
+| `observability.py` | LangSmith tracing 开关与启动日志 |
+| `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |
 | `eval/` | 题集、runner、历史跑次 |
 | `Dockerfile` / `docker-compose.yml` | 最小容器启动（单 api 服务） |

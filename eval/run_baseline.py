@@ -215,6 +215,10 @@ def main() -> None:
     total = 0
     right = 0
     by_type: dict[str, list[int]] = {}
+    cite_ok_n = 0
+    cite_total = 0
+    refuse_right = 0
+    refuse_total = 0
 
     with jsonl_path.open("w", encoding="utf-8") as out:
         for item in items:
@@ -229,9 +233,17 @@ def main() -> None:
             hit_ok = result["hit_ok"]
             answer = result["answer"]
             hits = result["hits"]
+            cite_ok = bool(result.get("cite_ok", True))
+            cite_total += 1
+            if cite_ok:
+                cite_ok_n += 1
             ok = grade(item, hit_ok, answer)
             if ok:
                 right += 1
+            if t == "refuse":
+                refuse_total += 1
+                if ok:
+                    refuse_right += 1
 
             bucket = by_type.setdefault(t, [0, 0])
             bucket[1] += 1
@@ -244,6 +256,9 @@ def main() -> None:
                 "type": t,
                 "ok": ok,
                 "hit_ok": hit_ok,
+                "cite_ok": cite_ok,
+                "cite_count": result.get("cite_count", 0),
+                "unknown_cites": result.get("unknown_cites") or [],
                 "question": item["question"],
                 "gold": item.get("gold"),
                 "source_page": item.get("source_page"),
@@ -261,11 +276,22 @@ def main() -> None:
             out.flush()
 
             _print_case(item, hit_ok, answer, hits, ok)
+            _safe_print(
+                f"cite_ok={cite_ok} cite_count={result.get('cite_count', 0)} "
+                f"unknown={result.get('unknown_cites') or []}"
+            )
 
     _safe_print("=" * 72)
     _safe_print(f"合计 {right}/{total}")
     for t, (r, n) in sorted(by_type.items()):
         _safe_print(f"  {t}: {r}/{n}")
+    if refuse_total:
+        _safe_print(f"拒答列 refuse: {refuse_right}/{refuse_total}")
+    if cite_total:
+        pct = 100.0 * cite_ok_n / cite_total
+        _safe_print(
+            f"引用校验 cite_ok: {cite_ok_n}/{cite_total} = {pct:.1f}%"
+        )
     _safe_print(f"jsonl: {jsonl_path}")
 
 
