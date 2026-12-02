@@ -115,8 +115,19 @@ Numbers below point to checked-in artifacts under `eval/runs/` or vault `项目/
 |----|------|
 | **Symptom** | Same RRF k=5 gold-page set: `fixed@400/80` beats default `fixed@600/80`; recursive at 600 is only a small bump. |
 | **Root cause** | **切块。** Smaller windows hit keyword/number pages more often; also ~48% more chunks (911→1352) → embed cost and fragmentation. |
-| **Status** | Ablation 2026-12-02 (`chunk_ablation_20261202_124116.json`): fixed@600 **75.0%**, recursive@600 **78.1%**, fixed@400 **81.2%**. **Default kept fixed/600/80** until end-to-end 18/34 is re-run; env knobs exist. |
+| **Status** | Ablation 2026-12-02 (`chunk_ablation_20261202_124116.json`): fixed@600 **75.0%**, recursive@600 **78.1%**, fixed@400 **81.2%**. **Default kept fixed/600/80**；同日端到端在该默认下复跑得 **27/34**，未为刷分改切到 400。 |
 | **Reproduce** | `python eval/run_chunk_ablation.py --k 5`. |
+
+---
+
+## 11. End-to-end score jumped after hybrid; remaining FAILs are mostly answer/grade
+
+| | |
+|----|------|
+| **Symptom** | Same 34-question set: old **18/34** (2026-10-15) → **27/34** after RRF default (2026-12-02). Seven still FAIL. |
+| **Root cause** | Gain mainly **检索** (hybrid). Remaining fails `q010,q027,q028,q029,q034,q038,q054` all had `hit_ok=True` → **生成/判分** side, not empty retrieval. |
+| **Status** | Report `eval/runs/20261202_191041.jsonl`. cite_ok 34/34. No default chunk/Rerank change this run. |
+| **Reproduce** | `python eval/run_baseline.py` (venv + API key). |
 
 ---
 
@@ -126,6 +137,7 @@ Numbers below point to checked-in artifacts under `eval/runs/` or vault `项目/
 2. **Refuse when evidence wrong company** (case 4): `refuse 2/2` + generation constraint.  
 3. **Measured Rerank no-gain** (case 7): maturity signal, not a missing feature.  
 4. **Cite check** (case 8): not prompt-only.  
-5. **Query Rewrite for follow-ups** (case 9): rewrite ≠ string concat.
+5. **Query Rewrite for follow-ups** (case 9): rewrite ≠ string concat.  
+6. **18/34 → 27/34** (case 11): same exam, hybrid retrieve.
 
 Also see vault `项目/FinRAG/面试口述-数字与演示.md`.
