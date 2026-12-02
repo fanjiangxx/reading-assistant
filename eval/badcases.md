@@ -1,10 +1,12 @@
-# Retrieval / QA failure notes
+# Retrieval / QA failure notes（badcase 册 · 5g）
 
-Engineering notes from eval runs and demos. Not interview scripts.
+Engineering notes from eval runs and demos. Interview use: pick 2–3 cases and say **symptom → root class → what we changed / what we still don’t do**.
 
-Each item: **symptom / root cause / status / how to reproduce**.
+Each item: **Symptom / Root cause（五分类）/ Status / Reproduce**.
 
-Numbers below are from checked-in artifacts only.
+五分类口径：`检索` · `切块/表格` · `生成` · `判分` · `题坏` ·（附）`工程运行时`。
+
+Numbers below point to checked-in artifacts under `eval/runs/` or vault `项目/FinRAG/进度.md`.
 
 ---
 
@@ -13,8 +15,8 @@ Numbers below are from checked-in artifacts only.
 | | |
 |----|------|
 | **Symptom** | Same question set, `k=5`: gold page often missing from vector top‑k; BM25 usually includes it. |
-| **Root cause** | **Retrieval.** Annual-report questions are keyword/number heavy; sparse match beats dense “nearby topic” pages. |
-| **Status** | Default path is **RRF** (vector + BM25). Ablation 2026-11-27 (`eval/runs/retrieval_ablation_20261127_154200.json`): vector **11/32=34.4%**, bm25 **26/32=81.2%**, rrf **23/32=71.9%**. On this corpus BM25 alone is highest; RRF still far above dense-only. |
+| **Root cause** | **检索。** Annual-report questions are keyword/number heavy; sparse match beats dense “nearby topic” pages. |
+| **Status** | Default path is **RRF** (vector + BM25). User ablation 2026-12-02 (`retrieval_ablation_20261202_110935.json`): vector **11/32=34.4%**, bm25 **26/32=81.2%**, rrf **24/32=75.0%**, rrf_rerank **24/32=75.0%**. On this corpus BM25 alone is highest; RRF still far above dense-only. Older 11-27 row had rrf 23/32—same story. |
 | **Reproduce** | `python eval/run_retrieval_ablation.py` → `summary.recall_pct`. |
 
 ---
@@ -24,8 +26,8 @@ Numbers below are from checked-in artifacts only.
 | | |
 |----|------|
 | **Symptom** | “KUKA 300kg+ domestic share”; gold `47.4%` on **p.36**. Dense top‑5 hits 17/18/20/37… (no 36) → numeric FAIL on baseline. |
-| **Root cause** | **Retrieval.** p.37 also mentions KUKA but not the gold sentence. |
-| **Status** | Attributed in `eval/runs/20261012_090119.jsonl`. After BM25/RRF (2026-11-27 ablation): vector still misses; **bm25 / rrf retrieve p.36**. Full QA set **18/34** not re-run for this change—keep recall stats and end-to-end score separate. |
+| **Root cause** | **检索。** p.37 also mentions KUKA but not the gold sentence. |
+| **Status** | Attributed in `eval/runs/20261012_090119.jsonl`. After BM25/RRF: vector still misses; **bm25 / rrf retrieve p.36**. Full QA set **18/34** not re-run for hybrid—keep recall stats and end-to-end score separate. |
 | **Reproduce** | `q007` in `baseline_questions.json`; compare `vector_pages` / `bm25_pages` / `rrf_pages` in the ablation JSON. |
 
 ---
@@ -35,9 +37,9 @@ Numbers below are from checked-in artifacts only.
 | | |
 |----|------|
 | **Symptom** | “Fang Hongbo shares held”; gold on **p.67**. Dense hits 85/116/126…; model cannot find the figure. Hit text sometimes shows a **truncated** shareholder table. |
-| **Root cause** | **Retrieval** primary; **chunking/tables** secondary (header and numbers split across chunks). |
-| **Status** | Known limit; no general table-chunk rewrite yet. Ablation 2026-11-27: bm25 hits p.67; **rrf can still miss** (fusion ≠ always best). `table_calc` covers a narrow cost-YoY path only. |
-| **Reproduce** | `q017`; ablation row `vector=false, bm25=true, rrf=false`. |
+| **Root cause** | **检索** primary; **切块/表格** secondary (header and numbers split across chunks). |
+| **Status** | Known limit; no general table-chunk rewrite yet. Ablation: bm25 hits p.67; **rrf can still miss** (fusion ≠ always best). `table_calc` covers a narrow cost-YoY path only. |
+| **Reproduce** | `q017`; ablation row `vector=false, bm25=true, rrf=false` (see 11-27 / 12-02 JSON). |
 
 ---
 
@@ -46,9 +48,9 @@ Numbers below are from checked-in artifacts only.
 | | |
 |----|------|
 | **Symptom** | “Haier 2025 net profit” with only Midea docs in the store. Model usually refuses, but retrieval may still return `hit=True` (Midea chunks pass `FINRAG_MAX_DISTANCE`). |
-| **Root cause** | **Retrieval threshold:** similar financial wording. Refusal relies more on **generation constraints** than on empty hits. |
-| **Status** | Known limit. `q061` false FAIL from narrow refuse lexicon → widened `refuse_match` (2026-10-15), refuse 2/2. No hard company-name metadata filter yet. |
-| **Reproduce** | Web or `python eval/run_baseline.py --ids q062` (API key required). |
+| **Root cause** | **检索** threshold (similar financial wording) + **生成** must refuse. Empty-hit gate alone is not enough. |
+| **Status** | `q061` false FAIL from narrow refuse lexicon → widened `refuse_match` (2026-10-15). User recheck 2026-12-02: `run_baseline --types refuse` → **refuse 2/2**, cite_ok **2/2** (`20261202_121908.jsonl`). No hard company-name metadata filter yet. |
+| **Reproduce** | `python eval/run_baseline.py --types refuse` or `--ids q062` (API key required). |
 
 ---
 
@@ -57,7 +59,7 @@ Numbers below are from checked-in artifacts only.
 | | |
 |----|------|
 | **Symptom** | “Midea AC 2025 profit?” then “What about revenue?”. Follow-up resolves to AC revenue; store has group totals only → **refuse**, may cite group revenue page and say it is not segment revenue. |
-| **Root cause** | **Evidence granularity** (group ≠ segment). Multi-turn uses in-memory `session_id` + prior user question in retrieve. |
+| **Root cause** | **切块/证据粒度**（集团合计 ≠ 分产品）。Multi-turn uses in-memory `session_id` + prior user question in retrieve. |
 | **Status** | Handled by refuse + citation; demoed 2026-11-27. No fake segment table. |
 | **Reproduce** | Web: ask AC profit → ask “那营收呢?”; thread should keep both turns. |
 
@@ -68,6 +70,39 @@ Numbers below are from checked-in artifacts only.
 | | |
 |----|------|
 | **Symptom** | Right after `main.py` start, first ask takes long; later asks in the same process are usually faster. |
-| **Root cause** | **Runtime load** of the local embedding model into RAM—not a full Chroma rebuild each ask (unless `FINRAG_REBUILD_INDEX=1` or `chroma_db/` deleted). |
-| **Status** | Expected for local demo; document in README if needed. |
+| **Root cause** | **工程运行时**：local embedding (and optional CrossEncoder if `FINRAG_RERANK=1`) load into RAM—not a full Chroma rebuild each ask (unless `FINRAG_REBUILD_INDEX=1` or `chroma_db/` deleted). |
+| **Status** | Expected for local demo; README notes first-load cost. Keep `FINRAG_RERANK` default **off**. |
 | **Reproduce** | Restart server → time first ask → time second ask. |
+
+---
+
+## 7. Rerank adds no recall@5 gain on this set
+
+| | |
+|----|------|
+| **Symptom** | After RRF pool + CrossEncoder (`mmarco-mMiniLMv2-L12-H384-v1`), gold-page recall@5 stays flat vs RRF alone. |
+| **Root cause** | **检索。** On keyword-heavy filings, BM25/RRF already surface the gold page; local CE reorder does not add new pages into top‑5. |
+| **Status** | Honest no-gain. User run `retrieval_ablation_20261202_110935.json`: **rrf 75.0% = rrf_rerank 75.0%**. Default `FINRAG_RERANK=0`. Still demoable as “we measured and kept the switch off”. |
+| **Reproduce** | `python eval/run_retrieval_ablation.py --k 5` → compare `rrf` vs `rrf_rerank`. |
+
+---
+
+## 8. Hallucinated cite labels (pre–slice-5)
+
+| | |
+|----|------|
+| **Symptom** | Model could emit `[some_id p.N]` that never appeared in this turn’s `hits` (prompt asked for cites but nothing verified). |
+| **Root cause** | **生成** unconstrained by post-check; UI could still linkify looking strings. |
+| **Status** | Slice 5 (2026-12-02): `cite_check.py` on `/ask` + `run_once`; unknown cites get a trailing 【引用校验】 note. Tutor path not force-rewritten yet. Self-check: `python cite_check.py`. Refuse subset cite_ok 100% on 20261202_121908. |
+| **Reproduce** | `python cite_check.py`; or craft answer with fake id against real hits in a unit-style call to `apply_cite_guard`. |
+
+---
+
+## Interview cheat-sheet (pick two)
+
+1. **Dense weak → hybrid RRF** (case 1 + 2): show ablation percentages.  
+2. **Refuse when evidence wrong company** (case 4): `refuse 2/2` + generation constraint.  
+3. **Measured Rerank no-gain** (case 7): maturity signal, not a missing feature.  
+4. **Cite check** (case 8): not prompt-only.
+
+Also see vault `项目/FinRAG/面试口述-数字与演示.md`.

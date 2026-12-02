@@ -17,6 +17,7 @@
 - MCP 检索（竖切 6）：`mcp_server.py` 暴露 `search_filings` / `list_docs`（stdio，供 Cursor 调用）；内部走同一套 `retrieve`，**不在 MCP 里调大模型**（Cursor 已验收）
 - 引用校验（切片 5）：`cite_check.py` 核对回答里的 `[id p.N]` 是否属于本轮 hits；`/ask` 与 `run_once` 收工后若有假出处会追加【引用校验】说明（Tutor 暂不强制改写）
 - 评测：`eval/run_baseline.py`（问答，汇总 refuse / cite_ok）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf/rrf_rerank 金标页召回对比）
+- **Badcase 册（5g）：** [`eval/badcases.md`](eval/badcases.md) — 检索/切块/生成等失败案例（症状 / 根因 / 状态 / 复现），面试可讲 2～3 条
 - 表格窄路径：对成本构成表若干行（原材料 / 人工工资 / 折旧 / 能源）的同比或金额问法，从 PDF 抽数后计算或直接回报
 
 ## Stack
@@ -187,7 +188,7 @@ python eval/run_retrieval_ablation.py
 ```
 
 问答报告：`eval/runs/<timestamp>.jsonl`。检索消融：`eval/runs/retrieval_ablation_*.json`。  
-Failure analysis from eval/demos: [`eval/badcases.md`](eval/badcases.md).
+**失败分析 / 面试可讲 badcase：** [`eval/badcases.md`](eval/badcases.md)（≥8 条；含 RRF vs Rerank、refuse/cite）。
 
 ### Table path smoke test
 
@@ -217,12 +218,12 @@ python table_yoy_demo.py 人工工资
 | `observability.py` | LangSmith tracing 开关与启动日志 |
 | `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |
-| `eval/` | 题集、runner、历史跑次 |
+| `eval/` | 题集、runner、历史跑次；[`badcases.md`](eval/badcases.md) 失败案例册 |
 | `Dockerfile` / `docker-compose.yml` | 最小容器启动（单 api 服务） |
 
 ## Limitations
 
-当前版本不包含：文档上传 UI、重排序、通用表格解析、账号体系、业务数据库、以及生产级多副本/鉴权部署。混合检索（向量 + BM25 + RRF）已包含；Compose 仅为单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、账号体系、业务数据库、以及生产级多副本/鉴权部署。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 仅为单机演示，不是云上生产方案。
 
 ## License
 
