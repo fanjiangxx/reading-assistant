@@ -77,6 +77,12 @@
       flex-direction: column;
       gap: var(--space-sm);
     }
+    .sidebar-section.notes-section {
+      flex: 0 1 38%;
+      max-height: 38%;
+      border-top: 1px solid var(--line);
+      padding-top: var(--space-sm);
+    }
     .sidebar-section h2 {
       margin: 0;
       font-family: var(--sans);
@@ -85,7 +91,7 @@
       color: var(--muted);
       letter-spacing: 0.06em;
     }
-    #book-list {
+    #book-list, #notes-list {
       flex: 1;
       overflow: auto;
       display: flex;
@@ -95,6 +101,154 @@
       padding: 0;
       list-style: none;
     }
+    #notes-list li button {
+      width: 100%;
+      text-align: left;
+      border: 1px solid transparent;
+      background: transparent;
+      border-radius: 8px;
+      padding: 8px 10px;
+      cursor: pointer;
+      font: 12px/1.35 var(--sans);
+      color: var(--ink);
+    }
+    #notes-list li button:hover {
+      background: color-mix(in srgb, #fff 55%, var(--sidebar));
+      border-color: var(--line);
+    }
+    #notes-list .note-meta {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      margin-top: 2px;
+    }
+    #notes-list li button.active {
+      background: #fff;
+      border-color: var(--mark);
+    }
+    .note-sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: color-mix(in srgb, var(--ink) 35%, transparent);
+      z-index: 40;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s ease;
+    }
+    .note-sheet-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .note-sheet {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -48%) scale(0.98);
+      width: min(640px, calc(100vw - 32px));
+      max-height: min(78vh, 720px);
+      z-index: 41;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      box-shadow: 0 18px 50px color-mix(in srgb, var(--ink) 18%, transparent);
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .note-sheet.open {
+      display: flex;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    .note-sheet-head {
+      flex-shrink: 0;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .note-sheet-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-family: var(--sans);
+      font-weight: 650;
+      line-height: 1.35;
+    }
+    .note-sheet-path {
+      margin: 4px 0 0;
+      font-family: var(--sans);
+      font-size: 12px;
+      color: var(--muted);
+      word-break: break-all;
+    }
+    .note-sheet-body {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 16px 18px 20px;
+      font-size: 15px;
+      line-height: 1.7;
+    }
+    .md-body h2, .md-body h3 {
+      font-family: var(--sans);
+      font-weight: 650;
+      margin: 1.1em 0 0.45em;
+      line-height: 1.35;
+      color: var(--ink);
+    }
+    .md-body h2 { font-size: 1.15em; }
+    .md-body h3 { font-size: 1.05em; }
+    .md-body p {
+      margin: 0 0 0.75em;
+    }
+    .md-body ul {
+      margin: 0 0 0.75em;
+      padding-left: 1.35em;
+    }
+    .md-body li {
+      margin: 0.25em 0;
+    }
+    .md-body strong {
+      font-weight: 700;
+    }
+    .md-body .cite {
+      margin: 0 2px;
+      vertical-align: baseline;
+    }
+    .md-steps {
+      margin: 0 0 0.9em;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--mark-soft) 70%, #fff);
+      border: 1px solid var(--line);
+      font-family: var(--sans);
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+    .turn .body.md-body {
+      white-space: normal;
+    }
+    .note-sheet-foot {
+      flex-shrink: 0;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 10px 14px;
+      border-top: 1px solid var(--line);
+      background: color-mix(in srgb, var(--paper) 70%, #fff);
+    }
+    .notes-status {
+      font-family: var(--sans);
+      font-size: 11px;
+      color: var(--muted);
+      margin: 0;
+      min-height: 1.2em;
+    }
+    .notes-status.ok { color: var(--ok); }
+    .notes-status.err { color: var(--err); }
     #book-list li button {
       width: 100%;
       text-align: left;
@@ -607,6 +761,11 @@
         <h2>书库</h2>
         <ul id="book-list"><li><p class="empty">加载中…</p></li></ul>
       </div>
+      <div class="sidebar-section notes-section">
+        <h2>笔记 · Markdown</h2>
+        <p class="notes-status" id="notes-status"></p>
+        <ul id="notes-list"><li><p class="empty">加载中…</p></li></ul>
+      </div>
       <div class="sidebar-foot">
         <button type="button" class="btn block" id="open-import">导入书籍</button>
       </div>
@@ -644,7 +803,12 @@
           </div>
           <div class="panel-head">
             <h2>对话记录</h2>
-            <button id="new-session" class="btn ghost" type="button">新会话</button>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button id="save-note-btn" class="btn secondary" type="button" title="把最近一轮助手回答存成 Markdown">
+                存成笔记
+              </button>
+              <button id="new-session" class="btn ghost" type="button">新会话</button>
+            </div>
           </div>
           <div id="thread"><p class="empty">对话会出现在这里。</p></div>
         </section>
@@ -672,6 +836,22 @@
       </div>
     </div>
   </div>
+
+  <div class="note-sheet-backdrop" id="note-sheet-backdrop" hidden></div>
+  <section class="note-sheet" id="note-sheet" aria-label="笔记阅读" aria-hidden="true">
+    <div class="note-sheet-head">
+      <div>
+        <h2 id="note-sheet-title">笔记</h2>
+        <p class="note-sheet-path" id="note-sheet-path"></p>
+      </div>
+      <button type="button" class="btn ghost" id="close-note-sheet">关闭</button>
+    </div>
+    <div class="note-sheet-body" id="note-sheet-body"></div>
+    <div class="note-sheet-foot">
+      <button type="button" class="btn secondary" id="copy-note-path">复制路径</button>
+      <button type="button" class="btn" id="close-note-sheet-ok">完成</button>
+    </div>
+  </section>
 
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
   <aside class="drawer" id="import-drawer" aria-label="导入书籍" aria-hidden="true">
@@ -705,6 +885,17 @@
     const newSessionBtn = document.querySelector("#new-session");
     const bookFile = document.querySelector("#book-file");
     const bookList = document.querySelector("#book-list");
+    const notesList = document.querySelector("#notes-list");
+    const notesStatus = document.querySelector("#notes-status");
+    const saveNoteBtn = document.querySelector("#save-note-btn");
+    const noteSheet = document.querySelector("#note-sheet");
+    const noteSheetBackdrop = document.querySelector("#note-sheet-backdrop");
+    const noteSheetTitle = document.querySelector("#note-sheet-title");
+    const noteSheetPath = document.querySelector("#note-sheet-path");
+    const noteSheetBody = document.querySelector("#note-sheet-body");
+    const closeNoteSheetBtn = document.querySelector("#close-note-sheet");
+    const closeNoteSheetOk = document.querySelector("#close-note-sheet-ok");
+    const copyNotePathBtn = document.querySelector("#copy-note-path");
     const currentBookTitle = document.querySelector("#current-book-title");
     const dropzone = document.querySelector("#dropzone");
     const importQueueEl = document.querySelector("#import-queue");
@@ -729,6 +920,9 @@
     let bookLoadToken = 0;
     let bookFullText = "";
     let lastLocate = null;
+    let lastAnswerText = "";
+    let lastQuestionText = "";
+    let openNotePath = "";
     let queue = [];
     let queueRunning = false;
     let queueSeq = 0;
@@ -1000,6 +1194,172 @@
       }
     }
 
+    function setNotesStatus(text, kind) {
+      if (!notesStatus) return;
+      notesStatus.textContent = text || "";
+      notesStatus.className = "notes-status" + (kind ? " " + kind : "");
+    }
+
+    function closeNoteSheet() {
+      if (noteSheet) {
+        noteSheet.classList.remove("open");
+        noteSheet.setAttribute("aria-hidden", "true");
+      }
+      if (noteSheetBackdrop) {
+        noteSheetBackdrop.classList.remove("open");
+        noteSheetBackdrop.hidden = true;
+      }
+      openNotePath = "";
+      notesList &&
+        notesList.querySelectorAll("button.active").forEach((b) => {
+          b.classList.remove("active");
+        });
+    }
+
+    function openNoteSheet(note) {
+      if (!noteSheet || !note) return;
+      openNotePath = note.path || "";
+      noteSheetTitle.textContent = note.title || note.id || "笔记";
+      noteSheetPath.textContent = openNotePath
+        ? "文件：" + openNotePath + "（可用 Obsidian 打开 data/notes）"
+        : "";
+      paintRich(noteSheetBody, note.body || "", { closeNoteOnCite: true });
+      noteSheet.classList.add("open");
+      noteSheet.setAttribute("aria-hidden", "false");
+      if (noteSheetBackdrop) {
+        noteSheetBackdrop.hidden = false;
+        noteSheetBackdrop.classList.add("open");
+      }
+    }
+
+    async function openNoteById(noteId, activateBtn) {
+      try {
+        const r = await fetch("/notes/" + encodeURIComponent(noteId));
+        const d = await r.json();
+        if (!r.ok || !d.ok) {
+          setNotesStatus((d && d.error) || "读取失败", "err");
+          return;
+        }
+        notesList &&
+          notesList.querySelectorAll("button.active").forEach((b) => {
+            b.classList.remove("active");
+          });
+        if (activateBtn) activateBtn.classList.add("active");
+        openNoteSheet(d.note);
+        setNotesStatus("正在阅读：" + (d.note.title || noteId), "ok");
+      } catch (err) {
+        setNotesStatus(
+          "读取失败：" + (err && err.message ? err.message : err),
+          "err"
+        );
+      }
+    }
+
+    async function refreshNotes() {
+      if (!notesList) return;
+      try {
+        const res = await fetch("/notes?limit=30");
+        const data = await res.json();
+        const notes = (data && data.notes) || [];
+        notesList.innerHTML = "";
+        if (!notes.length) {
+          const li = document.createElement("li");
+          li.innerHTML =
+            '<p class="empty">还没有笔记。答完后点「存成笔记」，或让 Tutor 记下来。</p>';
+          notesList.appendChild(li);
+          return;
+        }
+        notes.forEach((n) => {
+          const li = document.createElement("li");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.dataset.noteId = n.id;
+          btn.innerHTML =
+            escapeHtml(n.title || n.id) +
+            '<span class="note-meta">' +
+            escapeHtml(n.source || "") +
+            (n.created ? " · " + escapeHtml(String(n.created).slice(0, 19)) : "") +
+            "</span>";
+          btn.title = n.preview || n.path || "";
+          btn.addEventListener("click", () => openNoteById(n.id, btn));
+          li.appendChild(btn);
+          notesList.appendChild(li);
+        });
+      } catch (err) {
+        notesList.innerHTML =
+          '<li><p class="empty">笔记加载失败：' +
+          escapeHtml(err && err.message ? err.message : String(err)) +
+          "</p></li>";
+      }
+    }
+
+    async function saveCurrentAnswerAsNote() {
+      const answer = (lastAnswerText || "").trim();
+      if (!answer) {
+        setNotesStatus("还没有可保存的回答。先提问一次。", "err");
+        return;
+      }
+      const title =
+        (lastQuestionText || "").trim().slice(0, 40) ||
+        (selectedBook ? selectedBook + " · 要点" : "学习笔记");
+      const body =
+        (lastQuestionText ? "## 问题\n\n" + lastQuestionText + "\n\n" : "") +
+        "## 回答\n\n" +
+        answer;
+      try {
+        const res = await fetch("/notes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: title,
+            body: body,
+            doc_id: selectedBook || "",
+            source: "user",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          setNotesStatus((data && data.error) || "保存失败", "err");
+          return;
+        }
+        await refreshNotes();
+        setNotesStatus(
+          "已保存到 " + ((data.note && data.note.path) || "data/notes/"),
+          "ok"
+        );
+        if (data.note && data.note.id) {
+          const btn = notesList.querySelector(
+            'button[data-note-id="' + data.note.id + '"]'
+          );
+          await openNoteById(data.note.id, btn);
+        }
+      } catch (err) {
+        setNotesStatus(
+          "保存失败：" + (err && err.message ? err.message : err),
+          "err"
+        );
+      }
+    }
+
+    if (saveNoteBtn) saveNoteBtn.addEventListener("click", saveCurrentAnswerAsNote);
+    if (closeNoteSheetBtn) closeNoteSheetBtn.addEventListener("click", closeNoteSheet);
+    if (closeNoteSheetOk) closeNoteSheetOk.addEventListener("click", closeNoteSheet);
+    if (noteSheetBackdrop) noteSheetBackdrop.addEventListener("click", closeNoteSheet);
+    if (copyNotePathBtn) {
+      copyNotePathBtn.addEventListener("click", async () => {
+        if (!openNotePath) {
+          setNotesStatus("没有可复制的路径", "err");
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(openNotePath);
+          setNotesStatus("已复制路径：" + openNotePath, "ok");
+        } catch (_) {
+          setNotesStatus("复制失败，请手动选中路径", "err");
+        }
+      });
+    }
+
     function openDrawer() {
       drawer.classList.add("open");
       backdrop.classList.add("open");
@@ -1250,18 +1610,88 @@
         .replace(/"/g, "&quot;");
     }
 
-    function linkifyCites(raw) {
-      const text = String(raw || "");
-      let html = "";
+    function inlineMarkdown(escapedLine) {
+      return String(escapedLine || "").replace(
+        /\*\*(.+?)\*\*/g,
+        "<strong>$1</strong>"
+      );
+    }
+
+    function renderMarkdownSubset(escaped) {
+      const lines = String(escaped || "").split("\n");
+      const parts = [];
+      let listItems = [];
+      let para = [];
+
+      function flushPara() {
+        if (!para.length) return;
+        parts.push("<p>" + inlineMarkdown(para.join(" ")) + "</p>");
+        para = [];
+      }
+      function flushList() {
+        if (!listItems.length) return;
+        parts.push(
+          "<ul>" +
+            listItems.map((it) => "<li>" + inlineMarkdown(it) + "</li>").join("") +
+            "</ul>"
+        );
+        listItems = [];
+      }
+
+      lines.forEach((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          flushPara();
+          flushList();
+          return;
+        }
+        const h3 = trimmed.match(/^###\s+(.+)$/);
+        const h2 = trimmed.match(/^##\s+(.+)$/);
+        const h1 = trimmed.match(/^#\s+(.+)$/);
+        const li = trimmed.match(/^[-*]\s+(.+)$/);
+        if (h3) {
+          flushPara();
+          flushList();
+          parts.push("<h3>" + inlineMarkdown(h3[1]) + "</h3>");
+          return;
+        }
+        if (h2) {
+          flushPara();
+          flushList();
+          parts.push("<h2>" + inlineMarkdown(h2[1]) + "</h2>");
+          return;
+        }
+        if (h1) {
+          flushPara();
+          flushList();
+          parts.push("<h2>" + inlineMarkdown(h1[1]) + "</h2>");
+          return;
+        }
+        if (li) {
+          flushPara();
+          listItems.push(li[1]);
+          return;
+        }
+        flushList();
+        para.push(trimmed);
+      });
+      flushPara();
+      flushList();
+      return parts.join("") || "<p></p>";
+    }
+
+    function linkifyCitesInHtml(html) {
+      const text = String(html || "");
+      let out = "";
       let last = 0;
       CITE_RE.lastIndex = 0;
       let m;
       while ((m = CITE_RE.exec(text)) !== null) {
-        html += escapeHtml(text.slice(last, m.index));
+        out += text.slice(last, m.index);
         const id = m[1].trim();
         const page = m[2];
         const label = escapeHtml(m[0]);
-        html +=
+        out +=
           '<button type="button" class="cite" data-cite-id="' +
           escapeHtml(id) +
           '" data-cite-page="' +
@@ -1271,13 +1701,35 @@
           "</button>";
         last = m.index + m[0].length;
       }
-      html += escapeHtml(text.slice(last));
-      return html;
+      out += text.slice(last);
+      return out;
     }
 
-    function bindCiteClicks(root) {
+    function linkifyCites(raw) {
+      return linkifyCitesInHtml(escapeHtml(raw));
+    }
+
+    function renderRichText(raw) {
+      const escaped = escapeHtml(String(raw || ""));
+      return linkifyCitesInHtml(renderMarkdownSubset(escaped));
+    }
+
+    function paintRich(el, raw, options) {
+      if (!el) return;
+      const opts = options || {};
+      const stepsHtml = opts.stepsHtml || "";
+      el.classList.add("md-body");
+      el.innerHTML = stepsHtml + renderRichText(raw);
+      bindCiteClicks(el, { closeNoteOnCite: !!opts.closeNoteOnCite });
+    }
+
+    function bindCiteClicks(root, options) {
+      const opts = options || {};
       root.querySelectorAll(".cite").forEach((btn) => {
         btn.addEventListener("click", () => {
+          if (opts.closeNoteOnCite) {
+            closeNoteSheet();
+          }
           const hit = findHit(btn.dataset.citeId, btn.dataset.citePage);
           if (hit) openEvidence(hit);
           else if (selectedBook && btn.dataset.citeId) {
@@ -1380,6 +1832,8 @@
       if (current) current.close();
 
       const useTutor = !!(tutorMode && tutorMode.checked);
+      lastQuestionText = problem;
+      lastAnswerText = "";
       addTurn("你", problem);
       const answerBody = addTurn(useTutor ? "Tutor" : "助手", "");
       let rawAnswer = "";
@@ -1431,34 +1885,42 @@
       current.addEventListener("sources", (message) => {
         renderHits(JSON.parse(message.data));
       });
+      current.addEventListener("notes", () => {
+        refreshNotes();
+      });
       current.addEventListener("token", (message) => {
         let piece = message.data;
         try {
           piece = JSON.parse(message.data);
         } catch (_) {}
         rawAnswer += piece;
+        lastAnswerText = rawAnswer.replace(/^回答:\n/, "");
         answerBody.textContent =
           (stepLines.length ? stepLines.join("\n") + "\n\n" : "") + rawAnswer;
       });
       function finish() {
         button.disabled = false;
+        lastAnswerText = rawAnswer.replace(/^回答:\n/, "");
         if (rawAnswer || stepLines.length) {
-          const merged =
-            (stepLines.length ? escapeHtml(stepLines.join("\n")) + "\n\n" : "") +
-            linkifyCites(rawAnswer);
-          answerBody.innerHTML = merged.replace(/\n/g, "<br>");
-          bindCiteClicks(answerBody);
+          const stepsHtml = stepLines.length
+            ? '<div class="md-steps">' +
+              escapeHtml(stepLines.join("\n")).replace(/\n/g, "<br>") +
+              "</div>"
+            : "";
+          paintRich(answerBody, rawAnswer, { stepsHtml: stepsHtml });
         }
         if (current) {
           current.close();
           current = null;
         }
+        refreshNotes();
       }
       current.addEventListener("done", finish);
       current.addEventListener("error", finish);
     });
 
     refreshLibrary();
+    refreshNotes();
   </script>
 </body>
 </html>
