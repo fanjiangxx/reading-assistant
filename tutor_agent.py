@@ -1,7 +1,8 @@
-"""P3 Tutor Agent：Agentic RAG（检索作工具，模型决定何时再搜）。
+"""Tutor Agent：Agentic RAG + 笔记 + 费曼/小测工具。
 
 官方口径：langchain.agents.create_agent（底层仍是 LangGraph 循环）。
-工具打到现有 retrieve / book_locate；save_note / 费曼留给 P4/P5。
+检索工具打到 retrieve / book_locate；笔记工具写 data/notes Markdown；
+P5 quiz_or_feynman 为图上教学节点（对照书内要点出题/批改），不另起服务。
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 import os
 import threading
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -18,6 +19,8 @@ from langchain_openai import ChatOpenAI
 
 from bm25_store import ensure_bm25
 from book_view import book_locate, book_text
+from notes_store import list_notes as list_saved_notes
+from notes_store import save_note as persist_note
 from retrieve import retrieve
 from store import load_chunks
 from vector_store import ensure_indexed
@@ -25,12 +28,61 @@ from vector_store import ensure_indexed
 # Chroma PersistentClient 不宜在工具线程里并发二次初始化
 _RETRIEVE_LOCK = threading.Lock()
 
+# 口语 → 书内用语（轻量映射，避免首轮检索脱节）
+_QUERY_ALIASES: list[tuple[str, str]] = [
+    ("情绪管理", "情感精力 正面情感 情感肌肉"),
+    ("情绪调节", "情感精力 情感恢复 正面情感"),
+    ("管理情绪", "管控情感 正面积极的精力"),
+    ("负面情绪", "负面情感 恐惧 愤怒 戒备"),
+    ("积极情绪", "正面情感 喜悦 挑战"),
+    ("认知重评", "威胁转化为挑战 现实乐观主义"),
+    ("情绪日记", "日记 潜在的威胁 重新解读为机遇"),
+]
+
+
+def _expand_query(query: str) -> str:
+    q = (query or "").strip()
+    if not q:
+        return q
+    extras: list[str] = []
+    for spoken, book_terms in _QUERY_ALIASES:
+        if spoken in q and book_terms not in q:
+            extras.append(book_terms)
+    if not extras:
+        return q
+    return q + " " + " ".join(extras)
+
+
 _SYSTEM = """你是读书助手里的 Tutor。只能依据工具返回的原文作答，禁止臆造书中没有的内容。
+
 工作方式：
-1. 先用 search_book 检索当前书（或全库）相关段落；
-2. 需要看前后文时，用 open_passage 打开某条 chunk_id 在全书中的位置；
-3. 综合证据用中文回答；证据不足就明确说无法从书中确认。
+1. 先用 search_book 检索；用户口语若与书中术语不同，请改用书内用语再搜（例：「情绪管理」→「情感精力」「正面情感」「情感肌肉」「把威胁转化为挑战」）。
+2. 需要看前后文时，用 open_passage 打开命中 chunk_id；优先打开章标题/要点段，避免只停在故事边角。
+3. 问「有哪些方法 / 怎么做」类题时，尽量覆盖书中多类做法后再总结，至少检索并尝试纳入：
+   - 正面情感的获取与恢复活动（变换频道、高质量恢复，勿把看电视当优质恢复）；
+   - 情感肌肉的「突破极限 + 间歇恢复」；
+   - 仪式习惯个案（如压力当下的即时技巧、人际关系投入）；
+   - 「威胁→挑战 / 现实乐观主义」类思维重写（若书中有日记/重评仪式，必须写进方法，不可漏）；
+   - 接纳对立情感、扩大情绪广度（若命中）。
+4. 不要连续发几乎相同的 search_book；每轮换一个有信息增量的 query，通常 3～6 次检索足够。
+5. 用户明确要求「记下来 / 存笔记」时再调用 save_note；可用 list_notes 查看已有笔记。
+6. 用户要求「费曼 / 考考我 / 小测 / 让我讲一遍」时，先调用 quiz_or_feynman 拿书内要点，再按模式互动；批改必须对照该工具返回的要点与出处，禁止空口打分。
+7. 综合证据用中文回答；证据不足就明确说无法从书中确认；把用户词映射到书中词时要说清「书中称作…」。
 回答末尾用 [chunk_id p.页码] 标出处。"""
+
+_TEACH_SUFFIX = {
+    "feynman": """
+【本轮教学模式：费曼】
+1. 对用户给出的主题调用 quiz_or_feynman(topic, mode="feynman")，必要时再 search_book / open_passage 补证据。
+2. 不要先替用户长篇讲解；请他用自己的话讲清该主题（可给 1 句提示范围）。
+3. 若用户本轮已经在讲解，对照工具要点逐条反馈：对的肯定、漏的补、错的纠正，并标 [chunk_id p.页码]。
+4. 收尾可再追问一个加深理解的小问题。""",
+    "quiz": """
+【本轮教学模式：小测】
+1. 对主题调用 quiz_or_feynman(topic, mode="quiz") 拿到要点后再出题。
+2. 一次出 2～3 道简答题（不要一次甩很多）；等待用户作答。
+3. 用户作答后对照要点批改，标出处；错题可给一句书内原意提示，勿整章剧透。""",
+}
 
 
 @dataclass
@@ -40,6 +92,7 @@ class TutorRun:
     answer: str
     hits: list[dict] = field(default_factory=list)
     steps: list[dict] = field(default_factory=list)
+    notes_saved: list[dict] = field(default_factory=list)
 
 
 def _llm() -> ChatOpenAI:
@@ -79,27 +132,31 @@ def _format_hits(hits: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _make_tools(doc_id: str | None, bucket: list[dict]):
+def _remember_hits(bucket: list[dict], hits: list[dict]) -> None:
+    for h in hits:
+        if not any(x.get("id") == h.get("id") for x in bucket):
+            bucket.append(
+                {
+                    "id": h.get("id"),
+                    "doc_id": h.get("doc_id"),
+                    "page": h.get("page"),
+                    "text": h.get("text") or "",
+                }
+            )
+
+
+def _make_tools(doc_id: str | None, bucket: list[dict], saved: list[dict]):
     scope = (doc_id or "").strip() or None
 
     @tool
     def search_book(query: str) -> str:
         """在书库中检索与 query 相关的原文段落。优先用于回答事实题。"""
-        q = (query or "").strip()
+        q = _expand_query(query)
         if not q:
             return "query 不能为空。"
         with _RETRIEVE_LOCK:
             hits = retrieve(q, k=5, doc_id=scope)
-        for h in hits:
-            if not any(x.get("id") == h.get("id") for x in bucket):
-                bucket.append(
-                    {
-                        "id": h.get("id"),
-                        "doc_id": h.get("doc_id"),
-                        "page": h.get("page"),
-                        "text": h.get("text") or "",
-                    }
-                )
+        _remember_hits(bucket, hits)
         return _format_hits(hits)
 
     @tool
@@ -136,7 +193,72 @@ def _make_tools(doc_id: str | None, bucket: list[dict]):
             f"—— 全书窗口 ——\n{window}"
         )
 
-    return [search_book, open_passage]
+    @tool
+    def save_note(title: str, body: str) -> str:
+        """把学习要点存成 Markdown 笔记（长期沉淀）。用户要求记下来时调用。"""
+        try:
+            note = persist_note(
+                title,
+                body,
+                doc_id=scope,
+                source="tutor",
+            )
+        except ValueError as exc:
+            return f"保存失败：{exc}"
+        saved.append(note)
+        return (
+            f"已保存笔记 id={note['id']} path={note['path']} title={note['title']}"
+        )
+
+    @tool
+    def list_notes() -> str:
+        """列出最近保存的学习笔记。"""
+        notes = list_saved_notes(limit=20)
+        if not notes:
+            return "还没有笔记。"
+        lines = [
+            f"- {n['id']} · {n['title']} · {n.get('created') or ''}"
+            for n in notes
+        ]
+        return "\n".join(lines)
+
+    @tool
+    def quiz_or_feynman(topic: str, mode: str = "feynman") -> str:
+        """准备费曼讲解或小测所需的书内要点清单（含出处）。用户要费曼/考考我/小测时必用。
+
+        Args:
+            topic: 要考察或让用户讲解的主题。
+            mode: feynman=让用户用自己的话讲；quiz=出简答题。其它值按 feynman 处理。
+        """
+        theme = (topic or "").strip()
+        if not theme:
+            return "topic 不能为空。"
+        kind = (mode or "feynman").strip().lower()
+        if kind not in ("feynman", "quiz"):
+            kind = "feynman"
+        q = _expand_query(theme)
+        with _RETRIEVE_LOCK:
+            hits = retrieve(q, k=6, doc_id=scope)
+        _remember_hits(bucket, hits)
+        if not hits:
+            return (
+                f"mode={kind} topic={theme}\n"
+                "检索无命中。请换书内用语再试，或承认证据不足、暂不出题。"
+            )
+        lines = [
+            f"mode={kind} topic={theme}",
+            "请严格依据下列要点互动（费曼：请用户讲解后逐条批改；小测：据此出 2～3 道简答）：",
+        ]
+        for i, h in enumerate(hits, 1):
+            text = (h.get("text") or "").replace("\n", " ").strip()
+            if len(text) > 280:
+                text = text[:280] + "…"
+            lines.append(
+                f"{i}. [{h.get('id')} p.{h.get('page')}] {text}"
+            )
+        return "\n".join(lines)
+
+    return [search_book, open_passage, save_note, list_notes, quiz_or_feynman]
 
 
 def _message_text(content: Any) -> str:
@@ -157,20 +279,34 @@ def _message_text(content: Any) -> str:
     return str(content)
 
 
+def _normalize_teach_mode(mode: str | None) -> Literal["feynman", "quiz"] | None:
+    raw = (mode or "").strip().lower()
+    if raw in ("feynman", "费曼"):
+        return "feynman"
+    if raw in ("quiz", "小测", "test"):
+        return "quiz"
+    return None
+
+
 def run_tutor(
     problem: str,
     *,
     doc_id: str | None = None,
     history: list[dict] | None = None,
+    mode: str | None = None,
 ) -> TutorRun:
     """同步跑完一轮 Tutor；供 API 与日后评测共用。"""
     text = (problem or "").strip()
     if not text:
         return TutorRun(answer="请先写一个问题。", hits=[], steps=[])
 
+    teach = _normalize_teach_mode(mode)
+    system_prompt = _SYSTEM + (_TEACH_SUFFIX.get(teach) or "")
+
     bucket: list[dict] = []
     steps: list[dict] = []
-    tools = _make_tools(doc_id, bucket)
+    saved: list[dict] = []
+    tools = _make_tools(doc_id, bucket, saved)
     # 主线程先把索引暖起来，避免首个 tool 在线程池里撞 Chroma 初始化。
     chunks = load_chunks()
     ensure_indexed(chunks)
@@ -178,7 +314,7 @@ def run_tutor(
     graph = create_agent(
         _llm(),
         tools,
-        system_prompt=_SYSTEM,
+        system_prompt=system_prompt,
     )
 
     messages: list[Any] = []
@@ -231,4 +367,6 @@ def run_tutor(
     if not answer:
         answer = "Tutor 没有产出可用回答。请换个问法再试。"
 
-    return TutorRun(answer=answer, hits=bucket, steps=steps)
+    return TutorRun(
+        answer=answer, hits=bucket, steps=steps, notes_saved=saved
+    )

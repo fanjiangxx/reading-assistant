@@ -795,9 +795,13 @@
                 <input type="checkbox" id="tutor-mode" />
                 Tutor 模式（Agentic RAG：可多轮检索再答）
               </label>
+              <label>
+                <input type="checkbox" id="feynman-mode" />
+                费曼/小测（自动开 Tutor；先讲再批 / 可说「出题」）
+              </label>
             </div>
             <form id="ask-form">
-              <input id="problem" name="problem" placeholder="就这本书提一个问题" autocomplete="off" />
+              <input id="problem" name="problem" placeholder="就这本书提一个问题；费曼模式可写主题如「情感精力」" autocomplete="off" />
               <button class="btn" id="go" type="submit">提问</button>
             </form>
           </div>
@@ -911,6 +915,12 @@
     const passagePreview = document.querySelector("#passage-preview");
     const clearPassageBtn = document.querySelector("#clear-passage");
     const tutorMode = document.querySelector("#tutor-mode");
+    const feynmanMode = document.querySelector("#feynman-mode");
+    if (feynmanMode && tutorMode) {
+      feynmanMode.addEventListener("change", () => {
+        if (feynmanMode.checked) tutorMode.checked = true;
+      });
+    }
 
     let current = null;
     let lastHits = [];
@@ -1831,11 +1841,16 @@
       if (!problem || button.disabled) return;
       if (current) current.close();
 
-      const useTutor = !!(tutorMode && tutorMode.checked);
+      const useFeynman = !!(feynmanMode && feynmanMode.checked);
+      if (useFeynman && tutorMode) tutorMode.checked = true;
+      const useTutor = !!(tutorMode && tutorMode.checked) || useFeynman;
       lastQuestionText = problem;
       lastAnswerText = "";
       addTurn("你", problem);
-      const answerBody = addTurn(useTutor ? "Tutor" : "助手", "");
+      const answerBody = addTurn(
+        useFeynman ? "Tutor·费曼" : useTutor ? "Tutor" : "助手",
+        ""
+      );
       let rawAnswer = "";
       let stepLines = [];
       sourcesList.innerHTML = "<p class='empty'>正在查找原文…</p>";
@@ -1852,6 +1867,13 @@
         encodeURIComponent(sid);
       if (selectedBook) {
         url += "&doc_id=" + encodeURIComponent(selectedBook);
+      }
+      if (useFeynman) {
+        const lower = problem.toLowerCase();
+        const quizHint =
+          /小测|出题|考考我|quiz|测验/.test(problem) ||
+          lower.includes("quiz");
+        url += "&mode=" + encodeURIComponent(quizHint ? "quiz" : "feynman");
       }
       if (!useTutor) {
         const passageToSend = pendingPassage

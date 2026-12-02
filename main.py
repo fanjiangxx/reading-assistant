@@ -13,6 +13,7 @@ from fastapi.sse import ServerSentEvent
 
 from book_view import book_context, book_locate, book_section, book_text, book_toc
 from ingest_pdf import list_data_files
+from notes_store import get_note, list_notes, save_note
 from pipeline import REFUSE_NO_HIT, begin_ask
 from reindex import rebuild_all
 from session_store import append, clear, get
@@ -360,19 +361,60 @@ def ask_api(
         yield ServerSentEvent(raw_data="error", event="done")
 
 
+@app.get("/notes")
+def notes_list_api(limit: int = 50):
+    """P4：列出 data/notes 下的 Markdown 笔记。"""
+    try:
+        n = max(1, min(int(limit), 200))
+    except ValueError:
+        n = 50
+    return JSONResponse({"ok": True, "notes": list_notes(limit=n)})
+
+
+@app.post("/notes")
+async def notes_create_api(payload: dict):
+    """P4：主动保存一条 Markdown 笔记（Obsidian 可开）。"""
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "需要 JSON 对象。"}, status_code=400)
+    title = str(payload.get("title") or "").strip()
+    body = str(payload.get("body") or "").strip()
+    doc_id = str(payload.get("doc_id") or "").strip() or None
+    source = str(payload.get("source") or "user").strip() or "user"
+    try:
+        note = save_note(title, body, doc_id=doc_id, source=source)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:
+        logger.exception("保存笔记失败")
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+    return JSONResponse({"ok": True, "note": note})
+
+
+@app.get("/notes/{note_id}")
+def notes_get_api(note_id: str):
+    """P4：读取单条笔记全文。"""
+    try:
+        return JSONResponse({"ok": True, "note": get_note(note_id)})
+    except KeyError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+
+
 @app.get("/tutor", response_class=EventSourceResponse)
 def tutor_api(
     problem: str,
     session_id: str = "",
     doc_id: str = "",
+    mode: str = "",
 ):
-    """P3 Tutor：Agentic RAG（create_agent）；工具 search_book / open_passage。
+    """P3–P5 Tutor：Agentic RAG + 笔记 + 可选费曼/小测。
 
+    mode=feynman|quiz 时启用教学 system 后缀，并走 quiz_or_feynman 工具节点。
     事件：step → sources → token → done。框选 passage 仍走 /ask。
     """
     text = (problem or "").strip()
     sid = (session_id or "").strip()
     scope = (doc_id or "").strip() or None
+    teach = (mode or "").strip() or None
     if not text:
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
@@ -380,7 +422,7 @@ def tutor_api(
 
     history = get(sid) if sid else []
     try:
-        result = run_tutor(text, doc_id=scope, history=history)
+        result = run_tutor(text, doc_id=scope, history=history, mode=teach)
         for step in result.steps:
             yield ServerSentEvent(event="step", data=step)
         yield ServerSentEvent(
@@ -397,6 +439,8 @@ def tutor_api(
         )
         answer = result.answer or ""
         yield ServerSentEvent(raw_data="回答:\n" + answer, event="token")
+        if result.notes_saved:
+            yield ServerSentEvent(event="notes", data=result.notes_saved)
         if sid:
             append(sid, "user", text)
             append(sid, "assistant", answer)
