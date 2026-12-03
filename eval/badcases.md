@@ -138,6 +138,6 @@ Numbers below point to checked-in artifacts under `eval/runs/` or vault `项目/
 3. **Measured Rerank no-gain** (case 7): maturity signal, not a missing feature.  
 4. **Cite check** (case 8): not prompt-only.  
 5. **Query Rewrite for follow-ups** (case 9): rewrite ≠ string concat.  
-6. **18/34 → 27/34 → 29/34** (case 11): hybrid + fix false FAIL grading.
+6. **18→27→29→约30/34** (case 11): hybrid + grade fix + same-page expand (q028).
 
 Also see vault `项目/FinRAG/面试口述-数字与演示.md`.

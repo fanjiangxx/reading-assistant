@@ -2,7 +2,7 @@
 
 面向本地文档的检索增强问答（RAG）演示项目：将 PDF / TXT / Markdown / EPUB 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
 
-当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集：旧 **18/34** → 混合检索后再跑 **27/34** → 文本判分修补后同答重判 **29/34**（见 `eval/runs/20261202_191041.jsonl` 与 `eval/fail_triage_20261202.md`）。
+当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集：旧 **18/34** → 混合 **27/34** → 判分修补 **29/34** → 同页扩窗后 **约 30/34**（见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
 ## Features
 
@@ -227,6 +227,7 @@ python table_yoy_demo.py 人工工资
 | `mcp_server.py` | MCP：`search_filings` / `list_docs` → retrieve |
 | `cite_check.py` | 回答出处校验（假 `[id p.N]` 拦截说明） |
 | `query_rewrite.py` | 多轮指代 → 检索问句改写（失败回退拼接） |
+| `expand_hits.py` | 同页扩窗：小块定位后拼同页邻居再生成（轻量 Parent） |
 | `observability.py` | LangSmith tracing 开关与启动日志 |
 | `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |

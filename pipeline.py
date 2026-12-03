@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from cite_check import apply_cite_guard
+from expand_hits import expand_hits_same_page
 from generate import generate
 from query_rewrite import rewrite_for_retrieve
 from retrieve import retrieve
@@ -107,7 +108,7 @@ def run_once(
     retrieve_query, method = rewrite_for_retrieve(
         problem, history=history, passage=passage
     )
-    hits = retrieve(retrieve_query, doc_id=doc_id)
+    hits = expand_hits_same_page(retrieve(retrieve_query, doc_id=doc_id))
     if not hits:
         return {
             "hit_ok": False,
@@ -155,7 +156,7 @@ def begin_ask(
         problem, history=history, passage=passage
     )
     meta = {"retrieve_query": retrieve_query, "rewrite_method": method}
-    hits = retrieve(retrieve_query, doc_id=doc_id)
+    hits = expand_hits_same_page(retrieve(retrieve_query, doc_id=doc_id))
     return hits, _stream(hits, problem, history=history, passage=passage), meta
 
 
