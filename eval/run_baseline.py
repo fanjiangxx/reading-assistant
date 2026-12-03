@@ -73,7 +73,18 @@ _REFUSE_REGEXES = (
 )
 
 
+def _strip_md_marks(s: str) -> str:
+    """去掉常见 Markdown 强调/代码标记，避免「答对但加了 **粗体**」假 FAIL。"""
+    s = (s or "").replace("**", "").replace("__", "")
+    s = s.replace("`", "")
+    # 单层 * / _ 强调：成对去掉；残留单个也去掉以免卡住子串
+    s = re.sub(r"\*([^*]+)\*", r"\1", s)
+    s = re.sub(r"_([^_]+)_", r"\1", s)
+    return s.replace("*", "").replace("_", "")
+
+
 def _norm_text(s: str) -> str:
+    s = _strip_md_marks(s)
     s = (
         s.replace(",", "")
         .replace("，", "")

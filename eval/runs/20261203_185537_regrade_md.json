@@ -1,0 +1,20 @@
+{
+  "source_jsonl": "eval/runs/20261203_185537.jsonl",
+  "method": "offline regrade with _strip_md_marks in _norm_text",
+  "score": "30/34",
+  "by_type": {
+    "numeric": "14/16",
+    "text": "14/16",
+    "refuse": "2/2"
+  },
+  "cite_ok_unchanged": "33/34",
+  "flip_to_ok": [
+    "q035"
+  ],
+  "still_fail": [
+    "q010",
+    "q027",
+    "q029",
+    "q034"
+  ]
+}

@@ -124,10 +124,10 @@ Numbers below point to checked-in artifacts under `eval/runs/` or vault `项目/
 
 | | |
 |----|------|
-| **Symptom** | Same 34-question set: old **18/34** → **27/34** (RRF) → text-grade fix + same-page expand → **locked 29/34** (`20261203_185537.jsonl`). |
-| **Root cause** | Gain mainly **检索** then **判分/扩窗**. Remaining FAIL: q010/q027/q029/q034 (page miss) + q035 (markdown bold breaks `text_match`). |
-| **Status** | Attribution: `eval/fail_triage_20261202.md`. Official lock: `20261203_185537.jsonl`. |
-| **Reproduce** | `python eval/run_baseline.py`（全量）或 `--ids q010,q027,q029,q034,q035` |
+| **Symptom** | Same 34-question set: old **18/34** → **27/34** (RRF) → grade/expand → lock **29/34** → MD-strip regrade **30/34**. |
+| **Root cause** | Gain mainly **检索** then **判分/扩窗**. Remaining FAIL: q010/q027/q029/q034 (page miss / near-miss). q035 was false FAIL on `**` bold (fixed in grader). |
+| **Status** | Attribution: `eval/fail_triage_20261202.md`. Lock: `20261203_185537.jsonl` + `20261203_185537_regrade_md.json`. |
+| **Reproduce** | `python eval/run_baseline.py`（全量）或 `--ids q010,q027,q029,q034` |
 
 ---
 
@@ -138,6 +138,6 @@ Numbers below point to checked-in artifacts under `eval/runs/` or vault `项目/
 3. **Measured Rerank no-gain** (case 7): maturity signal, not a missing feature.  
 4. **Cite check** (case 8): not prompt-only.  
 5. **Query Rewrite for follow-ups** (case 9): rewrite ≠ string concat.  
-6. **18→27→正式29/34** (case 11): hybrid + grade fix + same-page expand; lock report `20261203_185537.jsonl`.
+6. **18→27→29→正式30/34** (case 11): hybrid + grade/expand + MD-strip regrade; `20261203_185537.jsonl` + `*_regrade_md.json`.
 
 Also see vault `项目/FinRAG/面试口述-数字与演示.md`.
