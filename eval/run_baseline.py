@@ -125,14 +125,35 @@ def numeric_match(gold: str, answer: str) -> bool:
     return False
 
 
+def _strip_list_prefix(part: str) -> str:
+    """去掉列举前缀，避免「（1）… / 4个：…」整段粘在关键词上导致假 FAIL。"""
+    s = (part or "").strip()
+    s = re.sub(r"^[\(（]\d+[\)）]\s*", "", s)
+    s = re.sub(r"^\d+[\.．、]\s*", "", s)
+    s = re.sub(r"^\d+\s*个\s*[:：]\s*", "", s)
+    return s.strip()
+
+
 def text_match(gold: str, answer: str) -> bool:
-    """文本题：关键词全覆盖；无分隔符时整段包含。"""
+    """文本题：关键词全覆盖；无分隔符时整段包含。
+
+    分号/顿号拆出的片段若带（1）/4个：等前缀，前缀去掉后再比，
+    避免模型答对要点却因枚举格式被判错。
+    """
     a = _norm_text(answer)
     g = _norm_text(gold)
     parts = [p for p in re.split(r"[、，,；;]", gold) if p.strip()]
     if len(parts) <= 1:
         return bool(g) and g in a
-    return all(_norm_text(p) in a for p in parts)
+    for p in parts:
+        raw = _norm_text(p)
+        stripped = _norm_text(_strip_list_prefix(p))
+        if raw and raw in a:
+            continue
+        if stripped and stripped in a:
+            continue
+        return False
+    return True
 
 
 def refuse_match(hit_ok: bool, answer: str) -> bool:
