@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import TypedDict
 
@@ -14,6 +15,9 @@ _DATA_DIR = _ROOT / "data"
 _DEFAULT_PDF = _DATA_DIR / "2025年美的财务报告.pdf"
 _TEXT_SUFFIXES = {".txt", ".md", ".markdown"}
 _SUPPORTED_SUFFIXES = {".pdf", ".epub"} | _TEXT_SUFFIXES
+_DEFAULT_CHUNK_MODE = "fixed"
+_DEFAULT_CHUNK_SIZE = 600
+_DEFAULT_CHUNK_OVERLAP = 80
 
 
 class Chunk(TypedDict):
@@ -23,6 +27,28 @@ class Chunk(TypedDict):
     doc_id: str
     page: int
     text: str
+
+
+def chunk_settings() -> tuple[str, int, int]:
+    """读 FINRAG_CHUNK_MODE / SIZE / OVERLAP；非法值回落到默认 fixed/600/80。"""
+    mode = (os.environ.get("FINRAG_CHUNK_MODE") or _DEFAULT_CHUNK_MODE).strip().lower()
+    if mode not in ("fixed", "recursive"):
+        mode = _DEFAULT_CHUNK_MODE
+    try:
+        size = int((os.environ.get("FINRAG_CHUNK_SIZE") or str(_DEFAULT_CHUNK_SIZE)).strip())
+    except ValueError:
+        size = _DEFAULT_CHUNK_SIZE
+    try:
+        overlap = int(
+            (os.environ.get("FINRAG_CHUNK_OVERLAP") or str(_DEFAULT_CHUNK_OVERLAP)).strip()
+        )
+    except ValueError:
+        overlap = _DEFAULT_CHUNK_OVERLAP
+    if size < 50:
+        size = _DEFAULT_CHUNK_SIZE
+    if overlap < 0 or overlap >= size:
+        overlap = min(_DEFAULT_CHUNK_OVERLAP, max(0, size // 8))
+    return mode, size, overlap
 
 
 def split_text(text: str, size: int = 600, overlap: int = 80) -> list[str]:
@@ -45,6 +71,29 @@ def split_text(text: str, size: int = 600, overlap: int = 80) -> list[str]:
     return pieces
 
 
+def split_pieces(
+    text: str,
+    *,
+    mode: str | None = None,
+    size: int | None = None,
+    overlap: int | None = None,
+) -> list[str]:
+    """按配置切段。mode=fixed 用手写窗；recursive 用官方 RecursiveCharacterTextSplitter。"""
+    cfg_mode, cfg_size, cfg_overlap = chunk_settings()
+    use_mode = (mode or cfg_mode).strip().lower()
+    use_size = cfg_size if size is None else int(size)
+    use_overlap = cfg_overlap if overlap is None else int(overlap)
+    if use_mode == "recursive":
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=use_size,
+            chunk_overlap=use_overlap,
+        )
+        return [p for p in splitter.split_text(text or "") if p.strip()]
+    return split_text(text or "", size=use_size, overlap=use_overlap)
+
+
 def ingest_pdf(pdf_path: str | Path | None = None, doc_id: str | None = None) -> list[Chunk]:
     """打开一份 PDF，按页切块。默认读项目 data/ 下的美的年报。"""
     path = Path(pdf_path) if pdf_path else _DEFAULT_PDF
@@ -60,7 +109,7 @@ def ingest_pdf(pdf_path: str | Path | None = None, doc_id: str | None = None) ->
     try:
         for page_idx, page in enumerate(doc):
             page_text = page.get_text()
-            for piece in split_text(page_text, size=600, overlap=80):
+            for piece in split_pieces(page_text):
                 n = n + 1
                 result.append(
                     {
@@ -87,7 +136,7 @@ def ingest_text(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
         doc_id = file_path.name
     # utf-8-sig：兼容带 BOM 的 Windows 记事本文件
     text = file_path.read_text(encoding="utf-8-sig")
-    pieces = split_text(text, size=600, overlap=80)
+    pieces = split_pieces(text)
     result: list[Chunk] = []
     for n, piece in enumerate(pieces, start=1):
         result.append(
@@ -134,7 +183,7 @@ def ingest_epub(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
         if not text.strip():
             continue
         chapter += 1
-        for piece in split_text(text, size=600, overlap=80):
+        for piece in split_pieces(text):
             n += 1
             result.append(
                 {
@@ -165,13 +214,22 @@ def ingest_path(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
 
 
 def list_data_files(data_dir: str | Path | None = None) -> list[Path]:
-    """列出 data/（含 uploads 子目录）下可入库文件，按路径名排序。"""
+    """列出 data/（含 uploads 子目录）下可入库文件，按路径名排序。
+
+    跳过 data/notes：那是 P4 主动笔记目录，不应进书库 / MCP list_docs / 重建索引。
+    """
     root = Path(data_dir) if data_dir else _DATA_DIR
     if not root.is_dir():
         return []
-    files = [
-        p
-        for p in root.rglob("*")
-        if p.is_file() and p.suffix.lower() in _SUPPORTED_SUFFIXES
-    ]
-    return sorted(files, key=lambda p: str(p).lower())
+    files: list[Path] = []
+    for p in root.rglob("*"):
+        if not p.is_file() or p.suffix.lower() not in _SUPPORTED_SUFFIXES:
+            continue
+        try:
+            rel_parts = p.relative_to(root).parts
+        except ValueError:
+            rel_parts = p.parts
+        if rel_parts and rel_parts[0].lower() == "notes":
+            continue
+        files.append(p)
+    return sorted(files, key=lambda x: str(x).lower())
