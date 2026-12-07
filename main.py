@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
@@ -134,9 +135,17 @@ def _library_delete_impl(doc_id: str) -> JSONResponse:
             {"ok": False, "error": "请提供 doc_id（书名）。"},
             status_code=400,
         )
+    t0 = time.perf_counter()
     try:
         info = remove_document(name)
         doc_store.delete(name)  # 元数据一并清；无库时是空操作
+        logger.info(
+            "删书完成 doc_id=%s 用时=%.1fs 删块=%s 剩余块=%s",
+            name,
+            time.perf_counter() - t0,
+            info.get("deleted_chunks"),
+            info.get("chunks"),
+        )
     except FileNotFoundError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
     except ValueError as exc:
@@ -335,7 +344,15 @@ async def upload_book(file: UploadFile = File(...)):
             return JSONResponse({"ok": False, "error": "文件是空的。"}, status_code=400)
         dest.write_bytes(data)
         wrote = True
+        t0 = time.perf_counter()
         info = upsert_document(dest)
+        logger.info(
+            "导入完成 doc_id=%s 用时=%.1fs 新增块=%s 全库块=%s",
+            dest.name,
+            time.perf_counter() - t0,
+            info.get("added_chunks"),
+            info.get("chunks"),
+        )
         try:
             doc_store.record(
                 dest.name,

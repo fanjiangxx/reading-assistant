@@ -700,6 +700,13 @@
       flex-direction: column;
       gap: var(--space-md);
     }
+    /* 右下角轻提示：删除/导入结果不打断当前操作 */
+    .toast-stack { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 9999; pointer-events: none; }
+    .toast { pointer-events: auto; background: #0f172a; color: #f8fafc; padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.4; box-shadow: 0 8px 24px rgba(0,0,0,.25); opacity: 0; transform: translateY(8px); transition: opacity .18s ease, transform .18s ease; max-width: 340px; }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.ok { background: #14532d; }
+    .toast.err { background: #7f1d1d; }
+
     .dropzone {
       border: 1px dashed var(--line);
       border-radius: 12px;
@@ -946,6 +953,8 @@
       </div>
     </div>
   </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
   <aside class="drawer" id="import-drawer" aria-label="导入书籍" aria-hidden="true">
@@ -1399,6 +1408,23 @@
     clearPassageBtn.addEventListener("click", () => setPendingPassage(""));
 
     const confirmBackdrop = document.querySelector("#confirm-backdrop");
+    const toastStack = document.querySelector("#toast-stack");
+    // 乐观删除：这些书先从前端列表藏起来，等后端真删完再刷新
+    const deletingBooks = new Set();
+
+    function showToast(text, kind) {
+      if (!toastStack || !text) return;
+      const el = document.createElement("div");
+      el.className = "toast" + (kind ? " " + kind : "");
+      el.textContent = text;
+      toastStack.appendChild(el);
+      requestAnimationFrame(() => el.classList.add("show"));
+      const life = kind === "err" ? 6000 : 3200;
+      setTimeout(() => {
+        el.classList.remove("show");
+        setTimeout(() => el.remove(), 260);
+      }, life);
+    }
     const confirmMsg = document.querySelector("#confirm-msg");
     const confirmStatus = document.querySelector("#confirm-status");
     const confirmCancel = document.querySelector("#confirm-cancel");
@@ -1444,42 +1470,39 @@
     }
 
     async function runDeleteBook(docId) {
-      confirmBusy = true;
-      if (confirmOk) confirmOk.disabled = true;
-      if (confirmCancel) confirmCancel.disabled = true;
-      setConfirmStatus("正在删除…", "busy");
+      const name = docId;
+      // 1) 先给用户"已删除"的即时反馈：关确认框、列表先藏起来，不等后端
+      confirmBusy = false;
+      if (confirmOk) confirmOk.disabled = false;
+      if (confirmCancel) confirmCancel.disabled = false;
+      setConfirmStatus("");
+      closeConfirm();
+      deletingBooks.add(name);
+      if (selectedBook === name) {
+        localStorage.removeItem(SELECTED_KEY);
+        selectedBook = "";
+      }
+      await refreshLibrary();
+      showToast("已删除《" + name + "》，正在后台清理索引…", "ok");
+      // 2) 真正的删除在后台跑：全程不挡页面，结果用右下角提示
       try {
         const res = await fetch(
-          "/library/delete?doc_id=" + encodeURIComponent(docId),
+          "/library/delete?doc_id=" + encodeURIComponent(name),
           { method: "POST" }
         );
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) {
-          setConfirmStatus(
-            (data && data.error) || "删除失败（HTTP " + res.status + "）",
-            "err"
+          throw new Error(
+            (data && data.error) || "删除失败（HTTP " + res.status + "）"
           );
-          confirmBusy = false;
-          if (confirmOk) confirmOk.disabled = false;
-          if (confirmCancel) confirmCancel.disabled = false;
-          return;
         }
-        if (selectedBook === docId) {
-          localStorage.removeItem(SELECTED_KEY);
-          selectedBook = "";
-        }
-        setConfirmStatus("已删除", "busy");
-        confirmBusy = false;
-        closeConfirm();
-        await refreshLibrary();
+        showToast("《" + name + "》已删除", "ok");
       } catch (err) {
-        setConfirmStatus(
-          err && err.message ? err.message : String(err),
-          "err"
-        );
-        confirmBusy = false;
-        if (confirmOk) confirmOk.disabled = false;
-        if (confirmCancel) confirmCancel.disabled = false;
+        const msg = err && err.message ? err.message : String(err);
+        showToast("删除失败：" + msg, "err");
+      } finally {
+        deletingBooks.delete(name);
+        await refreshLibrary();
       }
     }
 
@@ -1511,7 +1534,9 @@
       try {
         const res = await fetch("/library");
         const data = await res.json();
-        const books = (data && data.books) || [];
+        const books = ((data && data.books) || []).filter(
+          (b) => !(b && deletingBooks && deletingBooks.has(b.name))
+        );
         bookList.innerHTML = "";
         if (!books.length) {
           const li = document.createElement("li");
@@ -1912,7 +1937,9 @@
     }
 
     bookFile.addEventListener("change", () => {
-      const files = bookFile.files;
+      // FileList 是"活"的：先转成数组，再清空 input，否则清空会把列表一起清掉，
+      // 表现为"点选择文件、选完什么也没发生"（拖拽走的是另一条路径，所以没事）。
+      const files = Array.from(bookFile.files || []);
       bookFile.value = "";
       enqueueFiles(files);
     });
