@@ -1,4 +1,4 @@
-"""网页入口：首页 + 流式问答。评测请用 eval/run_baseline.py。"""
+﻿"""网页入口：首页 + 流式问答。评测请用 eval/run_baseline.py。"""
 
 from __future__ import annotations
 
@@ -24,7 +24,15 @@ from cite_check import apply_cite_guard
 from observability import langsmith_tracing_on, log_langsmith_status
 from pipeline import REFUSE_NO_HIT, begin_ask
 from reindex import remove_document, upsert_document
-from session_store import append, clear, get
+from session_store import (
+    append,
+    clear,
+    delete_session,
+    get,
+    list_sessions,
+    rename_session,
+)
+from session_store import messages as session_messages
 from store import load_chunks
 from tutor_agent import run_tutor
 
@@ -86,6 +94,29 @@ def session_clear(session_id: str = ""):
     """清空多轮会话（前端「新会话」）。"""
     clear(session_id)
     return JSONResponse({"ok": True})
+
+
+@app.get("/sessions")
+def sessions_list_api(doc_id: str = ""):
+    """某本书下的会话列表（按最近活跃排序）。"""
+    return JSONResponse({"ok": True, "sessions": list_sessions(doc_id)})
+
+
+@app.get("/sessions/messages")
+def sessions_messages_api(session_id: str = ""):
+    """回看某个会话的完整消息（不截断）。"""
+    return JSONResponse({"ok": True, "messages": session_messages(session_id)})
+
+
+@app.post("/sessions/rename")
+def sessions_rename_api(payload: dict):
+    ok = rename_session((payload or {}).get("session_id", ""), (payload or {}).get("title", ""))
+    return JSONResponse({"ok": ok})
+
+
+@app.post("/sessions/delete")
+def sessions_delete_api(session_id: str = ""):
+    return JSONResponse({"ok": delete_session(session_id)})
 
 
 @app.get("/library")
@@ -461,8 +492,8 @@ def ask_api(
                     yield ServerSentEvent(raw_data=REFUSE_NO_HIT, event="token")
                     answer_parts.append(REFUSE_NO_HIT)
                     if sid:
-                        append(sid, "user", text)
-                        append(sid, "assistant", REFUSE_NO_HIT)
+                        append(sid, "user", text, scope or "")
+                        append(sid, "assistant", REFUSE_NO_HIT, scope or "")
                     yield ServerSentEvent(raw_data="refused", event="done")
                     return
                 if think_piece:
@@ -489,8 +520,8 @@ def ask_api(
                     yield ServerSentEvent(raw_data=extra, event="token")
                 final_answer = guarded
             if sid:
-                append(sid, "user", text)
-                append(sid, "assistant", final_answer)
+                append(sid, "user", text, scope or "")
+                append(sid, "assistant", final_answer, scope or "")
             yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("网页问答失败")
@@ -587,8 +618,8 @@ def tutor_api(
         if result.notes_saved:
             yield ServerSentEvent(event="notes", data=result.notes_saved)
         if sid:
-            append(sid, "user", text)
-            append(sid, "assistant", answer)
+            append(sid, "user", text, scope or "")
+            append(sid, "assistant", answer, scope or "")
         yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("Tutor 问答失败")

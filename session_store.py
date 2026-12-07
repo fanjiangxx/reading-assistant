@@ -1,8 +1,11 @@
 """多轮会话：MySQL 为主，进程内字典为降级。
 
-对外四个函数签名不变（get / append / clear / last_user_question），
-所以业务代码（main.py、tutor_agent.py）一行都不用改：
-数据库可用时重启不丢上下文，不可用时退回内存，行为与加库之前一致。
+对外函数：
+- get / append / clear / last_user_question：给问答链路用（get 只取最近 N 条，作为 prompt 窗口）
+- list_sessions / messages / rename_session / delete_session：给侧栏会话列表用
+
+设计要点：库里**保留全部消息**（可回看历史），而 get() 只返回最近 _MAX_MESSAGES 条，
+避免上下文越滚越长、费用失真。
 """
 
 from __future__ import annotations
@@ -14,8 +17,11 @@ from db import cursor
 
 logger = logging.getLogger(__name__)
 
-# 每会话最多保留最近若干条消息（user+assistant 成对，约 3 轮）。
+# prompt 窗口：每会话最多带最近若干条消息（user+assistant 成对，约 3 轮）。
 _MAX_MESSAGES = 6
+
+# 侧栏标题长度
+_TITLE_LEN = 40
 
 
 class Message(TypedDict):
@@ -27,30 +33,48 @@ class Message(TypedDict):
 _sessions: dict[str, list[Message]] = {}
 
 
-def _fetch(sid: str) -> list[Message] | None:
-    """从库读最近若干条；库不可用返回 None（用于区分「空会话」与「没库」）。"""
+def _fetch(sid: str, limit: int | None) -> list[Message] | None:
+    """从库读消息；limit=None 读全部。库不可用返回 None。"""
     with cursor() as cur:
         if cur is None:
             return None
         try:
-            cur.execute(
-                "SELECT role, content FROM sessions WHERE session_id = %s "
-                "ORDER BY seq DESC LIMIT %s",
-                (sid, _MAX_MESSAGES),
-            )
-            rows = cur.fetchall()
+            if limit:
+                cur.execute(
+                    "SELECT role, content FROM sessions WHERE session_id = %s "
+                    "ORDER BY seq DESC LIMIT %s",
+                    (sid, limit),
+                )
+                rows = list(reversed(cur.fetchall()))
+            else:
+                cur.execute(
+                    "SELECT role, content FROM sessions WHERE session_id = %s ORDER BY seq",
+                    (sid,),
+                )
+                rows = cur.fetchall()
         except Exception:  # noqa: BLE001
-            logger.exception("读 sessions 失败，本轮退回内存")
+            logger.exception("读 sessions 失败")
             return None
-    return [{"role": r[0], "content": r[1]} for r in reversed(rows)]
+    return [{"role": r[0], "content": r[1]} for r in rows]
 
 
 def get(session_id: str) -> list[Message]:
-    """返回该会话消息副本；未知 id 得到空列表。"""
+    """问答用的窗口：最近 N 条。"""
     sid = (session_id or "").strip()
     if not sid:
         return []
-    rows = _fetch(sid)
+    rows = _fetch(sid, _MAX_MESSAGES)
+    if rows is None:
+        return list(_sessions.get(sid, []))[-_MAX_MESSAGES:]
+    return rows
+
+
+def messages(session_id: str) -> list[Message]:
+    """侧栏回看用的完整历史（不截断）。"""
+    sid = (session_id or "").strip()
+    if not sid:
+        return []
+    rows = _fetch(sid, None)
     if rows is None:
         return list(_sessions.get(sid, []))
     return rows
@@ -59,18 +83,32 @@ def get(session_id: str) -> list[Message]:
 def _append_memory(sid: str, role: str, text: str) -> None:
     bucket = _sessions.setdefault(sid, [])
     bucket.append({"role": role, "content": text})
-    if len(bucket) > _MAX_MESSAGES:
-        del bucket[: len(bucket) - _MAX_MESSAGES]
 
 
-def append(session_id: str, role: str, content: str) -> None:
-    """追加一条消息并截断到上限。"""
+def _touch_meta(cur, sid: str, doc_id: str, title: str) -> None:
+    """维护会话元数据：标题只取第一条用户消息，doc_id 只在为空时补。"""
+    cur.execute(
+        """
+        INSERT INTO session_meta (session_id, doc_id, title)
+        VALUES (%s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+          doc_id     = IF(doc_id = '', VALUES(doc_id), doc_id),
+          title      = IF(title  = '', VALUES(title),  title),
+          updated_at = CURRENT_TIMESTAMP
+        """,
+        (sid, doc_id or "", title or ""),
+    )
+
+
+def append(session_id: str, role: str, content: str, doc_id: str = "") -> None:
+    """追加一条消息。doc_id 只在第一条 user 消息上带一次即可。"""
     sid = (session_id or "").strip()
     text = (content or "").strip()
     if not sid or not text:
         return
     if role not in ("user", "assistant"):
         raise ValueError(f"role 须是 user 或 assistant，收到: {role!r}")
+    title = text[:_TITLE_LEN] if role == "user" else ""
     with cursor() as cur:
         if cur is None:
             _append_memory(sid, role, text)
@@ -85,11 +123,7 @@ def append(session_id: str, role: str, content: str) -> None:
                 "INSERT INTO sessions (session_id, seq, role, content) VALUES (%s, %s, %s, %s)",
                 (sid, seq, role, text),
             )
-            # 超过上限的老消息在库里也裁掉，避免表无限长。
-            cur.execute(
-                "DELETE FROM sessions WHERE session_id = %s AND seq <= %s",
-                (sid, seq - _MAX_MESSAGES),
-            )
+            _touch_meta(cur, sid, doc_id, title)
         except Exception:  # noqa: BLE001
             logger.exception("写 sessions 失败，本轮回退内存")
             _append_memory(sid, role, text)
@@ -106,8 +140,95 @@ def clear(session_id: str) -> None:
             return
         try:
             cur.execute("DELETE FROM sessions WHERE session_id = %s", (sid,))
+            cur.execute("DELETE FROM session_meta WHERE session_id = %s", (sid,))
         except Exception:  # noqa: BLE001
             logger.exception("清理 sessions 失败：%s", sid)
+
+
+def list_sessions(doc_id: str, limit: int = 100) -> list[dict]:
+    """某本书下的会话列表，按最近活跃排序。"""
+    want = (doc_id or "").strip()
+    if not want:
+        return []
+    with cursor() as cur:
+        if cur is None:
+            out = []
+            for sid, msgs in _sessions.items():
+                if not msgs:
+                    continue
+                first = next((m["content"] for m in msgs if m["role"] == "user"), "")
+                out.append(
+                    {
+                        "session_id": sid,
+                        "title": first[:_TITLE_LEN],
+                        "updated_at": "",
+                        "messages": len(msgs),
+                    }
+                )
+            return out[:limit]
+        try:
+            cur.execute(
+                """
+                SELECT m.session_id, m.title, m.updated_at, COUNT(s.id)
+                FROM session_meta m
+                LEFT JOIN sessions s ON s.session_id = m.session_id
+                WHERE m.doc_id = %s
+                GROUP BY m.session_id, m.title, m.updated_at
+                ORDER BY m.updated_at DESC
+                LIMIT %s
+                """,
+                (want, limit),
+            )
+            rows = cur.fetchall()
+        except Exception:  # noqa: BLE001
+            logger.exception("列出自会话失败：%s", want)
+            return []
+    return [
+        {
+            "session_id": r[0],
+            "title": r[1] or "(未命名会话)",
+            "updated_at": r[2].strftime("%m-%d %H:%M") if r[2] else "",
+            "messages": int(r[3] or 0),
+        }
+        for r in rows
+    ]
+
+
+def rename_session(session_id: str, title: str) -> bool:
+    sid = (session_id or "").strip()
+    text = (title or "").strip()[:_TITLE_LEN]
+    if not sid or not text:
+        return False
+    with cursor() as cur:
+        if cur is None:
+            return False
+        try:
+            cur.execute(
+                "UPDATE session_meta SET title = %s, updated_at = CURRENT_TIMESTAMP "
+                "WHERE session_id = %s",
+                (text, sid),
+            )
+            return True
+        except Exception:  # noqa: BLE001
+            logger.exception("重命名会话失败：%s", sid)
+            return False
+
+
+def delete_session(session_id: str) -> bool:
+    sid = (session_id or "").strip()
+    if not sid:
+        return False
+    _sessions.pop(sid, None)
+    with cursor() as cur:
+        if cur is None:
+            return True
+        try:
+            cur.execute("DELETE FROM sessions WHERE session_id = %s", (sid,))
+            cur.execute("DELETE FROM session_meta WHERE session_id = %s", (sid,))
+            return True
+        except Exception:  # noqa: BLE001
+            logger.exception("删除会话失败：%s", sid)
+            return False
 
 
 def last_user_question(history: list[Message] | list[dict]) -> str | None:

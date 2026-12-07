@@ -50,6 +50,16 @@ _DDL = (
       KEY idx_sess (session_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
+    """
+    CREATE TABLE IF NOT EXISTS session_meta (
+      session_id VARCHAR(64)  NOT NULL PRIMARY KEY,
+      doc_id     VARCHAR(255) NOT NULL DEFAULT '',
+      title      VARCHAR(120) NOT NULL DEFAULT '',
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_doc (doc_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """,
 )
 
 _cached: bool | None = None

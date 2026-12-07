@@ -707,6 +707,20 @@
     .toast.ok { background: #14532d; }
     .toast.err { background: #7f1d1d; }
 
+    /* 书 → 会话：树形缩进，会话挂在各自的书下面 */
+    .session-sub { list-style: none; margin: 2px 0 8px 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+    .session-empty { font-size: 12px; color: var(--muted); padding: 4px 6px; }
+    .session-item { display: flex; align-items: stretch; gap: 2px; border-radius: 6px; }
+    .session-item:hover { background: var(--mark-soft); }
+    .session-item.active { background: var(--mark-soft); }
+    .session-main { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 6px 4px; cursor: pointer; display: flex; flex-direction: column; gap: 1px; font: inherit; color: inherit; }
+    .session-title { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-item.active .session-title { font-weight: 600; }
+    .session-meta { font-size: 11px; color: var(--muted); }
+    .session-del { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 6px; font-size: 14px; line-height: 1; opacity: 0; }
+    .session-item:hover .session-del { opacity: 1; }
+    .session-del:hover { color: #b91c1c; }
+
     .dropzone {
       border: 1px dashed var(--line);
       border-radius: 12px;
@@ -1072,6 +1086,172 @@
       });
       if (selectedBook) loadBook(selectedBook);
       else showReaderEmpty("请先在左侧选一本书", "选书后加载全书连续正文。");
+      // 换书必须换会话：否则会拿 A 书的历史去问 B 书。
+      enterBookSessions(selectedBook);
+    }
+
+    /* ---------- 书 → 会话（树形，嵌在书下面） ---------- */
+    async function fetchSessions(docId) {
+      if (!docId) return [];
+      try {
+        const res = await fetch(
+          "/sessions?doc_id=" + encodeURIComponent(docId)
+        );
+        const data = await res.json();
+        return (data && data.sessions) || [];
+      } catch (err) {
+        return [];
+      }
+    }
+
+    async function refreshSessionTree() {
+      const list = await fetchSessions(selectedBook);
+      renderSessions(list);
+    }
+
+    async function enterBookSessions(docId) {
+      const list = await fetchSessions(docId);
+      if (docId !== selectedBook) return; // 期间又换书了，旧结果丢弃
+      renderSessions(list);
+      const cur = getSessionId();
+      if (list.some((s) => s.session_id === cur)) {
+        await loadMessages(cur, true); // 当前会话属于这本书：回显
+      } else if (list.length) {
+        await switchSession(list[0].session_id, true); // 默认进最近一个
+      } else {
+        newSessionForBook();
+        renderSessions([]);
+      }
+    }
+
+    function newSessionForBook() {
+      localStorage.setItem(
+        SESSION_KEY,
+        "s-" +
+          Date.now().toString(36) +
+          "-" +
+          Math.random().toString(36).slice(2, 8)
+      );
+      lastHits = [];
+      sourcesList.innerHTML =
+        "<p class='empty'>检索命中列在这里。点击后，下方同款全书跳到原文位置。</p>";
+      thread.innerHTML = '<p class="empty">新会话，问第一个问题吧。</p>';
+    }
+
+    function renderSessions(list) {
+      bookList.querySelectorAll(".session-sub").forEach((el) => el.remove());
+      const activeBtn = bookList.querySelector("button.book-select.active");
+      if (!activeBtn) return;
+      const host = activeBtn.closest("li");
+      if (!host) return;
+      const ul = document.createElement("ul");
+      ul.className = "session-sub";
+      const currentId = getSessionId();
+      if (!list.length) {
+        const li = document.createElement("li");
+        li.className = "session-empty";
+        li.textContent = "还没有会话，提问会自动新建";
+        ul.appendChild(li);
+      }
+      list.forEach((s) => {
+        const li = document.createElement("li");
+        li.className =
+          "session-item" + (s.session_id === currentId ? " active" : "");
+        const main = document.createElement("button");
+        main.type = "button";
+        main.className = "session-main";
+        main.innerHTML =
+          '<span class="session-title"></span><span class="session-meta"></span>';
+        main.querySelector(".session-title").textContent =
+          s.title || "(未命名)";
+        main.querySelector(".session-meta").textContent =
+          (s.updated_at || "") + " · " + (s.messages || 0) + " 条";
+        main.title = s.title || "";
+        main.addEventListener("click", () => switchSession(s.session_id, false));
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "session-del";
+        del.title = "删除这个会话";
+        del.textContent = "×";
+        del.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          if (!window.confirm("删除这个会话？消息不可恢复。")) return;
+          try {
+            await fetch(
+              "/sessions/delete?session_id=" + encodeURIComponent(s.session_id),
+              { method: "POST" }
+            );
+            const rest = await fetchSessions(selectedBook);
+            renderSessions(rest);
+            if (s.session_id === getSessionId()) {
+              if (rest.length) await switchSession(rest[0].session_id, true);
+              else newSessionForBook();
+            }
+            showToast("会话已删除", "ok");
+          } catch (err) {
+            showToast("删除会话失败", "err");
+          }
+        });
+        li.appendChild(main);
+        li.appendChild(del);
+        ul.appendChild(li);
+      });
+      host.appendChild(ul);
+    }
+
+    async function loadMessages(sid, silent) {
+      try {
+        const res = await fetch(
+          "/sessions/messages?session_id=" + encodeURIComponent(sid)
+        );
+        const data = await res.json();
+        renderHistory((data && data.messages) || []);
+      } catch (err) {
+        if (!silent) showToast("载入会话失败", "err");
+      }
+    }
+
+    async function switchSession(sid, silent) {
+      if (!sid) return;
+      localStorage.setItem(SESSION_KEY, sid);
+      await loadMessages(sid, silent);
+      const list = await fetchSessions(selectedBook);
+      renderSessions(list);
+      if (!silent) showToast("已切换会话，接着问就行", "ok");
+    }
+
+    function renderHistory(msgs) {
+      thread.innerHTML = "";
+      if (!msgs.length) {
+        thread.innerHTML = '<p class="empty">这个会话还没有消息。</p>';
+        return;
+      }
+      msgs.forEach((m) => {
+        const row = document.createElement("div");
+        row.className = "turn";
+        const role = document.createElement("div");
+        role.className = "role";
+        role.textContent = m.role === "user" ? "你" : "助手";
+        const body = document.createElement("div");
+        body.className = "body";
+        body.textContent = m.content || "";
+        row.appendChild(role);
+        row.appendChild(body);
+        thread.appendChild(row);
+      });
+      thread.scrollTop = thread.scrollHeight;
+    }
+
+    function startNewSessionLocal() {
+      const oldId = getSessionId();
+      newSessionForBook();
+      if (oldId) {
+        fetch("/session/clear?session_id=" + encodeURIComponent(oldId), {
+          method: "POST",
+        }).catch(() => {});
+      }
+      refreshSessionTree();
+      return getSessionId();
     }
 
     function showReaderEmpty(meta, body) {
@@ -2218,6 +2398,7 @@
         (crypto.randomUUID && crypto.randomUUID()) || String(Date.now())
       );
       resetThread();
+      refreshSessionTree();
       lastHits = [];
       sourcesList.innerHTML =
         "<p class='empty'>检索命中列在这里。点击后，下方同款全书跳到原文位置。</p>";
@@ -2356,6 +2537,7 @@
           current = null;
         }
         refreshNotes();
+        refreshSessionTree();
       }
       current.addEventListener("done", finish);
       current.addEventListener("error", finish);
