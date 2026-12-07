@@ -329,7 +329,18 @@ def run_tutor(
             messages.append(AIMessage(content=content))
     messages.append(HumanMessage(content=text))
 
-    result = graph.invoke({"messages": messages})
+    # RunnableConfig.run_name：Smith UI 里可辨认 tutor 根 run（官方 trace-with-langchain）
+    result = graph.invoke(
+        {"messages": messages},
+        {
+            "run_name": "tutor",
+            "tags": ["tutor", teach or "qa"],
+            "metadata": {
+                "doc_id": (doc_id or "").strip(),
+                "mode": teach or "",
+            },
+        },
+    )
     out_msgs = result.get("messages") or []
 
     for msg in out_msgs:

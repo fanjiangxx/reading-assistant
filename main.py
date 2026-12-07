@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -13,13 +14,15 @@ from fastapi.responses import EventSourceResponse, HTMLResponse, JSONResponse
 from fastapi.sse import ServerSentEvent
 from langsmith import trace as ls_trace
 
+import doc_store
 from book_view import book_context, book_locate, book_section, book_text, book_toc
+from db import status as db_status
 from ingest_pdf import list_data_files
 from notes_store import get_note, list_notes, save_note
 from cite_check import apply_cite_guard
 from observability import langsmith_tracing_on, log_langsmith_status
 from pipeline import REFUSE_NO_HIT, begin_ask
-from reindex import rebuild_all
+from reindex import remove_document, upsert_document
 from session_store import append, clear, get
 from store import load_chunks
 from tutor_agent import run_tutor
@@ -72,6 +75,7 @@ def version():
             "project_root": str(_ROOT),
             "html_path": str(_HTML_PATH),
             "langsmith_tracing": langsmith_tracing_on(),
+            "db": db_status(),
         }
     )
 
@@ -85,8 +89,14 @@ def session_clear(session_id: str = ""):
 
 @app.get("/library")
 def library():
-    """侧栏书库：列出 data/（含 uploads）下已支持文档。"""
+    """侧栏书库：优先读 MySQL 元数据；库里没有的现场回填；无库时纯扫描。"""
     data_root = _ROOT / "data"
+    meta = doc_store.rows()
+    try:
+        # 每本书的真实块数以切块缓存为准（库里的数只作历史记录）。
+        counts = Counter(c.get("doc_id") for c in load_chunks())
+    except Exception:  # noqa: BLE001
+        counts = Counter()
     books = []
     for path in list_data_files(data_root):
         try:
@@ -97,15 +107,59 @@ def library():
             size = path.stat().st_size
         except OSError:
             size = 0
+        n_chunks = counts.get(path.name, 0)
+        row = meta.get(path.name)
+        if row is None or not row.get("chunk_count"):
+            # 老数据首次上库 / 库里的数过期：按实际块数补登记。
+            doc_store.record(path.name, path.name, path.suffix.lower(), size, n_chunks)
+            row = {"chunk_count": n_chunks, "updated_at": ""}
         books.append(
             {
                 "name": path.name,
                 "path_rel": rel,
                 "suffix": path.suffix.lower(),
                 "size": size,
+                "chunk_count": n_chunks or row.get("chunk_count", 0),
+                "updated_at": row.get("updated_at", ""),
             }
         )
     return JSONResponse({"ok": True, "books": books})
+
+
+def _library_delete_impl(doc_id: str) -> JSONResponse:
+    """删书共用实现（DELETE 与 POST 同逻辑）。"""
+    name = (doc_id or "").strip()
+    if not name:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id（书名）。"},
+            status_code=400,
+        )
+    try:
+        info = remove_document(name)
+        doc_store.delete(name)  # 元数据一并清；无库时是空操作
+    except FileNotFoundError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:
+        logger.exception("删书失败")
+        return JSONResponse(
+            {"ok": False, "error": f"删除失败：{exc}"},
+            status_code=500,
+        )
+    return JSONResponse({"ok": True, **info})
+
+
+@app.delete("/library")
+def library_delete(doc_id: str = ""):
+    """从书库删除一本书：磁盘文件 + 向量块 + BM25 刷新。"""
+    return _library_delete_impl(doc_id)
+
+
+@app.post("/library/delete")
+def library_delete_post(doc_id: str = ""):
+    """与 DELETE /library 相同；给前端稳妥走 POST，避免个别环境拦 DELETE。"""
+    return _library_delete_impl(doc_id)
 
 
 @app.get("/book/text")
@@ -250,7 +304,7 @@ def _safe_filename(name: str) -> str:
 
 @app.post("/upload")
 async def upload_book(file: UploadFile = File(...)):
-    """导入一本书到 data/uploads/，并重建索引。"""
+    """导入一本书到 data/uploads/，并增量写入向量库（不重嵌全书）。"""
     raw_name = file.filename or ""
     suffix = Path(raw_name).suffix.lower()
     if suffix in _DEFERRED_UPLOAD:
@@ -274,14 +328,31 @@ async def upload_book(file: UploadFile = File(...)):
     if not dest_name.lower().endswith(suffix):
         dest_name = dest_name + suffix
     dest = _UPLOAD_DIR / dest_name
+    wrote = False
     try:
         data = await file.read()
         if not data:
             return JSONResponse({"ok": False, "error": "文件是空的。"}, status_code=400)
         dest.write_bytes(data)
-        info = rebuild_all()
+        wrote = True
+        info = upsert_document(dest)
+        try:
+            doc_store.record(
+                dest.name,
+                dest.name,
+                suffix,
+                len(data),
+                int(info.get("added_chunks") or info.get("chunks", 0)),
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("登记 documents 失败（不影响上传成功）")
     except Exception as exc:
-        logger.exception("上传或重建索引失败")
+        logger.exception("上传或增量索引失败")
+        if wrote:
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("导入失败后未能删除残留文件：%s", dest)
         return JSONResponse(
             {"ok": False, "error": f"导入失败：{exc}"},
             status_code=500,
@@ -290,7 +361,10 @@ async def upload_book(file: UploadFile = File(...)):
         {
             "ok": True,
             "filename": dest_name,
+            "doc_id": info.get("doc_id"),
             "chunks": info["chunks"],
+            "added_chunks": info.get("added_chunks"),
+            "mode": info.get("mode", "incremental"),
             "docs": info["docs"],
         }
     )

@@ -1,6 +1,6 @@
-"""检索消融：同一题集上对比 vector / bm25 / rrf 的「金标页是否进 top-k」。
+"""检索消融：同一题集上对比 vector / bm25 / rrf / rrf_rerank 的「金标页是否进 top-k」。
 
-不调大模型，只比召回，用来快速证明融合有没有用。
+不调大模型，只比召回，用来快速证明融合/精排有没有用。
 
 从 finrag_min_hand 目录运行：
   python eval/run_retrieval_ablation.py
@@ -25,7 +25,7 @@ from retrieve import retrieve
 
 load_dotenv(_ROOT / ".env", override=True)
 
-MODES = ("vector", "bm25", "rrf")
+MODES = ("vector", "bm25", "rrf", "rrf_rerank")
 
 
 def gold_page_hit(hits: list[dict], source_page: int | None) -> bool:
@@ -78,11 +78,12 @@ def main() -> None:
         h = stats[mode]["hit"]
         pct = (100.0 * h / t) if t else 0.0
         summary[mode] = {"hit": h, "total": t, "recall_pct": round(pct, 1)}
-        print(f"  {mode:8s}  {h}/{t}  = {pct:.1f}%")
+        print(f"  {mode:12s}  {h}/{t}  = {pct:.1f}%")
 
     # 相对更优单路
     best_single = max(summary["vector"]["recall_pct"], summary["bm25"]["recall_pct"])
     rrf_pct = summary["rrf"]["recall_pct"]
+    rr_pct = summary["rrf_rerank"]["recall_pct"]
     print("-" * 60)
     if rrf_pct >= best_single:
         print(f"RRF ({rrf_pct}%) ≥ 更优单路 ({best_single}%) → 融合未拖后腿，可写进简历。")
@@ -90,6 +91,18 @@ def main() -> None:
         print(
             f"RRF ({rrf_pct}%) < 更优单路 ({best_single}%) → 如实记录；"
             "检查切块/k/题型后再调，负结果也可讲。"
+        )
+    if rr_pct > rrf_pct:
+        print(
+            f"RRF+Rerank ({rr_pct}%) > RRF ({rrf_pct}%) → 精排有增益，可考虑 FINRAG_RERANK=1。"
+        )
+    elif rr_pct == rrf_pct:
+        print(
+            f"RRF+Rerank ({rr_pct}%) = RRF ({rrf_pct}%) → 本集无增益；默认保持精排关闭。"
+        )
+    else:
+        print(
+            f"RRF+Rerank ({rr_pct}%) < RRF ({rrf_pct}%) → 诚实记负结果；默认保持精排关闭。"
         )
 
     runs_dir = Path(__file__).with_name("runs")

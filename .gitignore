@@ -11,6 +11,9 @@ data/*.pdf
 data/uploads/*
 !data/uploads/
 !data/uploads/.gitkeep
+data/notes/*
+!data/notes/
+!data/notes/.gitkeep
 chroma_db/
 eval/chroma_db/
 临时.py

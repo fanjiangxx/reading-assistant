@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import shutil
 import threading
 from pathlib import Path
 
@@ -15,8 +17,11 @@ from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
 
+logger = logging.getLogger(__name__)
+
 _store: Chroma | None = None
 _STORE_LOCK = threading.Lock()
+_PERSIST_DIR = _ROOT / "chroma_db"
 
 
 def _get_store() -> Chroma:
@@ -35,14 +40,61 @@ def _get_store() -> Chroma:
         _store = Chroma(
             collection_name="finrag_chunks",
             embedding_function=embeddings,
-            persist_directory=str(_ROOT / "chroma_db"),
+            persist_directory=str(_PERSIST_DIR),
         )
         return _store
+
+
+def wipe_persist_dir() -> None:
+    """丢掉损坏的 Chroma 落盘目录并清空进程内句柄；下次 _get_store 会建空库。"""
+    global _store
+    with _STORE_LOCK:
+        _store = None
+    if _PERSIST_DIR.exists():
+        shutil.rmtree(_PERSIST_DIR, ignore_errors=True)
+        logger.warning("已清除损坏的 chroma_db：%s", _PERSIST_DIR)
 
 
 def _indexed_count() -> int:
     # 公开 get；ids 总会返回。不要用 vector_store._collection（私有）。
     return len(_get_store().get(include=[])["ids"])
+
+
+def delete_doc_chunks(doc_id: str) -> int:
+    """按 doc_id 删除向量库中该书的切块；返回删除条数。用于增量 upsert 前清旧版。"""
+    did = (doc_id or "").strip()
+    if not did:
+        return 0
+    store = _get_store()
+    got = store.get(where={"doc_id": did}, include=[])
+    ids = list(got.get("ids") or [])
+    if not ids:
+        return 0
+    store.delete(ids=ids)
+    return len(ids)
+
+
+def add_chunks(chunks: list[dict]) -> int:
+    """只追加嵌入，不清空集合。返回写入条数。"""
+    if not chunks:
+        return 0
+    store = _get_store()
+    documents: list[Document] = []
+    ids: list[str] = []
+    for chunk in chunks:
+        documents.append(
+            Document(
+                page_content=chunk["text"],
+                metadata={
+                    "id": chunk["id"],
+                    "page": chunk["page"],
+                    "doc_id": chunk["doc_id"],
+                },
+            )
+        )
+        ids.append(chunk["id"])
+    store.add_documents(documents=documents, ids=ids)
+    return len(ids)
 
 
 def ensure_indexed(chunks: list[dict], rebuild: bool | None = None) -> None:
@@ -59,21 +111,7 @@ def ensure_indexed(chunks: list[dict], rebuild: bool | None = None) -> None:
         store.reset_collection()
     elif _indexed_count() > 0:
         return
-    documents = []
-    ids = []
-    for chunk in chunks:
-        documents.append(
-            Document(
-                page_content=chunk["text"],
-                metadata={
-                    "id": chunk["id"],
-                    "page": chunk["page"],
-                    "doc_id": chunk["doc_id"],
-                },
-            )
-        )
-        ids.append(chunk["id"])
-    store.add_documents(documents=documents, ids=ids)
+    add_chunks(chunks)
 
 
 def search(query: str, k: int = 5, doc_id: str | None = None) -> list[dict]:

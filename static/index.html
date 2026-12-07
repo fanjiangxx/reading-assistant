@@ -249,8 +249,14 @@
     }
     .notes-status.ok { color: var(--ok); }
     .notes-status.err { color: var(--err); }
-    #book-list li button {
-      width: 100%;
+    #book-list li {
+      display: flex;
+      align-items: stretch;
+      gap: 4px;
+    }
+    #book-list li .book-select {
+      flex: 1;
+      min-width: 0;
       text-align: left;
       border: 0;
       border-radius: 8px;
@@ -260,8 +266,8 @@
       font: 13px/1.35 var(--sans);
       cursor: pointer;
     }
-    #book-list li button:hover { background: color-mix(in srgb, var(--card) 70%, transparent); }
-    #book-list li button.active {
+    #book-list li .book-select:hover { background: color-mix(in srgb, var(--card) 70%, transparent); }
+    #book-list li .book-select.active {
       background: var(--card);
       border: 1px solid var(--line);
       font-weight: 650;
@@ -272,6 +278,21 @@
       font-size: 11px;
       color: var(--muted);
       font-weight: 400;
+    }
+    #book-list li .book-delete {
+      flex: 0 0 auto;
+      align-self: center;
+      border: 0;
+      border-radius: 6px;
+      padding: 6px 8px;
+      background: transparent;
+      color: var(--muted);
+      font: 11px/1 var(--sans);
+      cursor: pointer;
+    }
+    #book-list li .book-delete:hover {
+      background: color-mix(in srgb, var(--err) 12%, transparent);
+      color: var(--err);
     }
     .sidebar-foot {
       flex-shrink: 0;
@@ -602,6 +623,63 @@
       font-family: var(--sans);
     }
     .drawer.open { transform: translateX(0); }
+    .confirm-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(28, 25, 21, 0.34);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: var(--space-lg);
+      z-index: 80;
+    }
+    .confirm-backdrop.open {
+      display: flex;
+    }
+    .confirm-dialog {
+      width: min(400px, 100%);
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: var(--space-lg);
+      box-shadow: 0 18px 48px rgba(28, 25, 21, 0.16);
+      font-family: var(--sans);
+    }
+    .confirm-dialog h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 18px;
+      font-weight: 650;
+    }
+    .confirm-dialog .confirm-msg {
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .confirm-dialog .confirm-status {
+      margin: 10px 0 0;
+      min-height: 1.2em;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .confirm-dialog .confirm-status.err { color: var(--err); }
+    .confirm-dialog .confirm-status.busy { color: var(--mark); }
+    .confirm-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: var(--space-md);
+    }
+    .btn.danger {
+      background: var(--err);
+      color: #fffaf3;
+      border-color: var(--err);
+    }
+    .btn.danger:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
     .drawer-head {
       display: flex;
       align-items: center;
@@ -856,6 +934,18 @@
       <button type="button" class="btn" id="close-note-sheet-ok">完成</button>
     </div>
   </section>
+
+  <div class="confirm-backdrop" id="confirm-backdrop" aria-hidden="true">
+    <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">删除书籍</h2>
+      <p class="confirm-msg" id="confirm-msg">确定删除吗？</p>
+      <p class="confirm-status" id="confirm-status"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn ghost" id="confirm-cancel">取消</button>
+        <button type="button" class="btn danger" id="confirm-ok">删除</button>
+      </div>
+    </div>
+  </div>
 
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
   <aside class="drawer" id="import-drawer" aria-label="导入书籍" aria-hidden="true">
@@ -1308,6 +1398,115 @@
     });
     clearPassageBtn.addEventListener("click", () => setPendingPassage(""));
 
+    const confirmBackdrop = document.querySelector("#confirm-backdrop");
+    const confirmMsg = document.querySelector("#confirm-msg");
+    const confirmStatus = document.querySelector("#confirm-status");
+    const confirmCancel = document.querySelector("#confirm-cancel");
+    const confirmOk = document.querySelector("#confirm-ok");
+    let confirmBusy = false;
+    let pendingDeleteName = "";
+
+    function setConfirmStatus(text, kind) {
+      if (!confirmStatus) return;
+      confirmStatus.textContent = text || "";
+      confirmStatus.className =
+        "confirm-status" + (kind ? " " + kind : "");
+    }
+
+    function closeConfirm() {
+      if (confirmBusy) return;
+      pendingDeleteName = "";
+      if (confirmBackdrop) {
+        confirmBackdrop.classList.remove("open");
+        confirmBackdrop.setAttribute("aria-hidden", "true");
+      }
+      setConfirmStatus("");
+      if (confirmOk) confirmOk.disabled = false;
+      if (confirmCancel) confirmCancel.disabled = false;
+    }
+
+    function openDeleteConfirm(name) {
+      pendingDeleteName = (name || "").trim();
+      if (!pendingDeleteName || !confirmBackdrop) return;
+      if (confirmMsg) {
+        confirmMsg.textContent =
+          "确定从书库删除《" +
+          pendingDeleteName +
+          "》？文件与检索索引会一并移除，不可恢复。";
+      }
+      setConfirmStatus("");
+      confirmBusy = false;
+      if (confirmOk) confirmOk.disabled = false;
+      if (confirmCancel) confirmCancel.disabled = false;
+      confirmBackdrop.classList.add("open");
+      confirmBackdrop.setAttribute("aria-hidden", "false");
+      confirmOk && confirmOk.focus();
+    }
+
+    async function runDeleteBook(docId) {
+      confirmBusy = true;
+      if (confirmOk) confirmOk.disabled = true;
+      if (confirmCancel) confirmCancel.disabled = true;
+      setConfirmStatus("正在删除…", "busy");
+      try {
+        const res = await fetch(
+          "/library/delete?doc_id=" + encodeURIComponent(docId),
+          { method: "POST" }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          setConfirmStatus(
+            (data && data.error) || "删除失败（HTTP " + res.status + "）",
+            "err"
+          );
+          confirmBusy = false;
+          if (confirmOk) confirmOk.disabled = false;
+          if (confirmCancel) confirmCancel.disabled = false;
+          return;
+        }
+        if (selectedBook === docId) {
+          localStorage.removeItem(SELECTED_KEY);
+          selectedBook = "";
+        }
+        setConfirmStatus("已删除", "busy");
+        confirmBusy = false;
+        closeConfirm();
+        await refreshLibrary();
+      } catch (err) {
+        setConfirmStatus(
+          err && err.message ? err.message : String(err),
+          "err"
+        );
+        confirmBusy = false;
+        if (confirmOk) confirmOk.disabled = false;
+        if (confirmCancel) confirmCancel.disabled = false;
+      }
+    }
+
+    if (confirmCancel) {
+      confirmCancel.addEventListener("click", () => closeConfirm());
+    }
+    if (confirmOk) {
+      confirmOk.addEventListener("click", () => {
+        if (confirmBusy || !pendingDeleteName) return;
+        runDeleteBook(pendingDeleteName);
+      });
+    }
+    if (confirmBackdrop) {
+      confirmBackdrop.addEventListener("click", (ev) => {
+        if (ev.target === confirmBackdrop) closeConfirm();
+      });
+    }
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && confirmBackdrop && confirmBackdrop.classList.contains("open")) {
+        closeConfirm();
+      }
+    });
+
+    function deleteBook(name) {
+      openDeleteConfirm(name);
+    }
+
     async function refreshLibrary(preferName) {
       try {
         const res = await fetch("/library");
@@ -1325,6 +1524,7 @@
           const li = document.createElement("li");
           const btn = document.createElement("button");
           btn.type = "button";
+          btn.className = "book-select";
           btn.dataset.name = b.name;
           btn.innerHTML =
             escapeHtml(b.name) +
@@ -1334,7 +1534,18 @@
             formatSize(b.size) +
             "</span>";
           btn.addEventListener("click", () => setSelectedBook(b.name));
+          const del = document.createElement("button");
+          del.type = "button";
+          del.className = "book-delete";
+          del.title = "从书库删除";
+          del.setAttribute("aria-label", "删除 " + b.name);
+          del.textContent = "删除";
+          del.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            deleteBook(b.name);
+          });
           li.appendChild(btn);
+          li.appendChild(del);
           bookList.appendChild(li);
         });
         const want =

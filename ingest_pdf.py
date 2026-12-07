@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import zipfile
 from pathlib import Path
 from typing import TypedDict
 
@@ -167,9 +168,23 @@ def ingest_epub(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
         raise FileNotFoundError(f"EPUB 不存在: {file_path}")
     if file_path.suffix.lower() != ".epub":
         raise ValueError(f"需要 .epub 文件，收到: {file_path.suffix or '(无后缀)'}")
+    if not zipfile.is_zipfile(file_path):
+        raise ValueError(
+            "不是合法 EPUB/ZIP（可能截断、改后缀或文件损坏）。"
+            "请换源文件，或用 Calibre 另存为 EPUB 后再导入。"
+        )
     if doc_id is None:
         doc_id = file_path.name
-    book = epub.read_epub(str(file_path))
+    try:
+        book = epub.read_epub(str(file_path))
+    except Exception as exc:
+        msg = str(exc).strip() or type(exc).__name__
+        if "Bad Zip" in msg or "zip" in msg.lower():
+            raise ValueError(
+                "不是合法 EPUB/ZIP（可能截断、改后缀或文件损坏）。"
+                "请换源文件，或用 Calibre 另存为 EPUB 后再导入。"
+            ) from exc
+        raise
     result: list[Chunk] = []
     n = 0
     chapter = 0

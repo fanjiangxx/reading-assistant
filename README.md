@@ -7,7 +7,7 @@
 ## Features
 
 - 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号；切块可配 `FINRAG_CHUNK_MODE=fixed|recursive`、`FINRAG_CHUNK_SIZE`、`FINRAG_CHUNK_OVERLAP`（默认 **fixed/600/80**；5b 消融见下）
-- 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后重建向量库与 BM25；**本版不支持 MOBI/AZW3**（行程后续）
+- 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后**增量**写入向量库（只嵌该书；同名先删旧块）并内存重建 BM25；导入失败会回滚删除刚写入文件，并给出可读 EPUB/ZIP 错误；侧栏可 **删除**（`DELETE /library`）；强制全量见 `FINRAG_REBUILD_INDEX` / `reindex.rebuild_all`；**本版不支持 MOBI/AZW3**（行程后续）
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
 - Web 演示：FastAPI + SSE（可选 `rewrite` → `sources` → `token` → `done`）；中栏/右栏同款全书（`GET /book/text`），点命中经 `GET /book/locate` 只动右侧高亮；**大书（约 >8 万字）分段显示 + 右侧点命中再加载**，避免年报双栏卡死；无命中统一拒答
 - Query Rewrite（5f）：多轮追问经 `query_rewrite.py` 改成独立检索问句再 RRF（`FINRAG_QUERY_REWRITE` 默认开；失败回退「上轮+本问」拼接）；生成仍用用户原文 + 会话
@@ -67,7 +67,11 @@ FINRAG_MODEL=deepseek-flash
 ```text
 FINRAG_MAX_DISTANCE=12
 FINRAG_EMBEDDING_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+# 国内默认镜像：首次拉 embedding 模型不必翻墙；进缓存后可离线。
+# Docker Compose 同默认。给用户交付时靠镜像+缓存卷，不要要求对方开梯子。
 HF_ENDPOINT=https://hf-mirror.com
+# 跨语检索：向量模型多语，中文问英文书可能命中；BM25 几乎不跨语。
+# Query Rewrite 与本轮问句同语种。英文库用中文问会弱于同语提问。
 FINRAG_REBUILD_INDEX=1
 FINRAG_RETRIEVE_MODE=rrf
 FINRAG_RRF_K=60
@@ -88,7 +92,7 @@ LANGSMITH_API_KEY=your_langsmith_key
 LANGSMITH_PROJECT=finrag-tutor
 ```
 
-验收：
+验收（逐步勾选见 [`eval/demo_acceptance_B.md`](eval/demo_acceptance_B.md) **B2**）：
 
 1. 填好上述变量后重启 `python main.py`（日志应出现 `LangSmith tracing on`；`GET /version` 里 `langsmith_tracing: true`）
 2. 网页勾选 **Tutor 模式**，就当前书问一题
@@ -96,7 +100,7 @@ LANGSMITH_PROJECT=finrag-tutor
 4. 普通提问（不勾 Tutor）应出现名为 **`ask`** 的 run
 5. 删掉 key 或设 `LANGSMITH_TRACING=false` 后重启：问答仍可用，只是不上报
 
-更换切块规则、embedding 模型，或怀疑索引过期时：设置 `FINRAG_REBUILD_INDEX=1` 后重新提问 / 跑评测，或删除项目下的 `chroma_db/` 后重建。
+更换切块规则、embedding 模型，或怀疑索引过期时：设置 `FINRAG_REBUILD_INDEX=1` 后重新提问 / 跑评测，或调用 `reindex.rebuild_all()`，或删除项目下的 `chroma_db/` 后重建。日常网页上传走**增量**（`upsert_document`），不会清空整库再嵌全部书。
 
 ### MCP（给 Cursor 用检索工具）
 
@@ -157,7 +161,7 @@ python main.py
 
 打开 <http://127.0.0.1:8001/> 。首次提问会加载本地 embedding 模型并可能写入 `chroma_db/`。
 
-顶栏可「导入书籍」（PDF / TXT / MD / EPUB）。上传成功后索引会重建，可立刻就新书提问。大文件在 `data/uploads/`（已 gitignore）。若选 MOBI/AZW3，页面会明确提示本版暂不支持。
+顶栏可「导入书籍」（PDF / TXT / MD / EPUB）。上传成功后对该书做增量索引（响应里 `mode=incremental`、`added_chunks`），可立刻就新书提问，旧书仍可问。大文件在 `data/uploads/`（已 gitignore）。损坏的 EPUB（非合法 ZIP）会提示换源/Calibre，失败文件不留在书单。侧栏每本书可「删除」。若选 MOBI/AZW3，页面会明确提示本版暂不支持。
 
 同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。追问默认走 **Query Rewrite**（命中栏顶可见「检索改写」）；`FINRAG_QUERY_REWRITE=0` 则回退字符串拼接。点「新会话」清空上下文。进程重启后内存会话会丢，属预期。
 
@@ -178,7 +182,11 @@ docker compose up --build
 浏览器打开 <http://127.0.0.1:8001/> ，问一题；右侧应出现原文页码。  
 `chroma_db` 与 HuggingFace 模型缓存在 named volume 里，重建容器不丢索引/缓存。停服务：`Ctrl+C` 或另开终端 `docker compose down`。
 
+注意：Compose 把 `./data` 挂成 **只读**（见 `docker-compose.yml`），容器里**不要测「导入书籍」**；上传请用本机 `python main.py`。本刀验收范围=能问一题。
+
 首次构建会装 PyTorch / sentence-transformers，体积与耗时都偏大，属本地 embedding 演示的代价。
+
+面试前完整勾选清单（Docker + LangSmith + 口述三路径）：[`eval/demo_acceptance_B.md`](eval/demo_acceptance_B.md)。
 
 ### CLI
 
@@ -228,6 +236,7 @@ python table_yoy_demo.py 人工工资
 | `cite_check.py` | 回答出处校验（假 `[id p.N]` 拦截说明） |
 | `query_rewrite.py` | 多轮指代 → 检索问句改写（失败回退拼接） |
 | `expand_hits.py` | 同页扩窗：小块定位后拼同页邻居再生成（轻量 Parent） |
+| `reindex.py` | `upsert_document` 增量上传；`rebuild_all` 强制全量 |
 | `observability.py` | LangSmith tracing 开关与启动日志 |
 | `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |
@@ -236,7 +245,7 @@ python table_yoy_demo.py 人工工资
 
 ## Limitations
 
-当前版本不包含：通用表格解析、账号体系、业务数据库、以及生产级多副本/鉴权部署。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 仅为单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、账号体系、以及生产级多副本/鉴权部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + mysql 单机演示，不是云上生产方案。
 
 ## License
 

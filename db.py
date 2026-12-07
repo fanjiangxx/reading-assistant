@@ -1,0 +1,153 @@
+"""MySQL 薄层：连库、建表、探测状态。
+
+设计约束：**调用方不被绑死**。连不上 MySQL 时自动降级为内存/目录扫描，
+保证没装数据库的机器也能把 demo 跑起来（FINRAG_DB=off 可强制内存）。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from contextlib import contextmanager
+
+logger = logging.getLogger(__name__)
+
+# 三张表：用户 / 文档元数据 / 会话消息。够画外键和 JOIN，不做完整业务模型。
+_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS users (
+      id            BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      username      VARCHAR(64)  NOT NULL UNIQUE,
+      password_hash VARCHAR(255) NULL,
+      created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS documents (
+      id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      doc_id      VARCHAR(255) NOT NULL UNIQUE,
+      user_id     BIGINT UNSIGNED NOT NULL DEFAULT 1,
+      filename    VARCHAR(255) NOT NULL,
+      suffix      VARCHAR(16)  NOT NULL DEFAULT '',
+      size_bytes  BIGINT       NOT NULL DEFAULT 0,
+      chunk_count INT          NOT NULL DEFAULT 0,
+      status      VARCHAR(16)  NOT NULL DEFAULT 'ready',
+      created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_user (user_id),
+      CONSTRAINT fk_doc_user FOREIGN KEY (user_id) REFERENCES users(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sessions (
+      id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      session_id VARCHAR(64) NOT NULL,
+      seq        INT NOT NULL,
+      role       ENUM('user','assistant') NOT NULL,
+      content    TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uk_sess_seq (session_id, seq),
+      KEY idx_sess (session_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """,
+)
+
+_cached: bool | None = None
+_reason = ""
+
+
+def mode() -> str:
+    """auto（默认）/ mysql / off。"""
+    return (os.getenv("FINRAG_DB", "auto") or "auto").strip().lower()
+
+
+def _cfg() -> dict:
+    return {
+        "host": os.getenv("DB_HOST", "127.0.0.1"),
+        "port": int(os.getenv("DB_PORT", "3306") or "3306"),
+        "user": os.getenv("DB_USER", "root"),
+        "password": os.getenv("DB_PASSWORD", ""),
+        "charset": "utf8mb4",
+        "autocommit": True,
+        "connect_timeout": 3,
+    }
+
+
+def _dbname() -> str:
+    return os.getenv("DB_NAME", "finrag") or "finrag"
+
+
+def ensure() -> bool:
+    """探测一次并建表；结果在进程内缓存。失败只记 warning，不抛异常。"""
+    global _cached, _reason
+    if _cached is not None:
+        return _cached
+    if mode() == "off":
+        _cached, _reason = False, "FINRAG_DB=off（强制内存）"
+        return False
+    try:
+        import pymysql  # 延迟导入：没装也能降级跑
+    except Exception as exc:  # noqa: BLE001
+        _cached, _reason = False, f"未安装 pymysql：{exc}"
+        logger.warning("MySQL 驱动缺失，降级内存/目录扫描：%s", _reason)
+        return False
+
+    cfg = _cfg()
+    name = _dbname()
+    try:
+        # 先连服务器（不指定库）建库，再连库建表，避免「先手动 createdb」的前置步骤。
+        conn = pymysql.connect(**cfg)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"CREATE DATABASE IF NOT EXISTS `{name}` "
+                    "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                )
+        finally:
+            conn.close()
+
+        conn = pymysql.connect(database=name, **cfg)
+        try:
+            with conn.cursor() as cur:
+                for ddl in _DDL:
+                    cur.execute(ddl)
+                cur.execute(
+                    "INSERT IGNORE INTO users(id, username) VALUES (1, 'demo')"
+                )
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        _cached = False
+        _reason = f"{type(exc).__name__}: {exc}"[:200]
+        logger.warning("MySQL 不可用，降级内存/目录扫描：%s", _reason)
+        return False
+
+    _cached, _reason = True, ""
+    logger.info("MySQL 已连接：%s:%s/%s", cfg["host"], cfg["port"], name)
+    return True
+
+
+@contextmanager
+def cursor():
+    """yield 一个 cursor；数据库不可用时 yield None（调用方走降级分支）。"""
+    if not ensure():
+        yield None
+        return
+    import pymysql
+
+    conn = pymysql.connect(database=_dbname(), **_cfg())
+    try:
+        with conn.cursor() as cur:
+            yield cur
+    finally:
+        conn.close()
+
+
+def status() -> dict:
+    """给 /version 用：一眼看出现在用的是谁。"""
+    ok = ensure()
+    return {
+        "backend": "mysql" if ok else "fallback",
+        "mode": mode(),
+        "reason": _reason,
+    }

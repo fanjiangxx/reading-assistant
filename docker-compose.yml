@@ -1,5 +1,7 @@
-# Minimal compose: one API service. Put secrets in .env (see env.example).
-# Host needs Docker Desktop. PDF stays on the host under ./data (gitignored).
+# Compose：api + mysql 两个服务（N2）。宿主机需要 Docker Desktop。
+# 密钥与 DB 配置都在 .env（见 env.example）。PDF 留在宿主机 ./data（gitignore）。
+# ./data 是只读挂载：容器里可以问、可以答；不要在容器里测上传。
+# 验收清单：eval/demo_acceptance_B.md（B1）；N2 见项目笔记「切片7b-MySQL」。
 services:
   api:
     build: .
@@ -10,14 +12,43 @@ services:
     environment:
       FINRAG_HOST: "0.0.0.0"
       FINRAG_PORT: "8001"
+      # 容器内用服务名连库；宿主机调试则用 127.0.0.1:3308
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER:-root}
+      DB_PASSWORD: ${DB_PASSWORD:-finrag_root}
+      DB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-finrag_root}
       # Reuse the host HuggingFace cache so first ask does not re-download the embedding model.
       HF_HOME: /cache/huggingface
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+    depends_on:
+      mysql:
+        condition: service_healthy
     volumes:
-      - ./data:/app/data:ro
+      # 读写挂载：网页「导入书籍」「删除书籍」要改 ./data；只读挂载会报 Read-only file system
+      - ./data:/app/data
       - chroma_data:/app/chroma_db
       - ${USERPROFILE}/.cache/huggingface:/cache/huggingface
     restart: unless-stopped
 
+  # 薄层：只存 users / documents / sessions 三张表。不做集群、不做主从。
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-finrag_root}
+      MYSQL_DATABASE: ${DB_NAME:-finrag}
+    ports:
+      # 宿主机 3308：本机已装的 MySQL 占了 3307，避让
+      - "3308:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${DB_ROOT_PASSWORD:-finrag_root}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
 volumes:
   chroma_data:
+  mysql_data:

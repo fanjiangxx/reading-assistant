@@ -14,16 +14,25 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir \
         torch \
         --index-url https://download.pytorch.org/whl/cpu \
+    # Keep in sync with pyproject.toml runtime deps (API image; mcp CLI not required here).
     && pip install --no-cache-dir \
+        "beautifulsoup4>=4.12.0" \
+        "ebooklib>=0.18" \
         "fastapi[standard]>=0.142.2" \
+        "langchain>=1.0" \
         "langchain-chroma>=1.1.0" \
         "langchain-core>=1.6.7" \
         "langchain-huggingface>=1.2.2" \
+        "langchain-openai>=1.0" \
+        "langchain-text-splitters>=1.0" \
+        "langgraph>=1.0" \
         "openai>=3.24.0" \
         "pymupdf>=1.28.2" \
+        "pymysql>=1.1" \
         "python-dotenv>=1.2.4" \
         "rank-bm25>=0.2.2" \
-        "sentence-transformers>=3.0.0"
+        "sentence-transformers>=3.0.0,<4" \
+        "transformers>=4.44,<5"
 
 COPY . .
 
