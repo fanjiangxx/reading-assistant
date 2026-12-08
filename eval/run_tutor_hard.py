@@ -1,0 +1,375 @@
+"""Tutor 难题集：规则守门 + 语义相似 + LLM 判官 + 分歧复核。
+
+为什么不是单一判分：
+- 规则（证据页/工具/拒答）便宜、可复现，但中文同义词会误伤；
+- embedding 相似度能容忍改写，但“主题像”不等于“答对”；
+- LLM judge 能看语义，但有偏好/漂移/成本；
+- 所以先用规则做硬门槛，再用 embedding/字符覆盖率做软信号，最后让
+  LLM judge 只在语义层给意见；judge 与规则冲突时进 review，不硬判。
+
+用法（容器内推荐）：
+  docker compose cp eval/tutor_hard_questions.json api:/app/eval/
+  docker compose cp eval/run_tutor_hard.py api:/app/eval/
+  docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard.py --limit 3
+
+  # 不调 LLM judge，只跑规则 + embedding：
+  ... python eval/run_tutor_hard.py --no-judge
+
+输出 eval/runs/tutor_hard_<时间戳>.jsonl + _summary.json。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from dotenv import load_dotenv
+
+load_dotenv(_ROOT / ".env", override=False)
+
+from langchain_huggingface import HuggingFaceEmbeddings  # noqa: E402
+from langchain_openai import ChatOpenAI  # noqa: E402
+
+from tutor_agent import run_tutor  # noqa: E402
+
+_REFUSE_MARKERS = (
+    "拒答",
+    "无法回答",
+    "不能回答",
+    "无法从",
+    "无法根据",
+    "没有足够",
+    "知识库中",
+    "书库中",
+    "书库里",
+    "书中没有",
+    "未找到",
+    "不包含",
+    "无法确认",
+    "无法依据",
+    "不在我能检索",
+)
+_CITE_RE = re.compile(r"\[([^\]]+?)\s+p\.(\d+)\]")
+_JSON_RE = re.compile(r"\{.*\}", re.S)
+
+
+def _norm(text: str) -> str:
+    s = (text or "").replace("**", "").replace("`", "")
+    s = re.sub(r"[^\w\u4e00-\u9fff]+", "", s)
+    return s.strip()
+
+
+def _bigram_recall(gold: str, answer: str) -> float:
+    g = _norm(gold)
+    a = _norm(answer)
+    if len(g) < 2 or not a:
+        return 0.0
+    grams = {g[i : i + 2] for i in range(len(g) - 1)}
+    return sum(1 for x in grams if x in a) / max(1, len(grams))
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+def _refused(answer: str) -> bool:
+    return any(m in answer for m in _REFUSE_MARKERS)
+
+
+def _tool_names(steps: list[dict]) -> list[str]:
+    return [str(s.get("name") or "") for s in steps]
+
+
+def _judge(
+    question: str,
+    answer: str,
+    gold_answer: str,
+    hits: list[dict],
+) -> dict:
+    """让另一个模型只看语义：correct / faithful / complete + reason。
+
+    用 deepseek-chat（与 Tutor 的 deepseek-flash 不同），temperature=0；
+    失败时返回 {"error": ...}，调用方降级到规则+embedding，不阻塞评测。
+    """
+    api_key = os.getenv("DEEPSEEK_API_KEY")
+    base_url = os.getenv("DEEPSEEK_BASE_URL")
+    model = (os.getenv("FINRAG_JUDGE_MODEL") or "deepseek-chat").strip()
+    if not api_key or not base_url:
+        return {"error": "缺少 DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL"}
+
+    evidence = "\n".join(
+        f"[{h.get('id')} p.{h.get('page')}] {(h.get('text') or '')[:320]}"
+        for h in hits[:6]
+    )
+    system = (
+        "你是严格的 RAG 评测员。只判断三件事，不要被措辞/长度影响：\n"
+        "1) correct：答案是否回答了问题，且与参考答案的事实/结论一致；同义表达算对；\n"
+        "2) faithful：答案中的事实是否被给定证据支持，不能根据常识补书里没有的内容；\n"
+        "3) complete：是否覆盖参考答案的关键要点。\n"
+        "只输出 JSON："
+        '{"correct":0或1,"faithful":0或1,"complete":0或1,'
+        '"verdict":"pass|review|fail","reason":"不超过80字"}。\n'
+        "若答案明确拒答且问题本身超出书库，correct=1；若问题可答却拒答，correct=0。"
+    )
+    user = (
+        f"问题：{question}\n\n"
+        f"参考答案：{gold_answer}\n\n"
+        f"证据：\n{evidence or '(无)'}\n\n"
+        f"待评答案：\n{answer[:3000]}"
+    )
+    try:
+        llm = ChatOpenAI(
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            temperature=0,
+            timeout=60,
+            max_tokens=500,
+        )
+        raw = llm.invoke(
+            [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        ).content
+        text = raw if isinstance(raw, str) else str(raw)
+        match = _JSON_RE.search(text)
+        if not match:
+            return {"error": f"judge 非 JSON：{text[:200]}"}
+        data = json.loads(match.group(0))
+        for key in ("correct", "faithful", "complete"):
+            data[key] = int(bool(data.get(key)))
+        if data.get("verdict") not in ("pass", "review", "fail"):
+            data["verdict"] = (
+                "pass"
+                if data["correct"] and data["faithful"]
+                else ("review" if data["correct"] else "fail")
+            )
+        data["model"] = model
+        return data
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _fused(
+    *,
+    gate_ok: bool,
+    claim: float,
+    sim: float | None,
+    judge: dict | None,
+) -> str:
+    """融合判决：规则是硬门槛，judge 是语义意见，冲突进 review。"""
+    if not gate_ok:
+        return "fail"
+    s = sim if sim is not None else 0.0
+    if judge and "error" not in judge:
+        if judge.get("correct") and judge.get("faithful"):
+            return "pass"
+        if judge.get("correct") and not judge.get("faithful"):
+            return "review"
+        # judge 说不对，但两个独立软信号都很强：不直接判死，交给人看
+        if claim >= 0.65 and s >= 0.55:
+            return "review"
+        return "fail"
+    # 没有 judge：用两个廉价信号；仍不确定进 review
+    if claim >= 0.60 and s >= 0.55:
+        return "pass"
+    if claim >= 0.40 or s >= 0.45:
+        return "review"
+    return "fail"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="FinRAG Tutor 难题集评测")
+    parser.add_argument("--ids", default="", help="逗号分隔题号")
+    parser.add_argument("--limit", type=int, default=0, help="最多跑几题")
+    parser.add_argument("--no-judge", action="store_true", help="不调 LLM judge")
+    parser.add_argument("--no-embed", action="store_true", help="不算 embedding 相似度")
+    args = parser.parse_args()
+
+    qpath = Path(__file__).with_name("tutor_hard_questions.json")
+    items = json.loads(qpath.read_text(encoding="utf-8"))
+    want_ids = {x.strip() for x in args.ids.split(",") if x.strip()}
+    if want_ids:
+        items = [x for x in items if x.get("id") in want_ids]
+    if args.limit and args.limit > 0:
+        items = items[: args.limit]
+    if not items:
+        print("没有匹配的题。")
+        return
+
+    embeddings = None
+    if not args.no_embed:
+        model_name = (
+            os.getenv("FINRAG_EMBEDDING_MODEL")
+            or "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+        ).strip()
+        embeddings = HuggingFaceEmbeddings(model_name=model_name)
+
+    runs_dir = Path(__file__).with_name("runs")
+    runs_dir.mkdir(exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    jsonl_path = runs_dir / f"tutor_hard_{stamp}.jsonl"
+    summary_path = runs_dir / f"tutor_hard_{stamp}_summary.json"
+
+    counts = {"pass": 0, "review": 0, "fail": 0}
+    by_category: dict[str, dict[str, int]] = {}
+    judge_errors = 0
+
+    with jsonl_path.open("w", encoding="utf-8") as out:
+        for item in items:
+            _safe_print("=" * 72)
+            _safe_print(f"{item['id']} [{item['category']}] {item['category']}")
+            _safe_print(item["question"])
+            try:
+                run = run_tutor(item["question"], doc_id=item.get("doc_id"))
+                answer = run.answer or ""
+                hits = run.hits or []
+                steps = run.steps or []
+            except Exception as exc:  # noqa: BLE001
+                answer, hits, steps = "", [], []
+                _safe_print(f"ERROR: {type(exc).__name__}: {exc}")
+
+            tools = _tool_names(steps)
+            required = item.get("requires_tools") or ["search_book"]
+            tool_ok = all(t in tools for t in required)
+            pages = {str(h.get("page")) for h in hits}
+            gold_pages = [str(p) for p in (item.get("gold_pages") or [])]
+            if item.get("type") == "refuse":
+                evidence_ok = True
+                refusal_ok = _refused(answer)
+                claim = 0.0
+                # 拒答题：拒答是硬门槛。
+                gate_ok = tool_ok and refusal_ok
+            else:
+                evidence_ok = any(p in pages for p in gold_pages) if gold_pages else True
+                # 文本题里「书中没有……」可能只是限定语，不是整句拒答；
+                # 不拿词表当硬门槛，让 judge 判它是否真的拒答/答偏。
+                refusal_ok = not _refused(answer)
+                claim = _bigram_recall(item.get("gold_answer") or "", answer)
+                gate_ok = tool_ok and evidence_ok
+
+            sim = None
+            if embeddings is not None:
+                try:
+                    vecs = embeddings.embed_documents(
+                        [item.get("gold_answer") or "", answer]
+                    )
+                    sim = _cosine(vecs[0], vecs[1])
+                except Exception as exc:  # noqa: BLE001
+                    _safe_print(f"EMBED ERROR: {exc}")
+
+            judge = None
+            if not args.no_judge:
+                judge = _judge(
+                    item["question"],
+                    answer,
+                    item.get("gold_answer") or "",
+                    hits,
+                )
+                if "error" in judge:
+                    judge_errors += 1
+                    _safe_print(f"JUDGE WARN: {judge['error'][:160]}")
+
+            verdict = _fused(gate_ok=gate_ok, claim=claim, sim=sim, judge=judge)
+            counts[verdict] += 1
+            bucket = by_category.setdefault(
+                item["category"], {"pass": 0, "review": 0, "fail": 0}
+            )
+            bucket[verdict] += 1
+
+            _safe_print(
+                f"verdict={verdict} gate={gate_ok} tool={tool_ok} "
+                f"evidence={evidence_ok} refuse={refusal_ok} "
+                f"claim={claim:.3f} sim={sim if sim is None else round(sim, 3)}"
+            )
+            if judge and "error" not in judge:
+                _safe_print(
+                    f"judge correct={judge.get('correct')} "
+                    f"faithful={judge.get('faithful')} "
+                    f"complete={judge.get('complete')} "
+                    f"reason={judge.get('reason', '')[:120]}"
+                )
+            _safe_print(f"pages={sorted(pages)} gold={gold_pages}")
+            _safe_print("--- answer ---")
+            _safe_print(answer[:1500] if answer else "(空)")
+
+            out.write(
+                json.dumps(
+                    {
+                        "id": item["id"],
+                        "category": item["category"],
+                        "type": item["type"],
+                        "doc_id": item.get("doc_id"),
+                        "question": item["question"],
+                        "gold_answer": item.get("gold_answer"),
+                        "gold_pages": gold_pages,
+                        "required_tools": required,
+                        "tools": tools,
+                        "pages": sorted(pages),
+                        "gate_ok": gate_ok,
+                        "tool_ok": tool_ok,
+                        "evidence_ok": evidence_ok,
+                        "refusal_ok": refusal_ok,
+                        "claim_score": claim,
+                        "sim": sim,
+                        "judge": judge,
+                        "verdict": verdict,
+                        "answer": answer,
+                        "hits": [
+                            {
+                                "id": h.get("id"),
+                                "doc_id": h.get("doc_id"),
+                                "page": h.get("page"),
+                                "text": (h.get("text") or "")[:600],
+                            }
+                            for h in hits
+                        ],
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+            out.flush()
+
+    summary = {
+        "total": len(items),
+        "verdicts": counts,
+        "by_category": by_category,
+        "judge_errors": judge_errors,
+        "jsonl": str(jsonl_path),
+    }
+    summary_path.write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    _safe_print("=" * 72)
+    _safe_print(
+        f"合计 pass={counts['pass']} review={counts['review']} "
+        f"fail={counts['fail']} / {len(items)}；judge_errors={judge_errors}"
+    )
+    for cat, c in sorted(by_category.items()):
+        _safe_print(f"  {cat}: pass={c['pass']} review={c['review']} fail={c['fail']}")
+    _safe_print(f"jsonl: {jsonl_path}")
+    _safe_print(f"summary: {summary_path}")
+
+
+def _safe_print(text: str) -> None:
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+        sys.stdout.buffer.write((text + "\n").encode(enc, errors="replace"))
+
+
+if __name__ == "__main__":
+    main()

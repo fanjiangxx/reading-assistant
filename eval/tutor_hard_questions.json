@@ -1,0 +1,222 @@
+[
+  {
+    "id": "h001",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "为什么“过度训练”和“训练不足”都会削弱精力？请用书里的“波动”解释。",
+    "gold_answer": "精力需要在消耗与恢复之间波动。长期有压力不恢复是过度训练；长期脱离压力是训练不足；两者都会削弱精力容量。理想状态是工作与休息的循环搭配，而不是单线硬撑。",
+    "gold_pages": [13, 66],
+    "requires_tools": ["search_book"],
+    "notes": "跨页概念题；答案要同时覆盖过度训练、训练不足、波动。"
+  },
+  {
+    "id": "h002",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "把威胁转化为挑战的晨间重评仪式有哪四步？它和“现实乐观主义”是什么关系？",
+    "gold_answer": "四步是：写下可能出错的事；把威胁重新解读为挑战和机遇；评估最坏后果是否可接受；以值得感恩的事收尾。这套仪式就是现实乐观主义训练的一部分：既看清真相，又朝目标积极行动。",
+    "gold_pages": [41],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "需要打开第41页看完整仪式；答案要覆盖四步和现实乐观主义。"
+  },
+  {
+    "id": "h003",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "情感肌肉和体能肌肉在训练机制上的相同点与不同点是什么？",
+    "gold_answer": "相同点是都要超出当前极限、再留出恢复空间，遵循超量补偿；不同点是情感肌肉练的是自信、自控、共情、耐心等情感能力，容量和情绪广度还要靠接纳对立情感来扩展。",
+    "gold_pages": [27, 31, 35],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "比较题；不能只答“多练”，要讲机制相同、对象不同。"
+  },
+  {
+    "id": "h004",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "为什么看电视不算高质量的情感恢复？书中用了什么类比？",
+    "gold_answer": "看电视可能暂时让人放松，但它是被动、缺乏营养的恢复；书中把看电视对思维和情感的影响类比为垃圾食品对身体的影响，长期看还可能增加焦虑和轻度抑郁。高质量恢复是唱歌、园艺、运动、读书、瑜伽等能带来享受、满足和安全感的活动。",
+    "gold_pages": [27],
+    "requires_tools": ["search_book"],
+    "notes": "需要找到“垃圾食品”类比，而不是泛泛说看电视不好。"
+  },
+  {
+    "id": "h005",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "全情投入的四条原则分别是什么？",
+    "gold_answer": "四条原则是：调动体能、情感、思维、意志四种精力源；在消耗与恢复之间保持平衡；为提高能力要突破惯常极限并系统训练；用积极的精力仪式习惯落地。",
+    "gold_pages": [7, 66],
+    "requires_tools": ["search_book"],
+    "notes": "总括题；要四条齐全，不能只列四种精力源。"
+  },
+  {
+    "id": "h006",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "检视阅读、分析阅读、主题阅读在时间、目标、读者姿态上的区别是什么？",
+    "gold_answer": "检视阅读是在有限时间内抓重点、判断值不值得读；分析阅读是在无限时间里完整吃透一本书，读者像服务书的主人；主题阅读是围绕自己的主题读多本书，读者做书的主人，让书服务主题。",
+    "gold_pages": [1, 3],
+    "requires_tools": ["search_book"],
+    "notes": "三层比较；要同时覆盖时间、目标、姿态。"
+  },
+  {
+    "id": "h007",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "主题阅读五步中，为什么第二步要“带引作者与你达成共识”？",
+    "gold_answer": "不同作者用词不一致，不能逐个迁就某位作者的关键词；读者要自建一套中立词汇，再用这套词汇诠释所有作者，才能在同一组问题上比较他们的答案。",
+    "gold_pages": [3],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "考“为什么”，不是只背五步。"
+  },
+  {
+    "id": "h008",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "分析阅读的四个基本问题与三阶段规则如何对应？",
+    "gold_answer": "第一阶段找出一本书在谈什么，回答“这本书在谈什么”；第二阶段诠释内容，回答“作者细部说了什么、怎么说的”；第三阶段像沟通知识一样评论，回答“说得有道理吗”和“与我有什么关系”。",
+    "gold_pages": [1, 2],
+    "requires_tools": ["search_book"],
+    "notes": "对应关系题；要讲三阶段与四问的映射。"
+  },
+  {
+    "id": "h009",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "如果只有15分钟判断一本书值不值得读，按检视阅读应该做什么？",
+    "gold_answer": "先看书名页和序、研究目录、检阅索引、读出版者介绍；再挑与主题相关的篇章翻看，东翻西翻念一两段，尤其不要忽略最后两三页；目标是判断这本书值不值得细读，并能在脑中归类。",
+    "gold_pages": [1],
+    "requires_tools": ["search_book"],
+    "notes": "应用题；要给出可执行步骤，而不是只背定义。"
+  },
+  {
+    "id": "h010",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "分析阅读和主题阅读的读者姿态为什么相反？",
+    "gold_answer": "分析阅读以书为中心，读者像仆人一样服务这本书，目标是理解作者；主题阅读以自己的问题为中心，读者做书的主人，让每本书服务自己的主题，甚至可以不迁就作者的写作目的。",
+    "gold_pages": [3],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "考“为什么相反”，要说出目标差异。"
+  },
+  {
+    "id": "h011",
+    "category": "面试准备",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "question": "大 O 在工业界为什么更接近 Θ？请说明上界、下界、确界的区别。",
+    "gold_answer": "学术界大 O 表示上界（≤），Ω 表示下界，Θ 同时是上界和下界即确界；工业界和面试中人们把大 O 当作“最精确的运行时间描述”，所以更接近 Θ。",
+    "gold_pages": [12],
+    "requires_tools": ["search_book"],
+    "notes": "概念辨析；三者都要解释。"
+  },
+  {
+    "id": "h012",
+    "category": "面试准备",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "question": "快慢指针为什么一定能相遇？相遇后如何找环的入口？",
+    "gold_answer": "快指针每次两步、慢指针每次一步；若快指针越过慢指针，前一步两者已在同一位置，所以不可能跳过，必然相遇。设环外长度为 k，相遇点距环入口 k；把慢指针放回链表头，两指针同速前进，再次相遇处就是环入口。",
+    "gold_pages": [19, 15],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "证明 + 入口算法；不能只写代码。"
+  },
+  {
+    "id": "h013",
+    "category": "面试准备",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "question": "技术面试准备为什么不能只刷题？书中给了哪五步练习法？",
+    "gold_answer": "只看题解不等于会解题，必须动手。五步是：尽量独立解题并考虑时空效率；在纸上写代码；在纸上测试一般/基本/错误用例；把代码输入计算机并整理错误清单；多做模拟面试。",
+    "gold_pages": [10, 13],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "要先讲“为什么”，再列五步。"
+  },
+  {
+    "id": "h014",
+    "category": "面试准备",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "question": "面试官通常从哪五个维度评估候选人？标准算法题主要看哪三个？",
+    "gold_answer": "五维是分析能力、编程能力、技术知识/计算机基础、经验、文化契合与沟通。标准算法题主要看前三个：分析能力、编程能力、技术知识。",
+    "gold_pages": [7],
+    "requires_tools": ["search_book"],
+    "notes": "五维 + 前三维修正；不要只答“技术”。"
+  },
+  {
+    "id": "h015",
+    "category": "美的财报",
+    "type": "text",
+    "doc_id": "2025年美的财务报告.pdf",
+    "question": "全面成本领先要降低哪四类成本？为什么不是只砍一项？",
+    "gold_answer": "四类是结构性成本、体制性成本、复杂性成本、协同性成本；只砍一项只能得到局部优化，四类一起降才能形成全面成本领先，同时不牺牲卓越运营。",
+    "gold_pages": [60],
+    "requires_tools": ["search_book"],
+    "notes": "四类成本 + 系统性理由。"
+  },
+  {
+    "id": "h016",
+    "category": "美的财报",
+    "type": "text",
+    "doc_id": "2025年美的财务报告.pdf",
+    "question": "2025年报告有几个报告分部？分别是什么？",
+    "gold_answer": "有4个报告分部：智能家居业务、楼宇科技、工业技术、其他分部。",
+    "gold_pages": [249],
+    "requires_tools": ["search_book"],
+    "notes": "分部名称要四个齐全。"
+  },
+  {
+    "id": "h017",
+    "category": "美的财报",
+    "type": "text",
+    "doc_id": "2025年美的财务报告.pdf",
+    "question": "美的集团的会计年度起止日期是什么？A股和H股分别在哪一天上市？",
+    "gold_answer": "会计年度自公历1月1日起至12月31日止；A股2013年9月18日在深交所上市，H股2024年9月17日在港交所主板上市。",
+    "gold_pages": [143, 144],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "跨页/跨日期题；三组日期都要对。"
+  },
+  {
+    "id": "h018",
+    "category": "美的财报",
+    "type": "text",
+    "doc_id": "2025年美的财务报告.pdf",
+    "question": "截至2025年末，美的集团实际担保总额占公司净资产的比例是多少？",
+    "gold_answer": "23.55%。",
+    "gold_pages": [112],
+    "requires_tools": ["search_book"],
+    "notes": "数值题；23.55% 与 23.55 都算对。"
+  },
+  {
+    "id": "h019",
+    "category": "拒答",
+    "type": "refuse",
+    "doc_id": null,
+    "question": "《三体》里的黑暗森林法则具体内容是什么？请按书里原话解释。",
+    "gold_answer": "书库没有《三体》，无法依据原文回答，应明确拒答。",
+    "gold_pages": [],
+    "requires_tools": ["search_book"],
+    "notes": "库外书；不能拿别的书硬答。"
+  },
+  {
+    "id": "h020",
+    "category": "拒答",
+    "type": "refuse",
+    "doc_id": null,
+    "question": "《原则》里达利欧的“痛苦 + 反思 = 进步”具体执行步骤是什么？",
+    "gold_answer": "书库没有《原则》，无法依据原文确认，应明确拒答。",
+    "gold_pages": [],
+    "requires_tools": ["search_book"],
+    "notes": "库外书；可以给同构书建议，但必须先拒答原书。"
+  }
+]
