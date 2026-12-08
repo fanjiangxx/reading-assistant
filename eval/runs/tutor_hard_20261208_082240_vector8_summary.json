@@ -1,0 +1,32 @@
+{
+  "total": 8,
+  "verdicts": {
+    "pass": 3,
+    "review": 0,
+    "fail": 5
+  },
+  "by_category": {
+    "精力管理": {
+      "pass": 0,
+      "review": 0,
+      "fail": 3
+    },
+    "阅读方法": {
+      "pass": 2,
+      "review": 0,
+      "fail": 0
+    },
+    "面试准备": {
+      "pass": 0,
+      "review": 0,
+      "fail": 1
+    },
+    "美的财报": {
+      "pass": 1,
+      "review": 0,
+      "fail": 1
+    }
+  },
+  "judge_errors": 0,
+  "jsonl": "/app/eval/runs/tutor_hard_20261208_082240.jsonl"
+}

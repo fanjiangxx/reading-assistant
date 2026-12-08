@@ -99,11 +99,15 @@ def _judge(
     gold_answer: str,
     hits: list[dict],
     history: list[dict] | None = None,
+    gold_pages: list[str] | None = None,
 ) -> dict:
     """让另一个模型只看语义：correct / faithful / complete + reason。
 
     用 deepseek-chat（与 Tutor 的 deepseek-flash 不同），temperature=0；
     失败时返回 {"error": ...}，调用方降级到规则+embedding，不阻塞评测。
+
+    证据不能只取前 6 条并统一截 320 字：金标页的关键句可能在长页后段，
+    截断会让 judge 误判“没有证据”。这里优先给金标页更多上下文。
     """
     api_key = os.getenv("DEEPSEEK_API_KEY")
     base_url = os.getenv("DEEPSEEK_BASE_URL")
@@ -121,10 +125,20 @@ def _judge(
                 lines.append(f"{role}：{content}")
         if lines:
             history_text = "对话历史：\n" + "\n".join(lines) + "\n\n"
-    evidence = "\n".join(
-        f"[{h.get('id')} p.{h.get('page')}] {(h.get('text') or '')[:320]}"
-        for h in hits[:6]
+
+    gold = {str(p) for p in (gold_pages or [])}
+    ordered = sorted(
+        hits,
+        key=lambda h: 0 if str(h.get("page")) in gold else 1,
     )
+    evidence_parts = []
+    for h in ordered[:6]:
+        is_gold = str(h.get("page")) in gold
+        limit = 1400 if is_gold else 320
+        evidence_parts.append(
+            f"[{h.get('id')} p.{h.get('page')}] {(h.get('text') or '')[:limit]}"
+        )
+    evidence = "\n\n".join(evidence_parts)
     system = (
         "你是严格的 RAG 评测员。只判断三件事，不要被措辞/长度影响：\n"
         "1) correct：答案是否回答了问题，且与参考答案的事实/结论一致；同义表达算对；\n"
@@ -212,7 +226,14 @@ def main() -> None:
         default="tutor_hard_questions.json",
         help="题集文件名（相对 eval/，默认 tutor_hard_questions.json）",
     )
+    parser.add_argument(
+        "--mode",
+        default="",
+        help="覆盖 FINRAG_RETRIEVE_MODE：rrf|vector|bm25（难度校准用）",
+    )
     args = parser.parse_args()
+    if args.mode:
+        os.environ["FINRAG_RETRIEVE_MODE"] = args.mode
 
     qpath = Path(__file__).with_name(args.questions)
     items = json.loads(qpath.read_text(encoding="utf-8"))
@@ -298,6 +319,7 @@ def main() -> None:
                     item.get("gold_answer") or "",
                     hits,
                     history=item.get("history") or None,
+                    gold_pages=[str(p) for p in (item.get("gold_pages") or [])],
                 )
                 if "error" in judge:
                     judge_errors += 1
