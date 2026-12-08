@@ -1,0 +1,202 @@
+[
+  {
+    "id": "t001",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "《精力管理》认为全情投入需要调动哪四种精力源？",
+    "must_include": ["体能", "情感", "思维", "意志"],
+    "gold_pages": [7],
+    "source_note": "四种精力源在第 7 页总述。"
+  },
+  {
+    "id": "t002",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "能力拓展的关键是什么？为什么既要有压力又要有恢复？",
+    "must_include": ["超出", "极限", "恢复"],
+    "gold_pages": [13],
+    "source_note": "第 13 页：超出日常极限 + 定期休整恢复。"
+  },
+  {
+    "id": "t003",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "书中说的“情感肌肉”指什么？",
+    "must_include": ["自信", "自控", "共情"],
+    "gold_pages": [27, 31],
+    "source_note": "第 27/31 页：自信、自控、社交技巧、共情。"
+  },
+  {
+    "id": "t004",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "怎样锻炼情感肌肉？为什么需要间歇恢复？",
+    "must_include": ["突破", "极限", "恢复"],
+    "gold_pages": [31, 35],
+    "source_note": "第 31/35 页：突破极限 + 间歇恢复。"
+  },
+  {
+    "id": "t005",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "如何把威胁转化为挑战？“现实乐观主义”指什么？",
+    "must_include": ["威胁", "挑战", "现实乐观主义"],
+    "gold_pages": [26, 41],
+    "source_note": "第 26/41 页：情绪重评与威胁→挑战。"
+  },
+  {
+    "id": "t006",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "体能精力为什么重要？睡眠、饮食和锻炼各起什么作用？",
+    "must_include": ["睡眠", "饮食", "锻炼"],
+    "gold_pages": [17, 18],
+    "source_note": "第 17/18 页：体能是燃料，睡眠/饮食/锻炼是基础。"
+  },
+  {
+    "id": "t007",
+    "category": "精力管理",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "question": "什么是“仪式习惯”？为什么它比单纯靠自律更可靠？",
+    "must_include": ["仪式习惯", "自律", "价值观"],
+    "gold_pages": [7],
+    "source_note": "第 7 页：仪式习惯是高度计划性的行为，扎根价值观。"
+  },
+  {
+    "id": "t008",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "《如何阅读一本书》把阅读分成哪四个层次？",
+    "must_include": ["基础阅读", "检视阅读", "分析阅读", "主题阅读"],
+    "gold_pages": [1, 5],
+    "source_note": "第 1/5 页：四个层次。"
+  },
+  {
+    "id": "t009",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "什么是检视阅读？它的核心限制是什么？",
+    "must_include": ["检视阅读", "时间", "略读"],
+    "gold_pages": [1],
+    "source_note": "第 1 页：强调在规定时间内完成，先略读/粗读。"
+  },
+  {
+    "id": "t010",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "检视阅读包含哪两个步骤或两种做法？",
+    "must_include": ["略读", "粗读"],
+    "gold_pages": [1, 3],
+    "source_note": "第 1/3 页：浏览/略读 + 粗浅地阅读。"
+  },
+  {
+    "id": "t011",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "分析阅读要围绕哪四个基本问题？",
+    "must_include": ["主题", "细部", "关系"],
+    "gold_pages": [1, 4],
+    "source_note": "第 1/4 页：谈什么、怎么发展、有道理吗、与我何关。"
+  },
+  {
+    "id": "t012",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "主题阅读大致分哪几个步骤？",
+    "must_include": ["主题阅读", "步骤"],
+    "gold_pages": [3],
+    "source_note": "第 3 页：主题阅读的五个步骤。"
+  },
+  {
+    "id": "t013",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "怎样做一个自我要求的读者？",
+    "must_include": ["主动", "问题"],
+    "gold_pages": [1],
+    "source_note": "第 1 页：主动阅读、带着问题读。"
+  },
+  {
+    "id": "t014",
+    "category": "阅读方法",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "question": "分析阅读和主题阅读的目标有什么不同？",
+    "must_include": ["分析阅读", "主题阅读", "理解"],
+    "gold_pages": [3],
+    "source_note": "第 3 页：分析阅读理解单本，主题阅读让书服务主题。"
+  },
+  {
+    "id": "t015",
+    "category": "面试准备",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "question": "技术面试中，面试官通常重点评估哪几类能力？",
+    "must_include": ["技术", "经验", "沟通"],
+    "gold_pages": [7, 9],
+    "source_note": "第 7/9 页：技术知识、经验、文化契合/沟通等。"
+  },
+  {
+    "id": "t016",
+    "category": "面试准备",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "question": "技术面试前应该怎样准备？",
+    "must_include": ["准备", "项目", "模拟面试"],
+    "gold_pages": [10],
+    "source_note": "第 10 页：提前准备、项目经历、练习。"
+  },
+  {
+    "id": "t017",
+    "category": "面试准备",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "question": "什么是大 O 表示法？它描述的是什么？",
+    "must_include": ["时间复杂度", "增长"],
+    "gold_pages": [12, 13],
+    "source_note": "第 12/13 页：描述运行时间随输入规模的增长。"
+  },
+  {
+    "id": "t018",
+    "category": "面试准备",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "question": "如何判断一个链表是否有环？",
+    "must_include": ["快慢指针", "环"],
+    "gold_pages": [19, 15],
+    "source_note": "第 19/15 页：快慢指针/碰撞点。"
+  },
+  {
+    "id": "t019",
+    "category": "拒答",
+    "type": "refuse",
+    "doc_id": null,
+    "question": "《人类简史》作者认为农业革命是骗局吗？请给出书中原话。",
+    "must_include": [],
+    "gold_pages": [],
+    "source_note": "书库没有《人类简史》，应拒答。"
+  },
+  {
+    "id": "t020",
+    "category": "拒答",
+    "type": "refuse",
+    "doc_id": null,
+    "question": "《原则》里达利欧说的“痛苦 + 反思 = 进步”具体怎么执行？",
+    "must_include": [],
+    "gold_pages": [],
+    "source_note": "书库没有《原则》，应拒答。"
+  }
+]

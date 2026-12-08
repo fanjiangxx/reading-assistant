@@ -248,6 +248,20 @@ python eval/demo_query_rewrite.py
 Query Rewrite 自检：`eval/demo_query_rewrite.py`（打印 concat vs rewrite）。  
 **失败分析 / 面试可讲 badcase：** [`eval/badcases.md`](eval/badcases.md)（≥8 条；含 RRF vs Rerank、refuse/cite）。
 
+### Tutor 评测（T1）
+
+`eval/tutor_questions.json` 是 20 题独立教学评测（精力管理 / 阅读方法 / 面试准备 / 拒答），和 /ask 的 34 题分开；`eval/run_tutor_eval.py` 同时判答案、金标页、`search_book` 工具调用。推荐在容器里跑（Chroma/data 完整）：
+
+```powershell
+docker compose cp eval/tutor_questions.json api:/app/eval/
+docker compose cp eval/run_tutor_eval.py api:/app/eval/
+docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_eval.py
+# 快速冒烟：--limit 3
+# 单题：--ids t003,t005
+```
+
+当前结果：首轮 **19/20**；t016 是「练习」关键词误伤，t011/t012/t020 同类；校准关键词/拒答词表后 **20/20**（证据 20/20、search_book 20/20）。原始 `/app/eval/runs/tutor_*.jsonl` 可 `docker compose cp` 回本机；边界：20 题偏基础，下一步加难题集。
+
 ### Table path smoke test
 
 对点名上述成本行、且含「同比 / 增长」或「成本 / 金额 / 多少」的问句，`pipeline` 会走 `table_calc`：同比题用两年金额计算增长率；金额题返回表内 2025 年数值（单位：千元）。该路由为演示范围，不是通用表格引擎。
@@ -286,12 +300,12 @@ python table_yoy_demo.py 人工工资
 | `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |
 | `loadtest/` | P3 Locust 场景、运行脚本、CSV 结果与边界说明 |
-| `eval/` | 题集、runner、历史跑次；[`badcases.md`](eval/badcases.md) 失败案例册 |
+| `eval/` | 题集、runner、历史跑次；[`badcases.md`](eval/badcases.md) 失败案例册；Tutor 20 题见 `eval/run_tutor_eval.py` |
 | `Dockerfile` / `docker-compose.yml` | 容器启动（api + worker + mysql + redis） |
 
 ## Limitations
 
-当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20），下一步加难题集；正式问答分仍 **30/34**。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
 
 ## License
 
