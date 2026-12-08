@@ -56,8 +56,9 @@ services:
     restart: unless-stopped
 
   # N3：缓存 + 限流。缓存丢了不影响正确性（会回 MySQL），所以不追求持久化强度。
+  # 8.12 是官方当前稳定线；limits 5.8 的 redis-py 客户端要求 <8，服务端 8 仍兼容。
   redis:
-    image: redis:7.4-alpine
+    image: redis:8.12-alpine
     command:
       - redis-server
       - --appendonly

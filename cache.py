@@ -178,6 +178,7 @@ def status() -> dict:
     if ok:
         try:
             out["keys"] = int(conn.dbsize())
+            out["server"] = str(conn.info("server").get("redis_version") or "")
             out["stats"] = stats(("sess_hit", "sess_miss", "sess_set", "sess_del"))
         except Exception:  # noqa: BLE001
             logger.debug("Redis status 读取失败", exc_info=True)
