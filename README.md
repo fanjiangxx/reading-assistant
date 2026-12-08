@@ -2,7 +2,7 @@
 
 面向本地文档的检索增强问答（RAG）演示项目：将 PDF / TXT / Markdown / EPUB 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
 
-当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**30/34**（锁定跑 `eval/runs/20261203_185537.jsonl` + 判分去 Markdown 重判 `20261203_185537_regrade_md.json`；路径 18→27→29→30；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
+当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**31/34**（bge-small-zh 直跑 `eval/runs/20261208_101632.jsonl`；路径 18→27→29→30→31；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
 ## Features
 
@@ -68,9 +68,15 @@ FINRAG_MODEL=deepseek-flash
 
 ```text
 FINRAG_MAX_DISTANCE=12
-FINRAG_EMBEDDING_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+# 中文检索默认 bge-small-zh-v1.5（T4 A/B：hit@5 12/18→16/18，MRR 0.49→0.75）
+FINRAG_EMBEDDING_MODEL=BAAI/bge-small-zh-v1.5
+# BGE query 前缀默认自动加；换非 BGE 模型可显式置空
+# FINRAG_QUERY_PREFIX=为这个句子生成表示以用于检索相关文章：
+# 换 embedding 会走独立 collection（旧库保留，可回滚）
+# FINRAG_CHROMA_COLLECTION=finrag_chunks_bge_small_zh_v15
 # 国内默认镜像：首次拉 embedding 模型不必翻墙；进缓存后可离线。
 # Docker Compose 同默认。给用户交付时靠镜像+缓存卷，不要要求对方开梯子。
+# 若镜像拉取失败，临时改 HF_ENDPOINT=https://huggingface.co 再拉一次。
 HF_ENDPOINT=https://hf-mirror.com
 # 跨语检索：向量模型多语，中文问英文书可能命中；BM25 几乎不跨语。
 # Query Rewrite 与本轮问句同语种。英文库用中文问会弱于同语提问。
@@ -84,7 +90,7 @@ FINRAG_RERANK=0
 # FINRAG_RERANK_MODEL=cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
 ```
 
-Rerank（粗排→精排）：官方推荐两阶段检索；本仓用本地 CrossEncoder（[retrieval-optimization](https://docs.langchain.com/oss/python/langchain/retrieval-optimization#rerank-retrieved-documents)），默认关闭以免拖慢演示。用户验收消融（`python eval/run_retrieval_ablation.py`，recall@5，金标页，2026-12-02）：vector 34.4% · bm25 81.2% · **rrf 75.0%** · **rrf_rerank 75.0%**（本集精排无增益 → 默认关；诚实可讲）。报告：`eval/runs/retrieval_ablation_20261202_110935.json`。
+Rerank（粗排→精排）：官方推荐两阶段检索；本仓用本地 CrossEncoder（[retrieval-optimization](https://docs.langchain.com/oss/python/langchain/retrieval-optimization#rerank-retrieved-documents)），默认关闭以免拖慢演示。用户验收消融（`python eval/run_retrieval_ablation.py`，recall@5，金标页，2026-12-08，bge-small-zh）：vector **56.2%** · bm25 81.2% · **rrf 78.1%** · **rrf_rerank 78.1%**（本集精排无增益 → 默认关；旧 MiniLM 是 34.4/75.0）。报告：`eval/runs/retrieval_ablation_20261208_101032.json`。
 
 ### Observability（LangSmith）
 
@@ -104,7 +110,7 @@ LANGSMITH_PROJECT=finrag-tutor
 4. 普通提问（不勾 Tutor）应出现名为 **`ask`** 的 run
 5. 删掉 key 或设 `LANGSMITH_TRACING=false` 后重启：问答仍可用，只是不上报
 
-更换切块规则、embedding 模型，或怀疑索引过期时：设置 `FINRAG_REBUILD_INDEX=1` 后重新提问 / 跑评测，或调用 `reindex.rebuild_all()`，或删除项目下的 `chroma_db/` 后重建。日常网页上传走**增量**（`upsert_document`），不会清空整库再嵌全部书。
+更换切块规则、embedding 模型，或怀疑索引过期时：换 embedding 会自动走新 collection（首次提问重建）；同一模型怀疑索引过期则设 `FINRAG_REBUILD_INDEX=1` 后重新提问 / 跑评测，或调用 `reindex.rebuild_all()`。日常网页上传走**增量**（`upsert_document`），不会清空整库再嵌全部书。
 
 ### MCP（给 Cursor 用检索工具）
 
@@ -304,6 +310,22 @@ docker compose exec -T api python eval/calibrate_t4.py --tags rrf_k5,vector_fixe
 
 结果：`rrf` 20/20、`bm25` 20/20、`k=1` 20/20，`vector` 修索引前 11/20、修后 **18/20**。**没有任何配置落在 0.2–0.8**，所以这 20 题仍是覆盖/回归集，不是难度基准；top-k 也不是难度旋钮（k=1 时 agent 把平均检索次数从 8.6 加到 13）。修索引的细节见 vault `切片7i-T4难度校准`；边界：剩 h002/h017 两条真召回失败，下一步做中文 embedding A/B。矩阵：[t4_matrix.md](eval/runs/t4_matrix.md)、[t4_matrix_full.md](eval/runs/t4_matrix_full.md)。
 
+### 中文 embedding A/B（T4b）
+
+`eval/embed_ab.py` 只看 retrieval：18 道可答题，金标页 hit@5 + MRR。当前结果（模型缓存后）：
+
+```text
+MiniLM                          12/18  MRR 0.486
+bge-small-zh                    15/18  MRR 0.764
+bge-small-zh + query 前缀       16/18  MRR 0.750   ← 默认
+```
+
+默认已切 `BAAI/bge-small-zh-v1.5`；query 自动加 BGE 前缀，document 不加；换模型走独立 collection（旧库可回滚）。换完后 vector-only 单次 **20/20**（h002 复跑仍会偶发失败），`/ask` 30/34 → **31/34**。Vault 记录：`切片7j-中文embedding`。
+
+```powershell
+docker compose exec -T api python eval/embed_ab.py
+```
+
 ### Table path smoke test
 
 对点名上述成本行、且含「同比 / 增长」或「成本 / 金额 / 多少」的问句，`pipeline` 会走 `table_calc`：同比题用两年金额计算增长率；金额题返回表内 2025 年数值（单位：千元）。该路由为演示范围，不是通用表格引擎。
@@ -342,12 +364,12 @@ python table_yoy_demo.py 人工工资
 | `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |
 | `loadtest/` | P3 Locust 场景、运行脚本、CSV 结果与边界说明 |
-| `eval/` | 题集、runner、历史跑次；[`badcases.md`](eval/badcases.md) 失败案例册；Tutor 基础 20 题见 `eval/run_tutor_eval.py`，难题 20 题+融合评测见 `eval/run_tutor_hard.py`，难度矩阵见 `eval/calibrate_t4.py` |
+| `eval/` | 题集、runner、历史跑次；[`badcases.md`](eval/badcases.md) 失败案例册；Tutor 基础 20 题见 `eval/run_tutor_eval.py`，难题 20 题+融合评测见 `eval/run_tutor_hard.py`，难度矩阵见 `eval/calibrate_t4.py`，中文 embedding A/B 见 `eval/embed_ab.py` |
 | `Dockerfile` / `docker-compose.yml` | 容器启动（api + worker + mysql + redis） |
 
 ## Limitations
 
-当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；多轮/歧义 9/9（m007 是 judge 证据截断，修后 9/9）；T4 vector-only 8 题 3/8 有区分度；judge 尚未做人工一致率校准。正式问答分仍 **30/34**。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；多轮/歧义 9/9（m007 是 judge 证据截断，修后 9/9）；T4 五配置矩阵：rrf/bm25/k=1 20/20，vector 修索引后 18/20 → 换 bge 后 20/20；judge 尚未做人工一致率校准。正式问答分 **31/34**。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
 
 ## License
 

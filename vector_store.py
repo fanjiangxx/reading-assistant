@@ -23,6 +23,43 @@ _store: Chroma | None = None
 _STORE_LOCK = threading.Lock()
 _PERSIST_DIR = _ROOT / "chroma_db"
 
+_DEFAULT_MODEL = "BAAI/bge-small-zh-v1.5"
+_BGE_QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
+
+
+class _QueryPrefixEmbeddings:
+    """给 query 加 BGE 检索前缀；文档侧不加（BGE v1.5 的推荐用法）。"""
+
+    def __init__(self, base: HuggingFaceEmbeddings, prefix: str) -> None:
+        self._base = base
+        self._prefix = prefix
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._base.embed_documents(texts)
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._base.embed_query(self._prefix + (text or ""))
+
+
+def _query_prefix(model_name: str) -> str:
+    explicit = (os.getenv("FINRAG_QUERY_PREFIX") or "").strip()
+    if explicit:
+        return explicit
+    low = model_name.lower()
+    if "bge" in low and ("zh" in low or "m3" in low):
+        return _BGE_QUERY_PREFIX
+    return ""
+
+
+def _collection_name(model_name: str) -> str:
+    explicit = (os.getenv("FINRAG_CHROMA_COLLECTION") or "").strip()
+    if explicit:
+        return explicit
+    # 换 embedding 就走新 collection：维度不同不能混写，旧库保留可回滚。
+    if "bge-small-zh" in model_name.lower():
+        return "finrag_chunks_bge_small_zh_v15"
+    return "finrag_chunks"
+
 
 def _get_store() -> Chroma:
     """惰性创建 Chroma。路径绑项目根，避免在子目录跑脚本时写出第二套库。"""
@@ -32,13 +69,23 @@ def _get_store() -> Chroma:
     with _STORE_LOCK:
         if _store is not None:
             return _store
-        model_name = (
-            os.getenv("FINRAG_EMBEDDING_MODEL")
-            or "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-        ).strip()
-        embeddings = HuggingFaceEmbeddings(model_name=model_name)
+        model_name = (os.getenv("FINRAG_EMBEDDING_MODEL") or _DEFAULT_MODEL).strip()
+        base = HuggingFaceEmbeddings(
+            model_name=model_name,
+            encode_kwargs={"normalize_embeddings": True},
+            query_encode_kwargs={"normalize_embeddings": True},
+        )
+        prefix = _query_prefix(model_name)
+        embeddings = _QueryPrefixEmbeddings(base, prefix) if prefix else base
+        collection = _collection_name(model_name)
+        logger.info(
+            "向量库：model=%s collection=%s query_prefix=%s",
+            model_name,
+            collection,
+            bool(prefix),
+        )
         _store = Chroma(
-            collection_name="finrag_chunks",
+            collection_name=collection,
             embedding_function=embeddings,
             persist_directory=str(_PERSIST_DIR),
         )
