@@ -18,6 +18,7 @@ from langsmith import trace as ls_trace
 import cache
 import doc_store
 import rate_limit
+import auth
 from book_view import book_context, book_locate, book_section, book_text, book_toc
 from db import status as db_status
 from ingest_pdf import list_data_files
@@ -45,22 +46,56 @@ _ROOT = Path(__file__).resolve().parent
 load_dotenv(_ROOT / ".env", override=True)
 logger = logging.getLogger(__name__)
 app = FastAPI()
+app.include_router(auth.router)
 
 # 「停止」用：前端点停止时记一下，生成循环每圈看一眼，尽快收尾。
 _STOPPED: set[str] = set()
 
 
 def _client_ip(request: Request) -> str:
-    """限流身份：N3 还没登录，按 IP；N4 换成 user:{id} 即可。"""
+    """限流身份兜底：未登录时按 IP；登录后按 user:{id}。"""
     try:
         return (request.client.host if request.client else "") or "unknown"
     except Exception:  # noqa: BLE001
         return "unknown"
 
 
+# N4：登录门禁。页面/版本/登录接口公开；其余数据与问答接口要 JWT。
+_PUBLIC_PATHS = {"/", "/version", "/favicon.ico"}
+_PUBLIC_PREFIXES = ("/auth/", "/docs", "/redoc", "/openapi.json")
+_PROTECTED_PREFIXES = (
+    "/ask",
+    "/tutor",
+    "/session",
+    "/library",
+    "/book",
+    "/notes",
+    "/upload",
+)
+
+
+@app.middleware("http")
+async def _auth_gate(request: Request, call_next):
+    path = request.url.path
+    if path in _PUBLIC_PATHS or path.startswith(_PUBLIC_PREFIXES):
+        return await call_next(request)
+    if path.startswith(_PROTECTED_PREFIXES):
+        user = auth.user_from_request(request)
+        if user is None:
+            return JSONResponse(
+                {"ok": False, "error": "未登录，请先登录。"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        request.state.user = user
+    return await call_next(request)
+
+
 @app.on_event("startup")
 def _log_observability() -> None:
     log_langsmith_status(logger)
+    auth.log_status()
+    auth.ensure_demo_user()
 
 # 启动时读一次；每次请求再读盘，避免改 HTML 后还像旧页。
 _HTML_PATH = _ROOT / "static" / "index.html"
@@ -102,6 +137,7 @@ def version():
             "db": db_status(),
             "redis": cache.status(),
             "rate_limit": rate_limit.status(),
+            "auth": auth.status(),
         }
     )
 
@@ -540,11 +576,13 @@ def ask_api(
         return
 
     # 限流放在最前：被挡住就不落库、不检索、不调模型。事件走 SSE，前端能提示。
-    allowed, limit_info = rate_limit.check("ip:" + _client_ip(request))
+    user = getattr(request.state, "user", None)
+    identity = f"user:{user['id']}" if user else "ip:" + _client_ip(request)
+    allowed, limit_info = rate_limit.check(identity)
     if not allowed:
         logger.warning(
-            "限流：ip=%s 上限=%s/%ss 重试=%ss",
-            _client_ip(request),
+            "限流：%s 上限=%s/%ss 重试=%ss",
+            identity,
             limit_info.get("limit"),
             limit_info.get("window"),
             limit_info.get("retry_after"),
@@ -769,11 +807,13 @@ def tutor_api(
         return
 
     # /ask 与 /tutor 共用一份配额：挡的是"刷接口"，不是只挡某一种问法。
-    allowed, limit_info = rate_limit.check("ip:" + _client_ip(request))
+    user = getattr(request.state, "user", None)
+    identity = f"user:{user['id']}" if user else "ip:" + _client_ip(request)
+    allowed, limit_info = rate_limit.check(identity)
     if not allowed:
         logger.warning(
-            "限流(Tutor)：ip=%s 上限=%s/%ss 重试=%ss",
-            _client_ip(request),
+            "限流(Tutor)：%s 上限=%s/%ss 重试=%ss",
+            identity,
             limit_info.get("limit"),
             limit_info.get("window"),
             limit_info.get("retry_after"),

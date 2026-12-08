@@ -127,6 +127,7 @@ def ensure() -> bool:
                 for alter in (
                     "ALTER TABLE sessions ADD COLUMN hits JSON NULL",
                     "ALTER TABLE sessions ADD COLUMN meta JSON NULL",
+                    "ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) NULL",
                 ):
                     try:
                         cur.execute(alter)

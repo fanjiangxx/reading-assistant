@@ -28,6 +28,8 @@ RUN pip install --no-cache-dir --upgrade pip \
         "langgraph>=1.0" \
         "limits[redis]>=5.8" \
         "openai>=3.24.0" \
+        "pwdlib[argon2]>=0.4" \
+        "pyjwt>=2.15" \
         "pymupdf>=1.28.2" \
         "pymysql>=1.1" \
         "python-dotenv>=1.2.4" \

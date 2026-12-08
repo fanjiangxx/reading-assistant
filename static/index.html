@@ -1045,6 +1045,87 @@
         max-height: 70vh;
       }
     }
+  .auth-gate {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      display: none;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 20px;
+      overflow-y: auto;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(154, 98, 58, 0.18), transparent 45%),
+        rgba(246, 241, 234, 0.94);
+      backdrop-filter: blur(6px);
+    }
+    .auth-gate.open { display: flex; }
+    .auth-card {
+      width: min(400px, 100%);
+      margin: auto;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 18px 60px rgba(60, 42, 28, 0.16);
+      font-family: var(--sans);
+    }
+    .auth-card h1 {
+      margin: 0 0 4px;
+      font-size: 22px;
+      font-family: var(--serif);
+      font-weight: 650;
+    }
+    .auth-sub {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .auth-field {
+      display: block;
+      margin: 12px 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .auth-field input {
+      display: block;
+      width: 100%;
+      margin-top: 6px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--paper);
+      color: var(--ink);
+      font: 14px/1.3 var(--sans);
+    }
+    .auth-field input:focus {
+      outline: 2px solid var(--mark-soft);
+      border-color: var(--mark);
+    }
+    .auth-error {
+      min-height: 18px;
+      margin: 10px 0;
+      color: #b91c1c;
+      font-size: 12px;
+    }
+    .auth-hint {
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .workspace-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .current-user {
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -1074,7 +1155,11 @@
           <div class="label">当前选中（提问只检索这本书；未选则全库）</div>
           <div class="title" id="current-book-title">尚未选择</div>
         </div>
-        <button type="button" class="btn secondary" id="open-import-top">导入</button>
+        <div class="workspace-actions">
+          <span class="current-user" id="current-user"></span>
+          <button type="button" class="btn ghost" id="logout-btn" title="退出登录">退出</button>
+          <button type="button" class="btn secondary" id="open-import-top">导入</button>
+        </div>
       </header>
 
       <div class="workspace-main">
@@ -1167,6 +1252,24 @@
   </div>
 
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <div class="auth-gate" id="auth-gate" aria-hidden="true">
+    <form class="auth-card" id="auth-form">
+      <h1>读书助手 · 登录</h1>
+      <p class="auth-sub">登录后才能提问、看会话和原文。JWT 存在 HttpOnly Cookie 里，页面脚本读不到。</p>
+      <label class="auth-field">
+        用户名
+        <input id="auth-user" name="username" autocomplete="username" value="demo" required />
+      </label>
+      <label class="auth-field">
+        密码
+        <input id="auth-pass" name="password" type="password" autocomplete="current-password" required />
+      </label>
+      <p class="auth-error" id="auth-error" role="alert"></p>
+      <button class="btn block" id="auth-submit" type="submit">登录</button>
+      <p class="auth-hint">默认 <b>demo / demo123</b>；可用 <code>FINRAG_DEMO_PASSWORD</code> 改。生产请设 <code>FINRAG_JWT_SECRET</code>。</p>
+    </form>
+  </div>
 
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
   <aside class="drawer" id="import-drawer" aria-label="导入书籍" aria-hidden="true">
@@ -1911,6 +2014,12 @@
       es.addEventListener("done", () => finalizeRun(run, "done"));
       es.addEventListener("error", () => {
         if (!run.done) finalizeRun(run, "error");
+        // 可能是登录过期：确认一下，别只显示“连接中断”。
+        fetch("/auth/me")
+          .then((res) => {
+            if (res.status === 401) showAuthGate("登录已过期，请重新登录。");
+          })
+          .catch(() => {});
       });
     }
 
@@ -3415,8 +3524,120 @@
       }
     });
 
-    refreshLibrary();
-    refreshNotes();
+    // N4：登录门禁。先 /auth/me，成功才加载书库；EventSource 同源会自动带 HttpOnly Cookie。
+    const authGate = document.querySelector("#auth-gate");
+    const authForm = document.querySelector("#auth-form");
+    const authUser = document.querySelector("#auth-user");
+    const authPass = document.querySelector("#auth-pass");
+    const authError = document.querySelector("#auth-error");
+    const authSubmit = document.querySelector("#auth-submit");
+    const logoutBtn = document.querySelector("#logout-btn");
+    const currentUserEl = document.querySelector("#current-user");
+    let currentUser = null;
+
+    function showAuthGate(message) {
+      if (!authGate) return;
+      authGate.classList.add("open");
+      authGate.setAttribute("aria-hidden", "false");
+      if (message) authError.textContent = message;
+      setTimeout(() => {
+        if (authUser) authUser.focus();
+      }, 60);
+    }
+
+    function hideAuthGate() {
+      if (!authGate) return;
+      authGate.classList.remove("open");
+      authGate.setAttribute("aria-hidden", "true");
+      authError.textContent = "";
+    }
+
+    function setAuthError(message) {
+      if (authError) authError.textContent = message || "";
+    }
+
+    async function checkAuth() {
+      try {
+        const res = await fetch("/auth/me");
+        if (!res.ok) throw new Error("未登录");
+        const data = await res.json();
+        currentUser = data.user || null;
+        if (currentUserEl) {
+          currentUserEl.textContent = currentUser ? currentUser.username : "";
+        }
+        hideAuthGate();
+        await refreshLibrary();
+        await refreshNotes();
+      } catch (_) {
+        currentUser = null;
+        if (currentUserEl) currentUserEl.textContent = "";
+        showAuthGate();
+      }
+    }
+
+    if (authForm) {
+      authForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const username = (authUser.value || "").trim();
+        const password = authPass.value || "";
+        if (!username || !password) {
+          setAuthError("请输入用户名和密码。");
+          return;
+        }
+        authSubmit.disabled = true;
+        setAuthError("正在登录…");
+        try {
+          const res = await fetch("/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, password }),
+          });
+          let data = {};
+          try {
+            data = await res.json();
+          } catch (_) {}
+          if (!res.ok) {
+            throw new Error(data.detail || data.error || "登录失败");
+          }
+          currentUser = data.user || null;
+          if (currentUserEl) {
+            currentUserEl.textContent = currentUser ? currentUser.username : "";
+          }
+          authPass.value = "";
+          hideAuthGate();
+          await refreshLibrary();
+          await refreshNotes();
+        } catch (err) {
+          setAuthError(err.message || "登录失败，请重试。");
+          authPass.select();
+        } finally {
+          authSubmit.disabled = false;
+        }
+      });
+    }
+
+    if (logoutBtn) {
+      logoutBtn.addEventListener("click", async () => {
+        try {
+          await fetch("/auth/logout", { method: "POST" });
+        } finally {
+          location.reload();
+        }
+      });
+    }
+
+    // 任何受保护接口返回 401 时，把登录层拉起来，不让页面停在“半死”状态。
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const res = await nativeFetch(...args);
+      const url = typeof args[0] === "string" ? args[0] : "";
+      if (res.status === 401 && !url.includes("/auth/")) {
+        showAuthGate("登录已过期，请重新登录。");
+      }
+      return res;
+    };
+
+    checkAuth();
 
     // 刷新/关页时，给还在跑的会话一个停止信号，别让库里只剩半截。
     window.addEventListener("beforeunload", () => {

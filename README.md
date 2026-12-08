@@ -161,6 +161,8 @@ python main.py
 
 打开 <http://127.0.0.1:8001/> 。首次提问会加载本地 embedding 模型并可能写入 `chroma_db/`。
 
+**N4 起先登录**：默认 `demo / demo123`（`FINRAG_DEMO_USER` / `FINRAG_DEMO_PASSWORD` 可改）。JWT 放在 HttpOnly Cookie 里，EventSource 同源自动带；也支持 `Authorization: Bearer` 给 curl。没登录访问 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都会 401。生产必须设 `FINRAG_JWT_SECRET`，本地默认开发密钥只适合 demo。
+
 顶栏可「导入书籍」（PDF / TXT / MD / EPUB）。上传成功后对该书做增量索引（响应里 `mode=incremental`、`added_chunks`），可立刻就新书提问，旧书仍可问。大文件在 `data/uploads/`（已 gitignore）。损坏的 EPUB（非合法 ZIP）会提示换源/Calibre，失败文件不留在书单。侧栏每本书可「删除」。若选 MOBI/AZW3，页面会明确提示本版暂不支持。
 
 同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。追问默认走 **Query Rewrite**（命中栏顶可见「检索改写」）；`FINRAG_QUERY_REWRITE=0` 则回退字符串拼接。点「新会话」清空上下文。会话正文已落 MySQL（N2），Redis 只做热点缓存与限流（N3），重启进程不会丢会话。
@@ -187,8 +189,16 @@ docker compose up --build
 Compose 现在是 **api + mysql + redis** 三件套（N3）：
 
 - 会话正文在 MySQL；Redis 缓存整段会话（默认 TTL 300 秒），**消息一写就删缓存**，缓存丢了回 MySQL，不影响正确性。
-- `/ask` 与 `/tutor` 共用每 IP **12 次/分钟**（`FINRAG_RATE_PER_MIN` / `FINRAG_RATE_WINDOW`）；被挡住时前端提示、本轮不落库也不调模型。
-- `GET /version` 能看 `redis.backend=redis`、`rate_limit` 配置与缓存命中统计；Redis 挂了会自动退回 MySQL + 放行，问答不中断。
+- `/ask` 与 `/tutor` 共用每用户 **12 次/分钟**（N3 是每 IP；N4 登录后按 `user:{id}`；`FINRAG_RATE_PER_MIN` / `FINRAG_RATE_WINDOW`）；被挡住时前端提示、本轮不落库也不调模型。
+- `GET /version` 能看 `redis.backend=redis`、`rate_limit` 配置、缓存命中统计和 `auth` 状态；Redis 挂了会自动退回 MySQL + 放行，问答不中断。
+
+### 认证（N4）
+
+- 登录：`POST /auth/login`，JSON `{"username":"demo","password":"demo123"}`；成功写 HttpOnly Cookie `finrag_token`。
+- 验证：`GET /auth/me`；退出：`POST /auth/logout`。
+- 密码用 `pwdlib` + Argon2 哈希，库里不存明文；`users.password_hash` 由启动时初始化，已有非空哈希不会被覆盖。
+- 关键环境变量：`FINRAG_JWT_SECRET`（生产必填）、`FINRAG_DEMO_PASSWORD`、`FINRAG_TOKEN_MINUTES`（默认 7 天）、`FINRAG_COOKIE_SECURE`（HTTPS 才设 1）。
+- 边界：JWT 无状态，退出只删 Cookie，不能立刻吊销已签发 token；demo 无注册/改密。
 
 面试前完整勾选清单（Docker + LangSmith + 口述三路径）：[`eval/demo_acceptance_B.md`](eval/demo_acceptance_B.md)。
 
@@ -244,6 +254,7 @@ python table_yoy_demo.py 人工工资
 | `observability.py` | LangSmith tracing 开关与启动日志 |
 | `cache.py` | Redis JSON 缓存 + 统计；连不上自动降级（N3） |
 | `rate_limit.py` | Redis 滑动窗口限流（limits 官方库，N3） |
+| `auth.py` | JWT 登录、Argon2 密码哈希、Cookie/Bearer 校验（N4） |
 | `session_store.py` | 会话消息落 MySQL + Redis 缓存失效（N2/N3） |
 | `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |
@@ -252,7 +263,7 @@ python table_yoy_demo.py 人工工资
 
 ## Limitations
 
-当前版本不包含：通用表格解析、账号体系（JWT 在 N4）、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 每 IP 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + mysql + redis 单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + mysql + redis 单机演示，不是云上生产方案。
 
 ## License
 
