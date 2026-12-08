@@ -260,7 +260,7 @@ docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_eval
 # 单题：--ids t003,t005
 ```
 
-当前结果：首轮 **19/20**；t016 是「练习」关键词误伤，t011/t012/t020 同类；校准关键词/拒答词表后 **20/20**（证据 20/20、search_book 20/20）。原始 `/app/eval/runs/tutor_*.jsonl` 可 `docker compose cp` 回本机；边界：20 题偏基础，下一步加难题集。
+当前结果：首轮 **19/20**；t016 是「练习」关键词误伤，t011/t012/t020 同类，用户复跑又抓到 t004（「越过/超出」vs「突破」）；校准关键词/拒答词表 + `must_include_any` 同义词组后 **20/20**（证据 20/20、search_book 20/20）。原始 `/app/eval/runs/tutor_*.jsonl` 可 `docker compose cp` 回本机；边界：20 题偏基础，下一步加难题集。
 
 ### Table path smoke test
 

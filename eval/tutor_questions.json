@@ -35,7 +35,8 @@
     "type": "text",
     "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
     "question": "怎样锻炼情感肌肉？为什么需要间歇恢复？",
-    "must_include": ["突破", "极限", "恢复"],
+    "must_include": ["极限", "恢复"],
+    "must_include_any": [["突破", "越过", "超出", "超越"]],
     "gold_pages": [31, 35],
     "source_note": "第 31/35 页：突破极限 + 间歇恢复。"
   },

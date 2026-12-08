@@ -62,11 +62,20 @@ def _norm(text: str) -> str:
 
 
 def answer_ok(item: dict, answer: str) -> bool:
-    """按题集约定判分：text 关键词全覆盖；refuse 必须明确拒答。"""
+    """按题集约定判分：text 关键词全覆盖；refuse 必须明确拒答。
+
+    `must_include_any` 是可选同义词组：每组至少命中一个，避免把
+    「突破极限」和「越过/超出极限」误判成答错。
+    """
     if item.get("type") == "refuse":
         return any(m in answer for m in _REFUSE_MARKERS)
     a = _norm(answer)
-    return all(_norm(k) in a for k in item.get("must_include") or [])
+    if not all(_norm(k) in a for k in item.get("must_include") or []):
+        return False
+    for group in item.get("must_include_any") or []:
+        if not any(_norm(k) in a for k in group):
+            return False
+    return True
 
 
 def evidence_ok(item: dict, hits: list[dict]) -> bool:
