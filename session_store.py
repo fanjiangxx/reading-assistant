@@ -12,12 +12,20 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import uuid
 from typing import TypedDict
 
+import cache
 from db import cursor
 
 logger = logging.getLogger(__name__)
+
+# 会话缓存 TTL（秒）：消息写完就失效，这里只兜底"读多写少"的重复打开。
+try:
+    _CACHE_TTL = max(30, int(os.getenv("FINRAG_CACHE_TTL", "300") or "300"))
+except ValueError:
+    _CACHE_TTL = 300
 
 # prompt 窗口：每会话最多带最近若干条消息（user+assistant 成对，约 3 轮）。
 _MAX_MESSAGES = 6
@@ -37,6 +45,17 @@ class Message(TypedDict, total=False):
 _sessions: dict[str, list[Message]] = {}
 # 降级时记住会话属于哪本书，侧栏才能按书过滤（空会话也要能列出来）。
 _mem_meta: dict[str, str] = {}
+
+
+def _cache_key(sid: str) -> str:
+    # 带版本号：以后消息结构变了，换 v2 即可整批失效，不用扫 Redis。
+    return f"finrag:sess:v1:{sid}"
+
+
+def _drop_cache(sid: str) -> None:
+    """消息有写就删缓存；下次读会从 MySQL 重新加载。"""
+    cache.delete(_cache_key(sid))
+    cache.bump("sess_del")
 
 
 def _load_json(raw):
@@ -90,6 +109,11 @@ def get(session_id: str) -> list[Message]:
     sid = (session_id or "").strip()
     if not sid:
         return []
+    cached = cache.get_json(_cache_key(sid))
+    if isinstance(cached, list):
+        cache.bump("sess_hit")
+        return cached[-_MAX_MESSAGES:]
+    cache.bump("sess_miss")
     rows = _fetch(sid, _MAX_MESSAGES)
     if rows is None:
         return list(_sessions.get(sid, []))[-_MAX_MESSAGES:]
@@ -101,9 +125,18 @@ def messages(session_id: str) -> list[Message]:
     sid = (session_id or "").strip()
     if not sid:
         return []
+    key = _cache_key(sid)
+    cached = cache.get_json(key)
+    if isinstance(cached, list):
+        cache.bump("sess_hit")
+        return cached
+    cache.bump("sess_miss")
     rows = _fetch(sid, None)
     if rows is None:
         return list(_sessions.get(sid, []))
+    # 空会话也缓存：新建的空会话反复点开时不必每次都打 MySQL。
+    if cache.set_json(key, rows, _CACHE_TTL):
+        cache.bump("sess_set")
     return rows
 
 
@@ -172,6 +205,7 @@ def append(
     with cursor() as cur:
         if cur is None:
             _append_memory(sid, role, text, doc_id, hits, meta)
+            _drop_cache(sid)
             return
         try:
             cur.execute(
@@ -189,6 +223,7 @@ def append(
         except Exception:  # noqa: BLE001
             logger.exception("写 sessions 失败，本轮回退内存")
             _append_memory(sid, role, text, doc_id, hits, meta)
+    _drop_cache(sid)
 
 
 def clear(session_id: str) -> None:
@@ -200,12 +235,14 @@ def clear(session_id: str) -> None:
     _mem_meta.pop(sid, None)
     with cursor() as cur:
         if cur is None:
+            _drop_cache(sid)
             return
         try:
             cur.execute("DELETE FROM sessions WHERE session_id = %s", (sid,))
             cur.execute("DELETE FROM session_meta WHERE session_id = %s", (sid,))
         except Exception:  # noqa: BLE001
             logger.exception("清理 sessions 失败：%s", sid)
+    _drop_cache(sid)
 
 
 def list_sessions(doc_id: str, limit: int = 100) -> list[dict]:
@@ -349,14 +386,16 @@ def delete_session(session_id: str) -> bool:
     _mem_meta.pop(sid, None)
     with cursor() as cur:
         if cur is None:
+            _drop_cache(sid)
             return True
         try:
             cur.execute("DELETE FROM sessions WHERE session_id = %s", (sid,))
             cur.execute("DELETE FROM session_meta WHERE session_id = %s", (sid,))
-            return True
         except Exception:  # noqa: BLE001
             logger.exception("删除会话失败：%s", sid)
             return False
+    _drop_cache(sid)
+    return True
 
 
 def last_user_question(history: list[Message] | list[dict]) -> str | None:

@@ -10,12 +10,14 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.responses import EventSourceResponse, HTMLResponse, JSONResponse
 from fastapi.sse import ServerSentEvent
 from langsmith import trace as ls_trace
 
+import cache
 import doc_store
+import rate_limit
 from book_view import book_context, book_locate, book_section, book_text, book_toc
 from db import status as db_status
 from ingest_pdf import list_data_files
@@ -46,6 +48,14 @@ app = FastAPI()
 
 # 「停止」用：前端点停止时记一下，生成循环每圈看一眼，尽快收尾。
 _STOPPED: set[str] = set()
+
+
+def _client_ip(request: Request) -> str:
+    """限流身份：N3 还没登录，按 IP；N4 换成 user:{id} 即可。"""
+    try:
+        return (request.client.host if request.client else "") or "unknown"
+    except Exception:  # noqa: BLE001
+        return "unknown"
 
 
 @app.on_event("startup")
@@ -90,6 +100,8 @@ def version():
             "html_path": str(_HTML_PATH),
             "langsmith_tracing": langsmith_tracing_on(),
             "db": db_status(),
+            "redis": cache.status(),
+            "rate_limit": rate_limit.status(),
         }
     )
 
@@ -506,6 +518,7 @@ async def upload_book(file: UploadFile = File(...)):
 
 @app.get("/ask", response_class=EventSourceResponse)
 def ask_api(
+    request: Request,
     problem: str,
     session_id: str = "",
     doc_id: str = "",
@@ -524,6 +537,20 @@ def ask_api(
     if not text:
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
+        return
+
+    # 限流放在最前：被挡住就不落库、不检索、不调模型。事件走 SSE，前端能提示。
+    allowed, limit_info = rate_limit.check("ip:" + _client_ip(request))
+    if not allowed:
+        logger.warning(
+            "限流：ip=%s 上限=%s/%ss 重试=%ss",
+            _client_ip(request),
+            limit_info.get("limit"),
+            limit_info.get("window"),
+            limit_info.get("retry_after"),
+        )
+        yield ServerSentEvent(event="rate_limited", data=limit_info)
+        yield ServerSentEvent(raw_data="rate_limited", event="done")
         return
 
     history = get(sid) if sid else []
@@ -720,6 +747,7 @@ def notes_get_api(note_id: str):
 
 @app.get("/tutor", response_class=EventSourceResponse)
 def tutor_api(
+    request: Request,
     problem: str,
     session_id: str = "",
     doc_id: str = "",
@@ -738,6 +766,20 @@ def tutor_api(
     if not text:
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
+        return
+
+    # /ask 与 /tutor 共用一份配额：挡的是"刷接口"，不是只挡某一种问法。
+    allowed, limit_info = rate_limit.check("ip:" + _client_ip(request))
+    if not allowed:
+        logger.warning(
+            "限流(Tutor)：ip=%s 上限=%s/%ss 重试=%ss",
+            _client_ip(request),
+            limit_info.get("limit"),
+            limit_info.get("window"),
+            limit_info.get("retry_after"),
+        )
+        yield ServerSentEvent(event="rate_limited", data=limit_info)
+        yield ServerSentEvent(raw_data="rate_limited", event="done")
         return
 
     history = get(sid) if sid else []

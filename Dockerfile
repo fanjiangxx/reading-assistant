@@ -26,6 +26,7 @@ RUN pip install --no-cache-dir --upgrade pip \
         "langchain-openai>=1.0" \
         "langchain-text-splitters>=1.0" \
         "langgraph>=1.0" \
+        "limits[redis]>=5.8" \
         "openai>=3.24.0" \
         "pymupdf>=1.28.2" \
         "pymysql>=1.1" \

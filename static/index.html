@@ -1843,6 +1843,21 @@
         }
         if (isCurrent()) paintRun(run, true);
       });
+      es.addEventListener("rate_limited", (message) => {
+        if (run.done) return;
+        let info = {};
+        try {
+          info = JSON.parse(message.data || "{}");
+        } catch (_) {}
+        const sec = Number(info.retry_after || 0) || Number(info.window || 60);
+        run.answer =
+          "请求太频繁：每分钟最多 " +
+          (info.limit || "?") +
+          " 次，请约 " +
+          sec +
+          " 秒后再试。";
+        if (isCurrent()) showToast("请求太频繁，请稍后再试", "err");
+      });
       es.addEventListener("step", (message) => {
         if (run.done) return;
         let step = null;
@@ -2301,6 +2316,13 @@
 
     function isEpubDoc(doc) {
       return /\.epub$/i.test(String(doc || ""));
+    }
+
+    function citeChipLabel(page) {
+      const doc = selectedBook || "";
+      if (isEpubDoc(doc)) return "§" + page;
+      if (/\.(txt|md|markdown)$/i.test(doc)) return "全文";
+      return "p." + page;
     }
 
     function hitLocator(hit) {
@@ -3160,7 +3182,7 @@
         const page = m[2];
         const fullTag = escapeHtml(m[0]);
         const hint = isEpubDoc(selectedBook)
-          ? "（EPUB 第 " + page + " 部分）"
+          ? "（EPUB 第 " + page + " 部分；无固定页码）"
           : "";
         out +=
           '<button type="button" class="cite" title="' +
@@ -3173,8 +3195,7 @@
           '" data-cite-page="' +
           escapeHtml(page) +
           '">' +
-          "p." +
-          escapeHtml(page) +
+          escapeHtml(citeChipLabel(page)) +
           "</button>";
         last = m.index + m[0].length;
       }

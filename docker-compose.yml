@@ -1,7 +1,7 @@
-# Compose：api + mysql 两个服务（N2）。宿主机需要 Docker Desktop。
+# Compose：api + mysql + redis 三个服务（N2/N3）。宿主机需要 Docker Desktop。
 # 密钥与 DB 配置都在 .env（见 env.example）。PDF 留在宿主机 ./data（gitignore）。
-# ./data 是只读挂载：容器里可以问、可以答；不要在容器里测上传。
-# 验收清单：eval/demo_acceptance_B.md（B1）；N2 见项目笔记「切片7b-MySQL」。
+# ./data 是读写挂载：网页可导入/删除；不要在容器里手动改文件。
+# 验收清单：eval/demo_acceptance_B.md（B1）；N2 见项目笔记「切片7b-MySQL」，N3 见「切片7c-Redis」。
 services:
   api:
     build: .
@@ -18,11 +18,17 @@ services:
       DB_USER: ${DB_USER:-root}
       DB_PASSWORD: ${DB_PASSWORD:-finrag_root}
       DB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-finrag_root}
+      # N3：会话缓存 + 限流共用同一个 Redis；容器内走服务名。
+      REDIS_URL: redis://redis:6379/0
+      FINRAG_RATE_PER_MIN: ${FINRAG_RATE_PER_MIN:-12}
+      FINRAG_RATE_WINDOW: ${FINRAG_RATE_WINDOW:-60}
       # Reuse the host HuggingFace cache so first ask does not re-download the embedding model.
       HF_HOME: /cache/huggingface
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
     depends_on:
       mysql:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
       # 读写挂载：网页「导入书籍」「删除书籍」要改 ./data；只读挂载会报 Read-only file system
@@ -49,6 +55,30 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # N3：缓存 + 限流。缓存丢了不影响正确性（会回 MySQL），所以不追求持久化强度。
+  redis:
+    image: redis:7.4-alpine
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+    ports:
+      # 宿主机 6380：避开本机可能已占的 6379
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
 volumes:
   chroma_data:
   mysql_data:
+  redis_data:
