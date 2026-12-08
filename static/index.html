@@ -3075,6 +3075,41 @@
       });
     }
 
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    async function pollJob(jobId, item) {
+      // 后台 worker 可能几十秒到几分钟；轮询到 ready/failed。
+      for (let i = 0; i < 600; i += 1) {
+        await sleep(1200);
+        const res = await fetch("/upload/status?job_id=" + encodeURIComponent(jobId));
+        let data = {};
+        try {
+          data = await res.json();
+        } catch (_) {}
+        if (!res.ok) {
+          throw new Error((data && data.error) || "查询索引任务失败（HTTP " + res.status + "）。");
+        }
+        const job = data.job || {};
+        if (job.status === "failed") {
+          throw new Error(job.error || "后台索引失败。");
+        }
+        if (job.status === "ready") {
+          item.status = "done";
+          item.progress = 100;
+          item.message = "完成 · " + (job.chunks || "?") + " 段";
+          renderQueue();
+          return job;
+        }
+        item.status = "indexing";
+        item.message =
+          job.status === "running" ? "正在后台索引…" : "已上传，等待 worker…";
+        renderQueue();
+      }
+      throw new Error("索引超时，请稍后刷新书库。");
+    }
+
     async function pumpQueue() {
       if (queueRunning) return;
       queueRunning = true;
@@ -3098,7 +3133,18 @@
               }
               renderQueue();
             });
-            // 服务端在收到完整文件后才 rebuild；上传到 100% 后可能仍在索引
+            // P1：202 返回 job_id，后续轮询状态；Redis 不可用时服务端会退回同步。
+            if (data.job_id) {
+              item.status = "indexing";
+              item.message = "已上传，后台索引中…";
+              renderQueue();
+              const job = await pollJob(data.job_id, item);
+              item.file = null;
+              await refreshLibrary(job.filename || item.name);
+              renderQueue();
+              continue;
+            }
+            // 同步降级：服务端已在本请求里完成索引
             if (item.status !== "indexing") {
               item.status = "indexing";
               item.message = "正在写入检索库…";

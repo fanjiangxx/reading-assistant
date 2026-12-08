@@ -17,6 +17,7 @@ from langsmith import trace as ls_trace
 
 import cache
 import doc_store
+import job_queue
 import rate_limit
 import auth
 from book_view import book_context, book_locate, book_section, book_text, book_toc
@@ -476,6 +477,41 @@ def _safe_filename(name: str) -> str:
     return cleaned[:180]
 
 
+@app.get("/upload/status")
+def upload_status_api(job_id: str = ""):
+    """P1：轮询上传/索引任务状态；不暴露服务器路径。"""
+    job = job_queue.get_job(job_id)
+    if not job:
+        return JSONResponse(
+            {"ok": False, "error": "任务不存在或已过期。"},
+            status_code=404,
+        )
+
+    def _int(key: str) -> int:
+        try:
+            return int(job.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    return JSONResponse(
+        {
+            "ok": True,
+            "job": {
+                "job_id": (job_id or "").strip(),
+                "status": job.get("status") or "queued",
+                "filename": job.get("filename") or "",
+                "doc_id": job.get("doc_id") or "",
+                "chunks": _int("chunks"),
+                "total_chunks": _int("total_chunks"),
+                "mode": job.get("mode") or "",
+                "error": job.get("error") or "",
+                "created_at": _int("created_at"),
+                "updated_at": _int("updated_at"),
+            },
+        }
+    )
+
+
 @app.post("/upload")
 async def upload_book(file: UploadFile = File(...)):
     """导入一本书到 data/uploads/，并增量写入向量库（不重嵌全书）。"""
@@ -509,6 +545,30 @@ async def upload_book(file: UploadFile = File(...)):
             return JSONResponse({"ok": False, "error": "文件是空的。"}, status_code=400)
         dest.write_bytes(data)
         wrote = True
+
+        # P1：先落盘 + 入队，立即返回 job_id；真正的切块/嵌入在 worker 里做。
+        job_id = job_queue.new_job_id()
+        if job_queue.enqueue(job_id, dest, dest.name):
+            logger.info(
+                "上传入队 job_id=%s doc_id=%s bytes=%s",
+                job_id,
+                dest.name,
+                len(data),
+            )
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "job_id": job_id,
+                    "status": "queued",
+                    "filename": dest_name,
+                    "doc_id": dest.name,
+                    "message": "已进入后台索引队列。",
+                },
+                status_code=202,
+            )
+
+        # Redis 不可用：退回同步索引，保证上传仍能完成（会阻塞本次请求）。
+        logger.warning("上传队列不可用，退回同步索引：%s", dest.name)
         t0 = time.perf_counter()
         info = upsert_document(dest)
         logger.info(
@@ -542,11 +602,13 @@ async def upload_book(file: UploadFile = File(...)):
     return JSONResponse(
         {
             "ok": True,
+            "job_id": None,
+            "status": "ready",
             "filename": dest_name,
             "doc_id": info.get("doc_id"),
             "chunks": info["chunks"],
             "added_chunks": info.get("added_chunks"),
-            "mode": info.get("mode", "incremental"),
+            "mode": "sync-fallback",
             "docs": info["docs"],
         }
     )

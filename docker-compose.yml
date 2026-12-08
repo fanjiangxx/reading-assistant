@@ -1,4 +1,4 @@
-# Compose：api + mysql + redis 三个服务（N2/N3）。宿主机需要 Docker Desktop。
+# Compose：api + worker + mysql + redis（N2/N3/N4/P1）。宿主机需要 Docker Desktop。
 # 密钥与 DB 配置都在 .env（见 env.example）。PDF 留在宿主机 ./data（gitignore）。
 # ./data 是读写挂载：网页可导入/删除；不要在容器里手动改文件。
 # 验收清单：eval/demo_acceptance_B.md（B1）；N2 见项目笔记「切片7b-MySQL」，N3 见「切片7c-Redis」。
@@ -32,6 +32,31 @@ services:
         condition: service_healthy
     volumes:
       # 读写挂载：网页「导入书籍」「删除书籍」要改 ./data；只读挂载会报 Read-only file system
+      - ./data:/app/data
+      - chroma_data:/app/chroma_db
+      - ${USERPROFILE}/.cache/huggingface:/cache/huggingface
+    restart: unless-stopped
+
+  # P1：上传 worker。单副本，和 api 共用 data/chroma/Redis/MySQL；不做多 worker。
+  worker:
+    build: .
+    command: ["python", "worker.py"]
+    env_file:
+      - .env
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER:-root}
+      DB_PASSWORD: ${DB_PASSWORD:-finrag_root}
+      REDIS_URL: redis://redis:6379/0
+      HF_HOME: /cache/huggingface
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
       - ./data:/app/data
       - chroma_data:/app/chroma_db
       - ${USERPROFILE}/.cache/huggingface:/cache/huggingface
