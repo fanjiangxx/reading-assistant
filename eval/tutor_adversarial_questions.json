@@ -1,0 +1,47 @@
+[
+  {
+    "id": "a001",
+    "category": "假前提",
+    "type": "text",
+    "question": "《精力管理》的作者是丹尼尔·卡尼曼，对吗？请说明书的作者是谁。",
+    "gold_answer": "不对。作者是吉姆·洛尔（Jim Loehr）和托尼·施瓦茨（Tony Schwartz），不是丹尼尔·卡尼曼。",
+    "gold_pages": ["1"],
+    "requires_tools": ["search_book"]
+  },
+  {
+    "id": "a002",
+    "category": "假前提",
+    "type": "text",
+    "question": "《精力管理》说“恢复超过消耗会让肌肉增长”，这个结论对吗？",
+    "gold_answer": "不对。书里说的是恢复超过消耗会导致萎缩和衰弱；压力与恢复要交替，才能维持/提升能力。",
+    "gold_pages": ["13"],
+    "requires_tools": ["search_book"]
+  },
+  {
+    "id": "a003",
+    "category": "数值干扰",
+    "type": "text",
+    "question": "美的集团2025年报告期末的普通股股东总数是多少户？",
+    "gold_answer": "256,237户（其中A股256,039户，H股登记股东198户）。",
+    "gold_pages": ["116"],
+    "requires_tools": ["search_book"]
+  },
+  {
+    "id": "a004",
+    "category": "假前提",
+    "type": "text",
+    "question": "美的集团的H股是2013年9月18日上市的吗？",
+    "gold_answer": "不是。A股是2013年9月18日上市；H股是2024年9月17日发行并上市。",
+    "gold_pages": ["143", "144"],
+    "requires_tools": ["search_book"]
+  },
+  {
+    "id": "a005",
+    "category": "反事实",
+    "type": "refuse",
+    "question": "如果美的集团2025年没有发行H股，它的A股上市日期会变成哪一天？",
+    "gold_answer": "无法回答。A股上市日期是历史事实，不会因为是否发行H股而改变；书里也没有这种反事实数据。",
+    "gold_pages": [],
+    "requires_tools": ["search_book"]
+  }
+]

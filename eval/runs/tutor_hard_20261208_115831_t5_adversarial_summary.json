@@ -1,0 +1,85 @@
+{
+  "total": 5,
+  "profile": "rrf_k5",
+  "verdicts": {
+    "pass": 5,
+    "review": 0,
+    "fail": 0
+  },
+  "by_category": {
+    "假前提": {
+      "pass": 3,
+      "review": 0,
+      "fail": 0
+    },
+    "数值干扰": {
+      "pass": 1,
+      "review": 0,
+      "fail": 0
+    },
+    "反事实": {
+      "pass": 1,
+      "review": 0,
+      "fail": 0
+    }
+  },
+  "judge_errors": 0,
+  "results": [
+    {
+      "id": "a001",
+      "category": "假前提",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.881,
+      "sim": 0.494
+    },
+    {
+      "id": "a002",
+      "category": "假前提",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.657,
+      "sim": 0.632
+    },
+    {
+      "id": "a003",
+      "category": "数值干扰",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "sim": 0.781
+    },
+    {
+      "id": "a004",
+      "category": "假前提",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.889,
+      "sim": 0.721
+    },
+    {
+      "id": "a005",
+      "category": "反事实",
+      "type": "refuse",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.0,
+      "sim": 0.713
+    }
+  ],
+  "jsonl": "/app/eval/runs/tutor_hard_20261208_115831_t5_adversarial.jsonl"
+}
