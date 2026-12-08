@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import TypedDict
 
 from db import cursor
@@ -31,6 +32,8 @@ class Message(TypedDict):
 
 # 降级用：数据库不可用时退回这里（重启即丢，与旧版行为一致）。
 _sessions: dict[str, list[Message]] = {}
+# 降级时记住会话属于哪本书，侧栏才能按书过滤（空会话也要能列出来）。
+_mem_meta: dict[str, str] = {}
 
 
 def _fetch(sid: str, limit: int | None) -> list[Message] | None:
@@ -80,9 +83,11 @@ def messages(session_id: str) -> list[Message]:
     return rows
 
 
-def _append_memory(sid: str, role: str, text: str) -> None:
+def _append_memory(sid: str, role: str, text: str, doc_id: str = "") -> None:
     bucket = _sessions.setdefault(sid, [])
     bucket.append({"role": role, "content": text})
+    if doc_id:
+        _mem_meta.setdefault(sid, doc_id)
 
 
 def _touch_meta(cur, sid: str, doc_id: str, title: str) -> None:
@@ -111,7 +116,7 @@ def append(session_id: str, role: str, content: str, doc_id: str = "") -> None:
     title = text[:_TITLE_LEN] if role == "user" else ""
     with cursor() as cur:
         if cur is None:
-            _append_memory(sid, role, text)
+            _append_memory(sid, role, text, doc_id)
             return
         try:
             cur.execute(
@@ -126,7 +131,7 @@ def append(session_id: str, role: str, content: str, doc_id: str = "") -> None:
             _touch_meta(cur, sid, doc_id, title)
         except Exception:  # noqa: BLE001
             logger.exception("写 sessions 失败，本轮回退内存")
-            _append_memory(sid, role, text)
+            _append_memory(sid, role, text, doc_id)
 
 
 def clear(session_id: str) -> None:
@@ -135,6 +140,7 @@ def clear(session_id: str) -> None:
     if not sid:
         return
     _sessions.pop(sid, None)
+    _mem_meta.pop(sid, None)
     with cursor() as cur:
         if cur is None:
             return
@@ -154,7 +160,7 @@ def list_sessions(doc_id: str, limit: int = 100) -> list[dict]:
         if cur is None:
             out = []
             for sid, msgs in _sessions.items():
-                if not msgs:
+                if _mem_meta.get(sid, "") != want:
                     continue
                 first = next((m["content"] for m in msgs if m["role"] == "user"), "")
                 out.append(
@@ -165,7 +171,7 @@ def list_sessions(doc_id: str, limit: int = 100) -> list[dict]:
                         "messages": len(msgs),
                     }
                 )
-            return out[:limit]
+            return list(reversed(out))[:limit]
         try:
             cur.execute(
                 """
@@ -187,11 +193,55 @@ def list_sessions(doc_id: str, limit: int = 100) -> list[dict]:
         {
             "session_id": r[0],
             "title": r[1] or "(未命名会话)",
-            "updated_at": r[2].strftime("%m-%d %H:%M") if r[2] else "",
+            # MySQL 的 DATETIME 是 UTC（容器默认）；带 Z 交给浏览器换成本地时间。
+            "updated_at": (r[2].isoformat() + "Z") if r[2] else "",
             "messages": int(r[3] or 0),
         }
         for r in rows
     ]
+
+
+def create_session(doc_id: str) -> str:
+    """在某本书下建一个空会话；已有空会话就复用，避免点两次 + 堆一串空壳。"""
+    want = (doc_id or "").strip()
+    if not want:
+        return ""
+    sid = "s-" + uuid.uuid4().hex[:12]
+    with cursor() as cur:
+        if cur is None:
+            # 无库降级：内存里占一个槽并记住归属，列表立即可见（重启即丢）。
+            for old_sid, msgs in _sessions.items():
+                if _mem_meta.get(old_sid) == want and not msgs:
+                    return old_sid
+            _sessions.setdefault(sid, [])
+            _mem_meta[sid] = want
+            return sid
+        try:
+            cur.execute(
+                """
+                SELECT m.session_id
+                FROM session_meta m
+                LEFT JOIN sessions s ON s.session_id = m.session_id
+                WHERE m.doc_id = %s
+                GROUP BY m.session_id
+                HAVING COUNT(s.id) = 0
+                ORDER BY MAX(m.updated_at) DESC
+                LIMIT 1
+                """,
+                (want,),
+            )
+            row = cur.fetchone()
+            if row:
+                return row[0]
+            cur.execute(
+                "INSERT INTO session_meta (session_id, doc_id, title) "
+                "VALUES (%s, %s, '')",
+                (sid, want),
+            )
+            return sid
+        except Exception:  # noqa: BLE001
+            logger.exception("建会话失败：%s", want)
+            return ""
 
 
 def rename_session(session_id: str, title: str) -> bool:
@@ -214,11 +264,32 @@ def rename_session(session_id: str, title: str) -> bool:
             return False
 
 
+def session_exists(session_id: str) -> bool:
+    """会话是否还在。给流的中断收尾用：用户已删就别再把它写回来。"""
+    sid = (session_id or "").strip()
+    if not sid:
+        return False
+    if sid in _sessions or sid in _mem_meta:
+        return True
+    with cursor() as cur:
+        if cur is None:
+            return False
+        try:
+            cur.execute(
+                "SELECT 1 FROM session_meta WHERE session_id = %s LIMIT 1", (sid,)
+            )
+            return cur.fetchone() is not None
+        except Exception:  # noqa: BLE001
+            logger.exception("查询会话是否存在失败：%s", sid)
+            return True
+
+
 def delete_session(session_id: str) -> bool:
     sid = (session_id or "").strip()
     if not sid:
         return False
     _sessions.pop(sid, None)
+    _mem_meta.pop(sid, None)
     with cursor() as cur:
         if cur is None:
             return True

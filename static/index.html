@@ -249,48 +249,67 @@
     }
     .notes-status.ok { color: var(--ok); }
     .notes-status.err { color: var(--err); }
-    #book-list li {
+    /* 书 → 会话：节点 = 一行 + 子列表；一行一条，永不换行 */
+    #book-list > li.book-node { display: block; }
+    .book-row {
       display: flex;
-      align-items: stretch;
-      gap: 4px;
+      align-items: center;
+      gap: 1px;
+      border-radius: 8px;
+      padding-right: 2px;
     }
-    #book-list li .book-select {
+    .book-node.active > .book-row {
+      background: var(--card);
+      box-shadow: inset 2px 0 0 var(--mark);
+    }
+    .book-select {
       flex: 1;
       min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 7px;
       text-align: left;
       border: 0;
       border-radius: 8px;
-      padding: 10px 12px;
+      padding: 7px 6px 7px 8px;
       background: transparent;
       color: var(--ink);
-      font: 13px/1.35 var(--sans);
+      font: 13px/1.2 var(--sans);
       cursor: pointer;
     }
-    #book-list li .book-select:hover { background: color-mix(in srgb, var(--card) 70%, transparent); }
-    #book-list li .book-select.active {
-      background: var(--card);
-      border: 1px solid var(--line);
-      font-weight: 650;
+    .book-select:hover { background: color-mix(in srgb, var(--card) 70%, transparent); }
+    .book-icon { flex: 0 0 auto; width: 14px; height: 14px; color: var(--muted); }
+    .book-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
-    #book-list .book-meta {
-      display: block;
-      margin-top: 2px;
-      font-size: 11px;
-      color: var(--muted);
-      font-weight: 400;
-    }
-    #book-list li .book-delete {
+    .book-node.active .book-name { font-weight: 650; }
+    .book-format {
       flex: 0 0 auto;
-      align-self: center;
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+    .book-add, .book-delete {
+      flex: 0 0 auto;
+      width: 24px;
+      height: 24px;
       border: 0;
       border-radius: 6px;
-      padding: 6px 8px;
       background: transparent;
       color: var(--muted);
-      font: 11px/1 var(--sans);
+      font: 14px/1 var(--sans);
       cursor: pointer;
+      opacity: 0;
     }
-    #book-list li .book-delete:hover {
+    .book-node:hover .book-add,
+    .book-node:hover .book-delete,
+    .book-node.active .book-add { opacity: 1; }
+    .book-add:hover { background: var(--mark-soft); color: var(--ink); }
+    .book-delete:hover {
       background: color-mix(in srgb, var(--err) 12%, transparent);
       color: var(--err);
     }
@@ -547,6 +566,123 @@
       font-family: var(--sans);
     }
     .turn .body { white-space: pre-wrap; }
+    #chat-panel { position: relative; }
+    .jump-bottom {
+      position: absolute;
+      right: 16px;
+      bottom: 14px;
+      z-index: 6;
+      display: none;
+      align-items: center;
+      gap: 4px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font: 12px var(--sans);
+      cursor: pointer;
+      box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 14%, transparent);
+    }
+    .jump-bottom.show { display: inline-flex; }
+    .jump-bottom:hover { border-color: var(--mark); }
+    .answer.md-body { white-space: normal; }
+    .think-block {
+      margin: 0 0 8px;
+      border-left: 2px solid var(--line);
+      padding-left: 10px;
+      font-family: var(--sans);
+    }
+    .think-block summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      user-select: none;
+    }
+    .think-block summary::-webkit-details-marker { display: none; }
+    .think-block summary::before {
+      content: "▸";
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .think-block[open] summary::before { content: "▾"; }
+    .think-block[open] summary { margin-bottom: 6px; }
+    .think-text {
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--muted);
+      white-space: pre-wrap;
+      max-height: 220px;
+      overflow: auto;
+    }
+    .think-dots { display: inline-flex; align-items: center; gap: 3px; }
+    .think-dots i {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--muted);
+      animation: think-dot 1.1s infinite ease-in-out;
+    }
+    .think-dots i:nth-child(2) { animation-delay: 0.15s; }
+    .think-dots i:nth-child(3) { animation-delay: 0.3s; }
+    @keyframes think-dot {
+      0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+      40% { opacity: 1; transform: translateY(-2px); }
+    }
+    .run-actions { margin-top: 8px; }
+    .trace-block { margin: 0 0 8px; font-family: var(--sans); }
+    .trace-block summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      user-select: none;
+    }
+    .trace-block summary::-webkit-details-marker { display: none; }
+    .trace-block summary::before {
+      content: "▸";
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .trace-block[open] summary::before { content: "▾"; }
+    .trace-block[open] summary { margin-bottom: 6px; }
+    .trace-list {
+      max-height: 190px;
+      overflow: auto;
+      border-left: 2px solid var(--line);
+      padding-left: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .trace-line {
+      display: flex;
+      gap: 6px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .trace-line.call { color: var(--ink); }
+    .trace-icon { flex: 0 0 auto; width: 12px; text-align: center; }
+    .trace-line.result .trace-icon { color: var(--ok); }
+    .trace-text { min-width: 0; word-break: break-word; }
+    .stop-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: 12px var(--sans);
+      text-decoration: underline;
+      cursor: pointer;
+      padding: 0;
+    }
+    .stop-btn:hover { color: var(--err); }
     .cite {
       display: inline;
       border: 0;
@@ -707,19 +843,70 @@
     .toast.ok { background: #14532d; }
     .toast.err { background: #7f1d1d; }
 
-    /* 书 → 会话：树形缩进，会话挂在各自的书下面 */
-    .session-sub { list-style: none; margin: 2px 0 8px 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
-    .session-empty { font-size: 12px; color: var(--muted); padding: 4px 6px; }
-    .session-item { display: flex; align-items: stretch; gap: 2px; border-radius: 6px; }
+    /* 书 → 会话：缩进的子列表，一行一条 */
+    .session-list {
+      list-style: none;
+      margin: 1px 0 6px 21px;
+      padding: 0 0 0 8px;
+      border-left: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .session-list:empty { display: none; }
+    .session-empty { font-size: 11.5px; color: var(--muted); padding: 5px 6px; }
+    .session-item {
+      display: flex;
+      align-items: center;
+      gap: 1px;
+      min-height: 28px;
+      border-radius: 6px;
+    }
     .session-item:hover { background: var(--mark-soft); }
-    .session-item.active { background: var(--mark-soft); }
-    .session-main { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 6px 4px; cursor: pointer; display: flex; flex-direction: column; gap: 1px; font: inherit; color: inherit; }
-    .session-title { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-item.active { background: var(--mark-soft); box-shadow: inset 2px 0 0 var(--mark); }
+    .session-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      text-align: left;
+      background: none;
+      border: 0;
+      padding: 5px 4px 5px 6px;
+      cursor: pointer;
+      font: 12.5px/1.2 var(--sans);
+      color: var(--muted);
+    }
+    .session-item.active .session-main { color: var(--ink); }
+    .session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .session-item.active .session-title { font-weight: 600; }
-    .session-meta { font-size: 11px; color: var(--muted); }
-    .session-del { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 6px; font-size: 14px; line-height: 1; opacity: 0; }
+    .session-time { flex: 0 0 auto; font-size: 10.5px; color: var(--muted); opacity: 0.85; }
+    .session-del {
+      flex: 0 0 auto;
+      border: 0;
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 0 6px;
+      font-size: 14px;
+      line-height: 1;
+      opacity: 0;
+    }
     .session-item:hover .session-del { opacity: 1; }
     .session-del:hover { color: #b91c1c; }
+    .session-item.running::after {
+      content: "";
+      flex: 0 0 auto;
+      width: 11px;
+      height: 11px;
+      margin: 0 4px;
+      border-radius: 50%;
+      border: 2px solid var(--line);
+      border-top-color: var(--mark);
+      animation: session-spin 0.8s linear infinite;
+    }
+    @keyframes session-spin { to { transform: rotate(360deg); } }
 
     .dropzone {
       border: 1px dashed var(--line);
@@ -910,10 +1097,10 @@
               <button id="save-note-btn" class="btn secondary" type="button" title="把最近一轮助手回答存成 Markdown">
                 存成笔记
               </button>
-              <button id="new-session" class="btn ghost" type="button">新会话</button>
             </div>
           </div>
           <div id="thread"><p class="empty">对话会出现在这里。</p></div>
+          <button id="jump-bottom" class="jump-bottom" type="button">↓ 到底部</button>
         </section>
 
         <section class="panel" id="reader" aria-label="阅读区">
@@ -992,6 +1179,7 @@
     const form = document.querySelector("#ask-form");
     const input = document.querySelector("#problem");
     const thread = document.querySelector("#thread");
+    const jumpBottomBtn = document.querySelector("#jump-bottom");
     const sourcesList = document.querySelector("#sources-list");
     const readerMeta = document.querySelector("#reader-meta");
     const readerBody = document.querySelector("#reader-body");
@@ -999,7 +1187,6 @@
     const evidenceBody = document.querySelector("#evidence-body");
     const syncToMidBtn = document.querySelector("#sync-to-mid");
     const button = document.querySelector("#go");
-    const newSessionBtn = document.querySelector("#new-session");
     const bookFile = document.querySelector("#book-file");
     const bookList = document.querySelector("#book-list");
     const notesList = document.querySelector("#notes-list");
@@ -1035,7 +1222,15 @@
       });
     }
 
-    let current = null;
+    let currentSessionId = "";
+    let bookSwitching = false;
+    let bookSwitchToken = 0;
+    let stickToBottom = true;
+    // 每个会话一条独立的流：切走不打断，切回来能看到问题/思考/半截回答。
+    const runs = new Map();
+    const MAX_ACTIVE_RUNS = 3;
+    const MAX_CACHED_RUNS = 20;
+    let starting = false;
     let lastHits = [];
     let selectedBook = "";
     let pendingPassage = "";
@@ -1053,8 +1248,14 @@
     let queueRunning = false;
     let queueSeq = 0;
 
-    const SESSION_KEY = "finrag_session_id";
+    const SESSION_MAP_KEY = "finrag_sessions_by_book";
     const SELECTED_KEY = "finrag_selected_book";
+    const BOOK_ICON =
+      '<svg class="book-icon" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<rect x="3" y="2" width="10" height="12" rx="1.2" fill="none" ' +
+      'stroke="currentColor" stroke-width="1.2"/>' +
+      '<path d="M5.6 2v12" fill="none" stroke="currentColor" stroke-width="1.2"/>' +
+      '</svg>';
     const CITE_RE = /\[([^\]\n]+?)\s+p\.(\d+)\]/g;
     const DEFERRED_EXT = /\.(mobi|azw3?)$/i;
     const ALLOWED_EXT = /\.(pdf|txt|md|markdown|epub)$/i;
@@ -1063,12 +1264,27 @@
     const BOOK_WINDOW_RADIUS = 14000;
 
     function getSessionId() {
-      let id = localStorage.getItem(SESSION_KEY);
-      if (!id) {
-        id = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
-        localStorage.setItem(SESSION_KEY, id);
+      return currentSessionId;
+    }
+
+    function readSessionMap() {
+      try {
+        return JSON.parse(localStorage.getItem(SESSION_MAP_KEY) || "{}") || {};
+      } catch (err) {
+        return {};
       }
-      return id;
+    }
+
+    function rememberSession(docId, sid) {
+      if (!docId || !sid) return;
+      const map = readSessionMap();
+      map[docId] = sid;
+      localStorage.setItem(SESSION_MAP_KEY, JSON.stringify(map));
+    }
+
+    function recallSession(docId) {
+      if (!docId) return "";
+      return readSessionMap()[docId] || "";
     }
 
     function formatSize(n) {
@@ -1077,17 +1293,49 @@
       return (n / (1024 * 1024)).toFixed(1) + " MB";
     }
 
+    function formatWhen(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return iso;
+      const p = (n) => String(n).padStart(2, "0");
+      return (
+        p(d.getMonth() + 1) +
+        "-" +
+        p(d.getDate()) +
+        " " +
+        p(d.getHours()) +
+        ":" +
+        p(d.getMinutes())
+      );
+    }
+
     function setSelectedBook(name) {
       selectedBook = name || "";
+      setPendingPassage(""); // 框选是“这本书”的，换书不能带到下一本
       if (selectedBook) localStorage.setItem(SELECTED_KEY, selectedBook);
       currentBookTitle.textContent = selectedBook || "尚未选择";
-      bookList.querySelectorAll("button[data-name]").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.name === selectedBook);
+      const switchToken = ++bookSwitchToken;
+      bookSwitching = true;
+      currentSessionId = "";
+      bookList.querySelectorAll(".book-node").forEach((node) => {
+        node.classList.toggle("active", node.dataset.book === selectedBook);
       });
-      if (selectedBook) loadBook(selectedBook);
-      else showReaderEmpty("请先在左侧选一本书", "选书后加载全书连续正文。");
+      if (!selectedBook) {
+        bookSwitching = false;
+        showReaderEmpty("请先在左侧选一本书", "选书后加载全书连续正文。");
+        renderSessions([]);
+        showEmptyThread("先选一本书。");
+        syncComposer();
+        return Promise.resolve();
+      }
+      loadBook(selectedBook);
       // 换书必须换会话：否则会拿 A 书的历史去问 B 书。
-      enterBookSessions(selectedBook);
+      return enterBookSessions(selectedBook).finally(() => {
+        if (switchToken === bookSwitchToken) {
+          bookSwitching = false;
+          syncComposer();
+        }
+      });
     }
 
     /* ---------- 书 → 会话（树形，嵌在书下面） ---------- */
@@ -1105,69 +1353,544 @@
     }
 
     async function refreshSessionTree() {
-      const list = await fetchSessions(selectedBook);
+      const doc = selectedBook;
+      const list = await fetchSessions(doc);
+      if (doc !== selectedBook) return; // 期间换书了，旧结果别画到新书上
       renderSessions(list);
+    }
+
+    async function createSessionForBook(docId) {
+      if (!docId) return "";
+      try {
+        const res = await fetch(
+          "/sessions/new?doc_id=" + encodeURIComponent(docId),
+          { method: "POST" }
+        );
+        const data = await res.json();
+        return (data && data.session_id) || "";
+      } catch (err) {
+        return "";
+      }
+    }
+
+    function defaultSourcesHtml() {
+      return "<p class='empty'>检索命中列在这里。点击后，下方同款全书跳到原文位置。</p>";
+    }
+
+    function showEmptyThread(text) {
+      lastHits = [];
+      lastAnswerText = "";
+      lastQuestionText = "";
+      sourcesList.innerHTML = defaultSourcesHtml();
+      thread.innerHTML =
+        '<p class="empty">' +
+        (text || "新会话，问第一个问题吧。") +
+        "</p>";
+      stickToBottom = true;
+      updateJumpButton();
+    }
+
+    /* ---------- 每个会话的运行态（问题 / 思考 / 半截回答） ---------- */
+    function isRunActive(run) {
+      return !!run && !run.done;
+    }
+
+    function activeRunCount() {
+      let n = 0;
+      runs.forEach((r) => {
+        if (isRunActive(r)) n += 1;
+      });
+      return n;
+    }
+
+    function pruneRuns() {
+      const done = [];
+      runs.forEach((r) => {
+        if (r.done) done.push(r);
+      });
+      done.sort((a, b) => (a.endedAt || 0) - (b.endedAt || 0));
+      while (done.length > MAX_CACHED_RUNS) {
+        const old = done.shift();
+        runs.delete(old.sid);
+      }
+    }
+
+    function syncComposer() {
+      const run = runs.get(currentSessionId);
+      button.disabled = starting || isRunActive(run);
+      const tip = isRunActive(run) ? "这一轮还在回答，等它结束或点停止" : "";
+      button.title = tip;
+      input.title = tip;
+      updateJumpButton();
+    }
+
+    function updateJumpButton() {
+      if (!jumpBottomBtn) return;
+      jumpBottomBtn.classList.toggle("show", !stickToBottom);
+    }
+
+    thread.addEventListener("scroll", () => {
+      const gap = thread.scrollHeight - thread.scrollTop - thread.clientHeight;
+      const atBottom = gap < 48;
+      if (atBottom !== stickToBottom) {
+        stickToBottom = atBottom;
+        updateJumpButton();
+      }
+    });
+    if (jumpBottomBtn) {
+      jumpBottomBtn.addEventListener("click", () => {
+        thread.scrollTop = thread.scrollHeight;
+        stickToBottom = true;
+        updateJumpButton();
+      });
+    }
+
+    function messageTurn(role, text) {
+      const row = document.createElement("div");
+      row.className = "turn";
+      const roleEl = document.createElement("div");
+      roleEl.className = "role";
+      roleEl.textContent = role === "user" ? "你" : "助手";
+      const body = document.createElement("div");
+      body.className = "body";
+      body.textContent = text || "";
+      row.append(roleEl, body);
+      return row;
+    }
+
+    function buildAssistantTurn(run) {
+      const turn = document.createElement("div");
+      turn.className = "turn";
+      const role = document.createElement("div");
+      role.className = "role";
+      role.textContent = run.label;
+      const body = document.createElement("div");
+      body.className = "body";
+
+      const details = document.createElement("details");
+      details.className = "think-block";
+      details.open = true;
+      const summary = document.createElement("summary");
+      const label = document.createElement("span");
+      label.className = "think-label";
+      label.textContent = "正在检索";
+      const dots = document.createElement("span");
+      dots.className = "think-dots";
+      dots.innerHTML = "<i></i><i></i><i></i>";
+      summary.append(label, dots);
+      const thinkText = document.createElement("div");
+      thinkText.className = "think-text";
+      details.append(summary, thinkText);
+
+      const trace = document.createElement("details");
+      trace.className = "trace-block";
+      trace.open = true;
+      const traceSummary = document.createElement("summary");
+      const traceLabel = document.createElement("span");
+      traceLabel.className = "trace-label";
+      traceLabel.textContent = "检索过程";
+      const traceCount = document.createElement("span");
+      traceCount.className = "trace-count";
+      traceSummary.append(traceLabel, traceCount);
+      const traceList = document.createElement("div");
+      traceList.className = "trace-list";
+      trace.append(traceSummary, traceList);
+
+      const answer = document.createElement("div");
+      answer.className = "answer md-body";
+
+      const actions = document.createElement("div");
+      actions.className = "run-actions";
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.className = "stop-btn";
+      stop.textContent = "停止";
+      stop.addEventListener("click", () => stopRun(run));
+      actions.appendChild(stop);
+
+      body.append(details, trace, answer, actions);
+      turn.append(role, body);
+      return {
+        turn,
+        role,
+        body,
+        details,
+        label,
+        dots,
+        thinkText,
+        trace,
+        traceSummary,
+        traceLabel,
+        traceCount,
+        traceList,
+        answer,
+        actions,
+        stop,
+        autoCollapsed: false,
+        traceAutoCollapsed: false,
+        painted: false,
+      };
+    }
+
+    function paintTrace(ui, run) {
+      const steps = run.steps || [];
+      const count = steps.length;
+      ui.trace.style.display = count ? "" : "none";
+      ui.traceCount.textContent = count ? " · " + count + " 步" : "";
+      if (!count) return;
+      if (run.phase === "starting" || run.phase === "thinking") {
+        ui.trace.open = true;
+      } else if (!ui.traceAutoCollapsed) {
+        ui.trace.open = false;
+        ui.traceAutoCollapsed = true;
+      }
+      if (run.traceDirty) {
+        ui.traceList.innerHTML = "";
+        steps.forEach((s) => {
+          const line = document.createElement("div");
+          line.className = "trace-line " + (s.kind === "call" ? "call" : "result");
+          const icon = document.createElement("span");
+          icon.className = "trace-icon";
+          icon.textContent = s.kind === "call" ? "›" : "✓";
+          const text = document.createElement("span");
+          text.className = "trace-text";
+          text.textContent = s.text || "";
+          line.append(icon, text);
+          ui.traceList.appendChild(line);
+        });
+        ui.traceList.scrollTop = ui.traceList.scrollHeight;
+        run.traceDirty = false;
+      }
+    }
+
+    function paintRun(run, scroll) {
+      const ui = run.ui;
+      if (!ui) return;
+      const phase = run.phase;
+      const labels = {
+        starting: "正在检索",
+        thinking: "思考中",
+        answering: "思考过程",
+        done: "思考过程",
+        error: "出错了",
+        stopped: "已停止",
+      };
+      ui.role.textContent = run.label;
+      ui.label.textContent = labels[phase] || "思考中";
+      const thinking = phase === "starting" || phase === "thinking";
+      const hasThink = !!(run.think || "").trim();
+      if (hasThink && (phase === "answering" || phase === "done")) {
+        ui.label.textContent = "思考过程 · " + run.think.trim().length + " 字";
+      }
+      ui.dots.style.display = thinking ? "inline-flex" : "none";
+      const showThink = hasThink || thinking;
+      ui.details.style.display = showThink ? "" : "none";
+      if (thinking) {
+        ui.details.open = true;
+      } else if (hasThink && !ui.autoCollapsed) {
+        ui.details.open = false;
+        ui.autoCollapsed = true;
+      }
+      ui.thinkText.textContent = run.think || "";
+      paintTrace(ui, run);
+      ui.stop.style.display = run.done ? "none" : "";
+      if (run.done) {
+        if (!ui.painted) {
+          paintRich(ui.answer, run.answer || "（没有内容）");
+          ui.painted = true;
+        }
+      } else {
+        ui.answer.textContent =
+          run.answer || (phase === "starting" ? "正在检索书里相关内容…" : "");
+      }
+      if (scroll) {
+        if (stickToBottom) thread.scrollTop = thread.scrollHeight;
+        else updateJumpButton();
+      }
+    }
+
+    function renderRun(run) {
+      thread.innerHTML = "";
+      (run.base || []).forEach((m) => {
+        thread.appendChild(messageTurn(m.role, m.content));
+      });
+      thread.appendChild(messageTurn("user", run.question));
+      const ui = buildAssistantTurn(run);
+      thread.appendChild(ui.turn);
+      run.ui = ui;
+      paintRun(run, false);
+      renderSourcesFor(run);
+      syncLastAnswer(run);
+      thread.scrollTop = thread.scrollHeight;
+      stickToBottom = true;
+      updateJumpButton();
+    }
+
+    function renderSourcesFor(run) {
+      if (!run || !run.hits || !run.hits.length) {
+        lastHits = [];
+        sourcesList.innerHTML = defaultSourcesHtml();
+      } else {
+        renderHits(run.hits);
+      }
+      if (run && run.rewriteNote) {
+        const note = document.createElement("p");
+        note.className = "empty";
+        note.textContent = run.rewriteNote;
+        sourcesList.insertBefore(note, sourcesList.firstChild);
+      }
+    }
+
+    function syncLastAnswer(run) {
+      lastQuestionText = run.question || "";
+      lastAnswerText = run.answer || "";
+    }
+
+    function syncLastAnswerFromMessages(msgs) {
+      lastQuestionText = "";
+      lastAnswerText = "";
+      (msgs || []).forEach((m) => {
+        if (m.role === "user") lastQuestionText = m.content || "";
+        else if (m.role === "assistant") lastAnswerText = m.content || "";
+      });
+    }
+
+    function schedulePaint(run) {
+      if (run.raf) return;
+      run.raf = requestAnimationFrame(() => {
+        run.raf = 0;
+        if (run.sid === currentSessionId) paintRun(run, true);
+      });
+    }
+
+    function stopRun(run) {
+      if (!run || run.done) return;
+      run.stopped = true;
+      run.answer += (run.answer ? "\n\n" : "") + "（已停止）";
+      // 先给服务端一个合作式停止信号；先别断 SSE，让它把「已停止」落库。
+      fetch("/sessions/stop?session_id=" + encodeURIComponent(run.sid), {
+        method: "POST",
+      }).catch(() => {});
+      const es = run.es;
+      if (es) {
+        setTimeout(() => {
+          if (run.es === es) {
+            run.es.close();
+            run.es = null;
+          }
+        }, 4000);
+      }
+      finalizeRun(run, "stopped", { keepStream: true });
+    }
+
+    function finalizeRun(run, status, opts) {
+      if (run.done) return;
+      run.done = true;
+      run.endedAt = Date.now();
+      run.phase = status;
+      if (status === "error" && !run.answer) {
+        run.answer = "（连接中断，请重试）";
+      } else if (status === "error") {
+        run.answer += "\n\n（连接中断，请重试）";
+      }
+      if (run.es && !(opts && opts.keepStream)) {
+        run.es.close();
+        run.es = null;
+      }
+      if (run.raf) {
+        cancelAnimationFrame(run.raf);
+        run.raf = 0;
+      }
+      if (run.sid === currentSessionId) {
+        paintRun(run, true);
+        syncLastAnswer(run);
+        syncComposer();
+      }
+      updateJumpButton();
+      refreshSessionTree();
+      refreshNotes();
+      pruneRuns();
+    }
+
+    function bindRun(run, url) {
+      const es = new EventSource(url);
+      run.es = es;
+      const isCurrent = () => run.sid === currentSessionId;
+      es.addEventListener("phase", (message) => {
+        if (run.done) return;
+        try {
+          const meta = JSON.parse(message.data || "{}");
+          if (meta && meta.phase) run.phase = meta.phase;
+        } catch (_) {}
+        if (isCurrent()) paintRun(run, true);
+        if (!run.listRefreshed) {
+          run.listRefreshed = true;
+          refreshSessionTree();
+        }
+      });
+      es.addEventListener("think", (message) => {
+        if (run.done) return;
+        run.think += message.data || "";
+        if (isCurrent()) schedulePaint(run);
+      });
+      es.addEventListener("token", (message) => {
+        if (run.done) return;
+        let piece = message.data;
+        try {
+          piece = JSON.parse(message.data);
+        } catch (_) {}
+        run.answer += piece;
+        if (isCurrent()) {
+          schedulePaint(run);
+          syncLastAnswer(run);
+        }
+      });
+      es.addEventListener("replace", (message) => {
+        if (run.done) return;
+        run.answer = message.data || "";
+        if (isCurrent()) {
+          if (run.ui) run.ui.painted = false;
+          paintRun(run, true);
+          syncLastAnswer(run);
+        }
+      });
+      es.addEventListener("step", (message) => {
+        if (run.done) return;
+        let step = null;
+        try {
+          step = JSON.parse(message.data);
+        } catch (_) {
+          return;
+        }
+        if (!step) return;
+        const kind = step.type === "tool_call" ? "call" : "result";
+        let text = String(step.label || "").trim();
+        if (!text) {
+          if (kind === "call") {
+            const args = step.args || {};
+            const name = step.name || "工具";
+            if (name === "search_book") text = "检索：" + (args.query || "");
+            else if (name === "open_passage") text = "打开原文：" + (args.chunk_id || "");
+            else if (name === "save_note") text = "保存笔记：" + (args.title || "");
+            else if (name === "list_notes") text = "查看已有笔记";
+            else if (name === "quiz_or_feynman") text = "准备要点：" + (args.topic || "");
+            else text = name;
+          } else {
+            text = step.preview || step.name || "完成";
+          }
+        }
+        run.steps.push({ kind, text });
+        run.traceDirty = true;
+        if (isCurrent()) schedulePaint(run);
+      });
+      es.addEventListener("rewrite", (message) => {
+        if (run.done) return;
+        try {
+          const meta = JSON.parse(message.data);
+          const q = (meta.retrieve_query || "").trim();
+          const m = (meta.method || "").trim();
+          if (!q) return;
+          run.rewriteNote = (m === "rewrite" ? "检索改写： " : "检索问句： ") + q;
+          if (isCurrent()) renderSourcesFor(run);
+        } catch (_) {}
+      });
+      es.addEventListener("sources", (message) => {
+        if (run.done) return;
+        try {
+          run.hits = JSON.parse(message.data) || [];
+        } catch (_) {
+          run.hits = [];
+        }
+        if (isCurrent()) renderSourcesFor(run);
+      });
+      es.addEventListener("notes", () => refreshNotes());
+      es.addEventListener("done", () => finalizeRun(run, "done"));
+      es.addEventListener("error", () => {
+        if (!run.done) finalizeRun(run, "error");
+      });
+    }
+
+    async function fetchMessages(sid) {
+      try {
+        const res = await fetch(
+          "/sessions/messages?session_id=" + encodeURIComponent(sid)
+        );
+        const data = await res.json();
+        return (data && data.messages) || [];
+      } catch (err) {
+        return [];
+      }
+    }
+
+    async function renderSession(sid) {
+      const run = runs.get(sid);
+      if (run) {
+        renderRun(run);
+        return;
+      }
+      const msgs = await loadMessages(sid, true);
+      // 刷新时正好有回答在跑：先显示问题，过两秒再取一次收尾消息。
+      if (msgs.length && msgs[msgs.length - 1].role === "user") {
+        setTimeout(() => {
+          if (currentSessionId === sid && !runs.has(sid)) loadMessages(sid, true);
+        }, 2500);
+      }
     }
 
     async function enterBookSessions(docId) {
       const list = await fetchSessions(docId);
       if (docId !== selectedBook) return; // 期间又换书了，旧结果丢弃
+      const saved = recallSession(docId);
+      let sid = list.some((s) => s.session_id === saved) ? saved : "";
+      if (!sid && list.length) sid = list[0].session_id;
+      currentSessionId = sid || "";
+      if (sid) rememberSession(docId, sid);
       renderSessions(list);
-      const cur = getSessionId();
-      if (list.some((s) => s.session_id === cur)) {
-        await loadMessages(cur, true); // 当前会话属于这本书：回显
-      } else if (list.length) {
-        await switchSession(list[0].session_id, true); // 默认进最近一个
-      } else {
-        newSessionForBook();
-        renderSessions([]);
+      if (!sid) {
+        // 这本书还没有会话：先不建，等用户提问或点 + 再建（避免只是翻书就堆空会话）。
+        showEmptyThread("问第一个问题，会自动新建会话。");
+        syncComposer();
+        return;
       }
-    }
-
-    function newSessionForBook() {
-      localStorage.setItem(
-        SESSION_KEY,
-        "s-" +
-          Date.now().toString(36) +
-          "-" +
-          Math.random().toString(36).slice(2, 8)
-      );
-      lastHits = [];
-      sourcesList.innerHTML =
-        "<p class='empty'>检索命中列在这里。点击后，下方同款全书跳到原文位置。</p>";
-      thread.innerHTML = '<p class="empty">新会话，问第一个问题吧。</p>';
+      await renderSession(sid);
+      syncComposer();
     }
 
     function renderSessions(list) {
-      bookList.querySelectorAll(".session-sub").forEach((el) => el.remove());
-      const activeBtn = bookList.querySelector("button.book-select.active");
-      if (!activeBtn) return;
-      const host = activeBtn.closest("li");
+      bookList.querySelectorAll(".session-list").forEach((ul) => {
+        ul.innerHTML = "";
+      });
+      const host = bookList.querySelector(".book-node.active");
       if (!host) return;
-      const ul = document.createElement("ul");
-      ul.className = "session-sub";
-      const currentId = getSessionId();
+      const ul = host.querySelector(".session-list");
+      if (!ul) return;
       if (!list.length) {
         const li = document.createElement("li");
         li.className = "session-empty";
-        li.textContent = "还没有会话，提问会自动新建";
+        li.textContent = "还没有会话，点书名右侧的 +";
         ul.appendChild(li);
+        return;
       }
       list.forEach((s) => {
         const li = document.createElement("li");
         li.className =
-          "session-item" + (s.session_id === currentId ? " active" : "");
+          "session-item" +
+          (s.session_id === currentSessionId ? " active" : "") +
+          (isRunActive(runs.get(s.session_id)) ? " running" : "");
+        li.dataset.session = s.session_id;
         const main = document.createElement("button");
         main.type = "button";
         main.className = "session-main";
-        main.innerHTML =
-          '<span class="session-title"></span><span class="session-meta"></span>';
-        main.querySelector(".session-title").textContent =
-          s.title || "(未命名)";
-        main.querySelector(".session-meta").textContent =
-          (s.updated_at || "") + " · " + (s.messages || 0) + " 条";
-        main.title = s.title || "";
+        main.title = s.title || "新会话";
+        const title = document.createElement("span");
+        title.className = "session-title";
+        title.textContent = s.messages ? s.title || "(未命名会话)" : "新会话";
+        const time = document.createElement("span");
+        time.className = "session-time";
+        time.textContent = formatWhen(s.updated_at);
+        main.append(title, time);
         main.addEventListener("click", () => switchSession(s.session_id, false));
+        li.appendChild(main);
         const del = document.createElement("button");
         del.type = "button";
         del.className = "session-del";
@@ -1175,48 +1898,52 @@
         del.textContent = "×";
         del.addEventListener("click", async (ev) => {
           ev.stopPropagation();
+          if (isRunActive(runs.get(s.session_id))) {
+            showToast("这一轮还在回答，等它答完再删", "err");
+            return;
+          }
           if (!window.confirm("删除这个会话？消息不可恢复。")) return;
           try {
             await fetch(
               "/sessions/delete?session_id=" + encodeURIComponent(s.session_id),
               { method: "POST" }
             );
+            runs.delete(s.session_id);
             const rest = await fetchSessions(selectedBook);
-            renderSessions(rest);
-            if (s.session_id === getSessionId()) {
+            if (s.session_id === currentSessionId) {
               if (rest.length) await switchSession(rest[0].session_id, true);
-              else newSessionForBook();
+              else await startNewSession();
+              showToast("会话已删除", "ok");
+              return;
             }
+            renderSessions(rest);
             showToast("会话已删除", "ok");
           } catch (err) {
             showToast("删除会话失败", "err");
           }
         });
-        li.appendChild(main);
         li.appendChild(del);
         ul.appendChild(li);
       });
-      host.appendChild(ul);
     }
 
     async function loadMessages(sid, silent) {
-      try {
-        const res = await fetch(
-          "/sessions/messages?session_id=" + encodeURIComponent(sid)
-        );
-        const data = await res.json();
-        renderHistory((data && data.messages) || []);
-      } catch (err) {
-        if (!silent) showToast("载入会话失败", "err");
-      }
+      const msgs = await fetchMessages(sid);
+      renderHistory(msgs);
+      syncLastAnswerFromMessages(msgs);
+      lastHits = [];
+      sourcesList.innerHTML = defaultSourcesHtml();
+      return msgs;
     }
 
     async function switchSession(sid, silent) {
-      if (!sid) return;
-      localStorage.setItem(SESSION_KEY, sid);
-      await loadMessages(sid, silent);
+      if (!sid || sid === currentSessionId) return;
+      currentSessionId = sid;
+      rememberSession(selectedBook, sid);
       const list = await fetchSessions(selectedBook);
       renderSessions(list);
+      await renderSession(sid);
+      syncComposer();
       if (!silent) showToast("已切换会话，接着问就行", "ok");
     }
 
@@ -1226,32 +1953,29 @@
         thread.innerHTML = '<p class="empty">这个会话还没有消息。</p>';
         return;
       }
-      msgs.forEach((m) => {
-        const row = document.createElement("div");
-        row.className = "turn";
-        const role = document.createElement("div");
-        role.className = "role";
-        role.textContent = m.role === "user" ? "你" : "助手";
-        const body = document.createElement("div");
-        body.className = "body";
-        body.textContent = m.content || "";
-        row.appendChild(role);
-        row.appendChild(body);
-        thread.appendChild(row);
-      });
+      msgs.forEach((m) => thread.appendChild(messageTurn(m.role, m.content)));
       thread.scrollTop = thread.scrollHeight;
+      stickToBottom = true;
+      updateJumpButton();
     }
 
-    function startNewSessionLocal() {
-      const oldId = getSessionId();
-      newSessionForBook();
-      if (oldId) {
-        fetch("/session/clear?session_id=" + encodeURIComponent(oldId), {
-          method: "POST",
-        }).catch(() => {});
+    async function startNewSession() {
+      if (!selectedBook) {
+        showToast("先选一本书，再新建会话", "err");
+        return;
       }
-      refreshSessionTree();
-      return getSessionId();
+      const sid = await createSessionForBook(selectedBook);
+      if (!sid) {
+        showToast("新建会话失败", "err");
+        return;
+      }
+      currentSessionId = sid;
+      rememberSession(selectedBook, sid);
+      const list = await fetchSessions(selectedBook);
+      renderSessions(list);
+      showEmptyThread();
+      syncComposer();
+      input.focus();
     }
 
     function showReaderEmpty(meta, body) {
@@ -1726,32 +2450,52 @@
           return;
         }
         books.forEach((b) => {
-          const li = document.createElement("li");
+          const node = document.createElement("li");
+          node.className = "book-node";
+          node.dataset.book = b.name;
+          const row = document.createElement("div");
+          row.className = "book-row";
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "book-select";
           btn.dataset.name = b.name;
+          const fmt = (b.suffix || "").toUpperCase().replace(".", "");
+          btn.title = b.name + " · " + fmt + " · " + formatSize(b.size);
           btn.innerHTML =
+            BOOK_ICON +
+            '<span class="book-name">' +
             escapeHtml(b.name) +
-            '<span class="book-meta">' +
-            escapeHtml((b.suffix || "").toUpperCase().replace(".", "")) +
-            " · " +
-            formatSize(b.size) +
+            "</span>" +
+            '<span class="book-format">' +
+            escapeHtml(fmt) +
             "</span>";
           btn.addEventListener("click", () => setSelectedBook(b.name));
+          const add = document.createElement("button");
+          add.type = "button";
+          add.className = "book-add";
+          add.title = "在这本书下新建会话";
+          add.setAttribute("aria-label", "在 " + b.name + " 下新建会话");
+          add.textContent = "+";
+          add.addEventListener("click", async (ev) => {
+            ev.stopPropagation();
+            if (selectedBook !== b.name) await setSelectedBook(b.name);
+            await startNewSession();
+          });
           const del = document.createElement("button");
           del.type = "button";
           del.className = "book-delete";
           del.title = "从书库删除";
           del.setAttribute("aria-label", "删除 " + b.name);
-          del.textContent = "删除";
+          del.textContent = "×";
           del.addEventListener("click", (ev) => {
             ev.stopPropagation();
             deleteBook(b.name);
           });
-          li.appendChild(btn);
-          li.appendChild(del);
-          bookList.appendChild(li);
+          row.append(btn, add, del);
+          const sub = document.createElement("ul");
+          sub.className = "session-list";
+          node.append(row, sub);
+          bookList.appendChild(node);
         });
         const want =
           preferName ||
@@ -2382,169 +3126,128 @@
       // 不自动抢走中间阅读位置；仅在右侧列表就绪
     }
 
-    newSessionBtn.addEventListener("click", async () => {
-      if (current) {
-        current.close();
-        current = null;
-      }
-      const oldId = getSessionId();
-      try {
-        await fetch("/session/clear?session_id=" + encodeURIComponent(oldId), {
-          method: "POST",
-        });
-      } catch (_) {}
-      localStorage.setItem(
-        SESSION_KEY,
-        (crypto.randomUUID && crypto.randomUUID()) || String(Date.now())
-      );
-      resetThread();
-      refreshSessionTree();
-      lastHits = [];
-      sourcesList.innerHTML =
-        "<p class='empty'>检索命中列在这里。点击后，下方同款全书跳到原文位置。</p>";
-      resetReader();
-      button.disabled = false;
-      input.focus();
-    });
-
-    form.addEventListener("submit", (event) => {
+    form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const problem = input.value.trim();
-      if (!problem || button.disabled) return;
-      if (current) current.close();
+      if (!problem || starting) return;
+      if (bookSwitching) {
+        showToast("正在切换书，稍等一下再问", "err");
+        return;
+      }
+      if (!selectedBook) {
+        showToast("先选一本书再提问", "err");
+        return;
+      }
+      if (isRunActive(runs.get(currentSessionId))) {
+        showToast("这一轮还在回答，等它答完或点停止", "err");
+        return;
+      }
+      if (activeRunCount() >= MAX_ACTIVE_RUNS) {
+        showToast("同时最多 3 个回答，等一个结束再问", "err");
+        return;
+      }
 
       const useFeynman = !!(feynmanMode && feynmanMode.checked);
       if (useFeynman && tutorMode) tutorMode.checked = true;
       const useTutor = !!(tutorMode && tutorMode.checked) || useFeynman;
-      lastQuestionText = problem;
-      lastAnswerText = "";
-      addTurn("你", problem);
-      const answerBody = addTurn(
-        useFeynman ? "Tutor·费曼" : useTutor ? "Tutor" : "助手",
-        ""
-      );
-      let rawAnswer = "";
-      let stepLines = [];
-      let rewriteNote = "";
-      let streamRaf = 0;
-      function flushStreamView() {
-        streamRaf = 0;
-        answerBody.textContent =
-          (stepLines.length ? stepLines.join("\n") + "\n\n" : "") + rawAnswer;
-      }
-      function scheduleStreamView() {
-        if (streamRaf) return;
-        streamRaf = requestAnimationFrame(flushStreamView);
-      }
-      sourcesList.innerHTML = "<p class='empty'>正在查找原文…</p>";
-      button.disabled = true;
-      input.value = "";
+      const label = useFeynman ? "Tutor·费曼" : useTutor ? "Tutor" : "助手";
+      const passageToSend =
+        !useTutor && pendingPassage ? pendingPassage.slice(0, 800) : "";
 
-      const sid = getSessionId();
-      const endpoint = useTutor ? "/tutor" : "/ask";
-      let url =
-        endpoint +
-        "?problem=" +
-        encodeURIComponent(problem) +
-        "&session_id=" +
-        encodeURIComponent(sid);
-      if (selectedBook) {
-        url += "&doc_id=" + encodeURIComponent(selectedBook);
-      }
-      if (useFeynman) {
-        const lower = problem.toLowerCase();
-        const quizHint =
-          /小测|出题|考考我|quiz|测验/.test(problem) ||
-          lower.includes("quiz");
-        url += "&mode=" + encodeURIComponent(quizHint ? "quiz" : "feynman");
-      }
-      if (!useTutor) {
-        const passageToSend = pendingPassage
-          ? pendingPassage.slice(0, 800)
-          : "";
+      starting = true;
+      syncComposer();
+      try {
+        let sid = currentSessionId;
+        if (!sid) {
+          // 还没会话（只是翻到这本书）：现在建，建完立刻挂到书下面。
+          sid = await createSessionForBook(selectedBook);
+          if (!sid) {
+            showToast("会话没建起来，检查数据库连接", "err");
+            return;
+          }
+          currentSessionId = sid;
+          rememberSession(selectedBook, sid);
+        }
+        const oldRun = runs.get(sid);
+        if (isRunActive(oldRun)) {
+          showToast("这一轮还在回答，等它答完或点停止", "err");
+          return;
+        }
+        // 先取这轮之前的消息做底稿：服务端会马上把新问题落库，底稿不能重复。
+        const base = await fetchMessages(sid);
+        if (oldRun) runs.delete(sid);
+
+        const run = {
+          sid,
+          docId: selectedBook,
+          question: problem,
+          base,
+          think: "",
+          answer: "",
+          steps: [],
+          traceDirty: false,
+          hits: [],
+          rewriteNote: "",
+          phase: "starting",
+          done: false,
+          label,
+          startedAt: Date.now(),
+          endedAt: 0,
+          es: null,
+          ui: null,
+          raf: 0,
+          painted: false,
+          listRefreshed: false,
+        };
+        runs.set(sid, run);
+        renderRun(run);
+        sourcesList.innerHTML = "<p class='empty'>正在查找原文…</p>";
+        lastHits = [];
+        input.value = "";
+        setPendingPassage("");
+
+        const endpoint = useTutor ? "/tutor" : "/ask";
+        let url =
+          endpoint +
+          "?problem=" +
+          encodeURIComponent(problem) +
+          "&session_id=" +
+          encodeURIComponent(sid);
+        if (selectedBook) {
+          url += "&doc_id=" + encodeURIComponent(selectedBook);
+        }
+        if (useFeynman) {
+          const lower = problem.toLowerCase();
+          const quizHint =
+            /小测|出题|考考我|quiz|测验/.test(problem) ||
+            lower.includes("quiz");
+          url += "&mode=" + encodeURIComponent(quizHint ? "quiz" : "feynman");
+        }
         if (passageToSend) {
           url += "&passage=" + encodeURIComponent(passageToSend);
         }
-      }
-      setPendingPassage("");
-      current = new EventSource(url);
-      current.addEventListener("step", (message) => {
-        let step = null;
-        try {
-          step = JSON.parse(message.data);
-        } catch (_) {
-          return;
-        }
-        if (!step) return;
-        if (step.type === "tool_call") {
-          const args = step.args ? JSON.stringify(step.args) : "";
-          stepLines.push("→ " + (step.name || "tool") + " " + args);
-        } else if (step.type === "tool_result") {
-          stepLines.push(
-            "← " + (step.name || "tool") + "：" + (step.preview || "")
-          );
-        }
-        scheduleStreamView();
-      });
-      current.addEventListener("rewrite", (message) => {
-        try {
-          const meta = JSON.parse(message.data);
-          const q = (meta.retrieve_query || "").trim();
-          const m = (meta.method || "").trim();
-          if (!q) return;
-          rewriteNote =
-            (m === "rewrite" ? "检索改写： " : "检索问句： ") + q;
-        } catch (_) {}
-      });
-      current.addEventListener("sources", (message) => {
-        renderHits(JSON.parse(message.data));
-        if (rewriteNote) {
-          const note = document.createElement("p");
-          note.className = "empty";
-          note.textContent = rewriteNote;
-          sourcesList.insertBefore(note, sourcesList.firstChild);
-        }
-      });
-      current.addEventListener("notes", () => {
-        refreshNotes();
-      });
-      current.addEventListener("token", (message) => {
-        let piece = message.data;
-        try {
-          piece = JSON.parse(message.data);
-        } catch (_) {}
-        rawAnswer += piece;
-        lastAnswerText = rawAnswer.replace(/^回答:\n/, "");
-        scheduleStreamView();
-      });
-      function finish() {
-        if (streamRaf) {
-          cancelAnimationFrame(streamRaf);
-          streamRaf = 0;
-        }
-        button.disabled = false;
-        lastAnswerText = rawAnswer.replace(/^回答:\n/, "");
-        if (rawAnswer || stepLines.length) {
-          const stepsHtml = stepLines.length
-            ? '<div class="md-steps">' +
-              escapeHtml(stepLines.join("\n")).replace(/\n/g, "<br>") +
-              "</div>"
-            : "";
-          paintRich(answerBody, rawAnswer, { stepsHtml: stepsHtml });
-        }
-        if (current) {
-          current.close();
-          current = null;
-        }
-        refreshNotes();
         refreshSessionTree();
+        bindRun(run, url);
+      } finally {
+        starting = false;
+        syncComposer();
       }
-      current.addEventListener("done", finish);
-      current.addEventListener("error", finish);
     });
 
     refreshLibrary();
     refreshNotes();
+
+    // 刷新/关页时，给还在跑的会话一个停止信号，别让库里只剩半截。
+    window.addEventListener("beforeunload", () => {
+      if (!navigator.sendBeacon) return;
+      runs.forEach((run) => {
+        if (!run.done) {
+          navigator.sendBeacon(
+            "/sessions/stop?session_id=" + encodeURIComponent(run.sid)
+          );
+        }
+      });
+    });
   </script>
 </body>
 </html>

@@ -8,7 +8,9 @@ P5 quiz_or_feynman 为图上教学节点（对照书内要点出题/批改），
 from __future__ import annotations
 
 import os
+import re
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -68,6 +70,7 @@ _SYSTEM = """你是读书助手里的 Tutor。只能依据工具返回的原文�
 5. 用户明确要求「记下来 / 存笔记」时再调用 save_note；可用 list_notes 查看已有笔记。
 6. 用户要求「费曼 / 考考我 / 小测 / 让我讲一遍」时，先调用 quiz_or_feynman 拿书内要点，再按模式互动；批改必须对照该工具返回的要点与出处，禁止空口打分。
 7. 综合证据用中文回答；证据不足就明确说无法从书中确认；把用户词映射到书中词时要说清「书中称作…」。
+8. 调用工具时保持沉默：不要在工具调用前后输出「我先检索」「再查一处」这类过程话，工具调用之间不要输出正文；所有解释只放在最后一轮回答里。
 回答末尾用 [chunk_id p.页码] 标出处。"""
 
 _TEACH_SUFFIX = {
@@ -288,17 +291,72 @@ def _normalize_teach_mode(mode: str | None) -> Literal["feynman", "quiz"] | None
     return None
 
 
-def run_tutor(
+def _short_text(value: Any, limit: int = 60) -> str:
+    text = str(value or "").replace("\n", " ").strip()
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def _tool_call_label(name: str, args: dict) -> str:
+    """把工具调用翻译成人话，别把 JSON 甩给用户。"""
+    args = args or {}
+    if name == "search_book":
+        return "检索：" + _short_text(args.get("query"), 70)
+    if name == "open_passage":
+        return "打开原文：" + _short_text(args.get("chunk_id"), 40)
+    if name == "save_note":
+        return "保存笔记：" + _short_text(args.get("title"), 40)
+    if name == "list_notes":
+        return "查看已有笔记"
+    if name == "quiz_or_feynman":
+        mode = "小测" if str(args.get("mode") or "").lower() == "quiz" else "费曼"
+        return f"准备{mode}要点：" + _short_text(args.get("topic"), 40)
+    return name or "工具"
+
+
+def _tool_result_label(name: str, content: Any) -> str:
+    """工具结果只给一句人话；原文在右侧证据栏，不在聊天里刷屏。"""
+    text = _message_text(content)
+    if name == "search_book":
+        n = text.count("- id=")
+        return f"找到 {n} 个片段" if n else "没有找到片段"
+    if name == "open_passage":
+        m = re.search(r"page=([^\s]+)", text)
+        return f"打开第 {m.group(1)} 页" if m else "打开原文"
+    if name == "save_note":
+        return "已保存笔记"
+    if name == "list_notes":
+        return "已查看笔记列表"
+    if name == "quiz_or_feynman":
+        return "已整理要点"
+    return _short_text(text, 50) or "完成"
+
+
+def stream_tutor(
     problem: str,
     *,
     doc_id: str | None = None,
     history: list[dict] | None = None,
     mode: str | None = None,
-) -> TutorRun:
-    """同步跑完一轮 Tutor；供 API 与日后评测共用。"""
+) -> Iterator[dict]:
+    """流式跑一轮 Tutor：工具步骤、来源、答案 token 边跑边出。
+
+    事件：
+    - {"type":"step","step_type":"tool_call","name":...,"args":...}
+    - {"type":"step","step_type":"tool_result","name":...,"preview":...}
+    - {"type":"sources","hits":[...]}
+    - {"type":"token","text":"..."}
+    - {"type":"replace","text":"..."}  # 流式文本与最终答案不一致时纠正
+    - {"type":"end","answer":...,"hits":...,"notes_saved":...}
+    """
     text = (problem or "").strip()
     if not text:
-        return TutorRun(answer="请先写一个问题。", hits=[], steps=[])
+        yield {
+            "type": "end",
+            "answer": "请先写一个问题。",
+            "hits": [],
+            "notes_saved": [],
+        }
+        return
 
     teach = _normalize_teach_mode(mode)
     system_prompt = _SYSTEM + (_TEACH_SUFFIX.get(teach) or "")
@@ -329,55 +387,123 @@ def run_tutor(
             messages.append(AIMessage(content=content))
     messages.append(HumanMessage(content=text))
 
-    # RunnableConfig.run_name：Smith UI 里可辨认 tutor 根 run（官方 trace-with-langchain）
-    result = graph.invoke(
-        {"messages": messages},
-        {
-            "run_name": "tutor",
-            "tags": ["tutor", teach or "qa"],
-            "metadata": {
-                "doc_id": (doc_id or "").strip(),
-                "mode": teach or "",
-            },
+    config = {
+        "run_name": "tutor",
+        "tags": ["tutor", teach or "qa"],
+        "metadata": {
+            "doc_id": (doc_id or "").strip(),
+            "mode": teach or "",
         },
-    )
-    out_msgs = result.get("messages") or []
+    }
 
-    for msg in out_msgs:
-        if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
-            for tc in msg.tool_calls or []:
-                steps.append(
-                    {
-                        "type": "tool_call",
-                        "name": tc.get("name"),
-                        "args": tc.get("args") or {},
-                    }
-                )
-        elif isinstance(msg, ToolMessage):
-            preview = _message_text(msg.content)
-            if len(preview) > 220:
-                preview = preview[:220] + "…"
-            steps.append(
-                {
-                    "type": "tool_result",
-                    "name": getattr(msg, "name", None) or "tool",
-                    "preview": preview,
-                }
-            )
+    answer_parts: list[str] = []
+    final_text = ""
+    sources_sent = False
+    # messages：token；updates：模型/tool 节点的完整消息（工具调用和执行结果）
+    for item in graph.stream(
+        {"messages": messages},
+        config,
+        stream_mode=["messages", "updates"],
+        version="v2",
+    ):
+        kind = item.get("type")
+        if kind == "updates":
+            data = item.get("data") or {}
+            if not isinstance(data, dict):
+                continue
+            for node, value in data.items():
+                if not isinstance(value, dict):
+                    continue
+                for msg in value.get("messages") or []:
+                    if isinstance(msg, AIMessage):
+                        tool_calls = getattr(msg, "tool_calls", None) or []
+                        if tool_calls:
+                            for tc in tool_calls:
+                                args = tc.get("args") or {}
+                                step = {
+                                    "type": "step",
+                                    "step_type": "tool_call",
+                                    "name": tc.get("name"),
+                                    "args": args,
+                                    "label": _tool_call_label(
+                                        tc.get("name") or "", args
+                                    ),
+                                }
+                                steps.append(step)
+                                yield step
+                        else:
+                            txt = _message_text(msg.content).strip()
+                            if txt:
+                                final_text = txt
+                    elif isinstance(msg, ToolMessage):
+                        name = getattr(msg, "name", None) or "tool"
+                        label = _tool_result_label(name, msg.content)
+                        step = {
+                            "type": "step",
+                            "step_type": "tool_result",
+                            "name": name,
+                            "preview": label,
+                            "label": label,
+                        }
+                        steps.append(step)
+                        yield step
+        elif kind == "messages":
+            token, meta = item.get("data")
+            if (meta or {}).get("langgraph_node") != "model":
+                continue
+            if getattr(token, "tool_call_chunks", None):
+                continue
+            content = _message_text(getattr(token, "content", ""))
+            if not content:
+                continue
+            if not sources_sent:
+                sources_sent = True
+                yield {"type": "sources", "hits": list(bucket)}
+            answer_parts.append(content)
+            yield {"type": "token", "text": content}
 
+    streamed = "".join(answer_parts).strip()
+    final = final_text.strip() or streamed or "Tutor 没有产出可用回答。请换个问法再试。"
+    if not sources_sent:
+        yield {"type": "sources", "hits": list(bucket)}
+    if streamed and final != streamed:
+        # 模型若仍吐了过程话，用最终那一轮纯文本纠正，避免答案被污染。
+        yield {"type": "replace", "text": final}
+    elif not streamed and final:
+        yield {"type": "token", "text": final}
+    yield {
+        "type": "end",
+        "answer": final,
+        "hits": bucket,
+        "notes_saved": saved,
+    }
+
+
+def run_tutor(
+    problem: str,
+    *,
+    doc_id: str | None = None,
+    history: list[dict] | None = None,
+    mode: str | None = None,
+) -> TutorRun:
+    """同步跑完一轮 Tutor（评测/CLI 用）；内部复用 stream_tutor。"""
     answer = ""
-    for msg in reversed(out_msgs):
-        if isinstance(msg, AIMessage) and not getattr(msg, "tool_calls", None):
-            answer = _message_text(msg.content).strip()
-            if answer:
-                break
-        if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
-            # 最后一条可能同时带 tool_calls；继续往前找纯文本
-            continue
-
-    if not answer:
-        answer = "Tutor 没有产出可用回答。请换个问法再试。"
-
-    return TutorRun(
-        answer=answer, hits=bucket, steps=steps, notes_saved=saved
-    )
+    hits: list[dict] = []
+    notes: list[dict] = []
+    steps: list[dict] = []
+    for ev in stream_tutor(
+        problem, doc_id=doc_id, history=history, mode=mode
+    ):
+        kind = ev.get("type")
+        if kind == "step":
+            item = {"type": ev.get("step_type"), "name": ev.get("name")}
+            if ev.get("step_type") == "tool_call":
+                item["args"] = ev.get("args") or {}
+            else:
+                item["preview"] = ev.get("preview") or ""
+            steps.append(item)
+        elif kind == "end":
+            answer = ev.get("answer") or ""
+            hits = ev.get("hits") or []
+            notes = ev.get("notes_saved") or []
+    return TutorRun(answer=answer, hits=hits, steps=steps, notes_saved=notes)

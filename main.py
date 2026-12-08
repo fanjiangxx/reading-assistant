@@ -1,4 +1,4 @@
-﻿"""网页入口：首页 + 流式问答。评测请用 eval/run_baseline.py。"""
+"""网页入口：首页 + 流式问答。评测请用 eval/run_baseline.py。"""
 
 from __future__ import annotations
 
@@ -27,20 +27,25 @@ from reindex import remove_document, upsert_document
 from session_store import (
     append,
     clear,
+    create_session,
     delete_session,
     get,
     list_sessions,
     rename_session,
+    session_exists,
 )
 from session_store import messages as session_messages
 from store import load_chunks
-from tutor_agent import run_tutor
+from tutor_agent import stream_tutor
 
 _ROOT = Path(__file__).resolve().parent
 # 必须在首次 LLM/Agent 调用前把 .env 灌进 os.environ（含 LANGSMITH_*）
 load_dotenv(_ROOT / ".env", override=True)
 logger = logging.getLogger(__name__)
 app = FastAPI()
+
+# 「停止」用：前端点停止时记一下，生成循环每圈看一眼，尽快收尾。
+_STOPPED: set[str] = set()
 
 
 @app.on_event("startup")
@@ -80,7 +85,7 @@ def version():
     return JSONResponse(
         {
             "multi_turn": True,
-            "has_new_session_button": "新会话" in text,
+            "has_session_tree": "book-node" in text,
             "project_root": str(_ROOT),
             "html_path": str(_HTML_PATH),
             "langsmith_tracing": langsmith_tracing_on(),
@@ -100,6 +105,27 @@ def session_clear(session_id: str = ""):
 def sessions_list_api(doc_id: str = ""):
     """某本书下的会话列表（按最近活跃排序）。"""
     return JSONResponse({"ok": True, "sessions": list_sessions(doc_id)})
+
+
+@app.post("/sessions/new")
+def sessions_new_api(doc_id: str = ""):
+    """新建一个空会话（挂在某本书下），点了立刻出现在侧栏。"""
+    sid = create_session(doc_id)
+    if not sid:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id（书名）。"},
+            status_code=400,
+        )
+    return JSONResponse({"ok": True, "session_id": sid})
+
+
+@app.post("/sessions/stop")
+def sessions_stop_api(session_id: str = ""):
+    """前端点「停止」：给生成循环一个合作式取消信号。"""
+    sid = (session_id or "").strip()
+    if sid:
+        _STOPPED.add(sid)
+    return JSONResponse({"ok": True})
 
 
 @app.get("/sessions/messages")
@@ -425,10 +451,11 @@ def ask_api(
     doc_id: str = "",
     passage: str = "",
 ):
-    """先发 event=sources，再发 event=token。session_id 非空则多轮。
+    """先发 sources / phase，再发 think / token。session_id 非空则多轮。
 
     doc_id 非空则只检索该书（与侧栏书名 / chunk.doc_id 一致）；空=全库。
     passage 非空则带上阅读区框选原文（P2）。
+    用户消息在开始时就落库：切走或刷新后仍能看到自己刚问的问题。
     """
     text = (problem or "").strip()
     sid = (session_id or "").strip()
@@ -440,9 +467,11 @@ def ask_api(
         return
 
     history = get(sid) if sid else []
-    shown_think_title = False
-    shown_answer_title = False
-    last_was_think = False
+    if sid:
+        _STOPPED.discard(sid)  # 新一轮开始，清掉上一轮可能残留的停止信号
+    saved = False
+    user_saved = False
+    error_text = "（本轮已中断）"
     answer_parts: list[str] = []
     # /ask 走 OpenAI SDK：用官方 trace 包一层根 run，LLM 由 wrap_openai 挂到其下
     ask_ctx = (
@@ -461,6 +490,9 @@ def ask_api(
         else nullcontext()
     )
     try:
+        if sid:
+            append(sid, "user", text, scope or "")
+            user_saved = True
         with ask_ctx:
             hits, stream, ask_meta = begin_ask(
                 text, history=history, doc_id=scope, passage=focus
@@ -487,30 +519,38 @@ def ask_api(
                     for hit in hits
                 ],
             )
+            yield ServerSentEvent(event="phase", data={"phase": "thinking"})
+            answer_started = False
             for hit_ok, think_piece, answer_piece in stream:
+                if sid and sid in _STOPPED:
+                    _STOPPED.discard(sid)
+                    partial = "".join(answer_parts).strip()
+                    stopped_text = (
+                        partial + "\n\n（已停止）" if partial else "（已停止）"
+                    )
+                    if sid and session_exists(sid):
+                        append(sid, "assistant", stopped_text, scope or "")
+                    saved = True
+                    yield ServerSentEvent(raw_data="stopped", event="done")
+                    return
                 if not hit_ok:
                     yield ServerSentEvent(raw_data=REFUSE_NO_HIT, event="token")
                     answer_parts.append(REFUSE_NO_HIT)
                     if sid:
-                        append(sid, "user", text, scope or "")
                         append(sid, "assistant", REFUSE_NO_HIT, scope or "")
+                        saved = True
                     yield ServerSentEvent(raw_data="refused", event="done")
                     return
                 if think_piece:
-                    if not shown_think_title:
-                        yield ServerSentEvent(raw_data="思考中:\n", event="token")
-                        shown_think_title = True
-                    yield ServerSentEvent(raw_data=think_piece, event="token")
-                    last_was_think = True
+                    yield ServerSentEvent(event="think", data=think_piece)
                 if answer_piece:
-                    if not shown_answer_title:
-                        if last_was_think:
-                            yield ServerSentEvent(raw_data="\n", event="token")
-                        yield ServerSentEvent(raw_data="回答:\n", event="token")
-                        shown_answer_title = True
+                    if not answer_started:
+                        yield ServerSentEvent(
+                            event="phase", data={"phase": "answering"}
+                        )
+                        answer_started = True
                     yield ServerSentEvent(raw_data=answer_piece, event="token")
                     answer_parts.append(answer_piece)
-                    last_was_think = False
             # 切片 5：流式收工后校验出处（/ask；Tutor 见 tutor_api）
             final_answer = "".join(answer_parts) or REFUSE_NO_HIT
             guarded, cite_report = apply_cite_guard(final_answer, hits)
@@ -520,13 +560,25 @@ def ask_api(
                     yield ServerSentEvent(raw_data=extra, event="token")
                 final_answer = guarded
             if sid:
-                append(sid, "user", text, scope or "")
                 append(sid, "assistant", final_answer, scope or "")
+                saved = True
             yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("网页问答失败")
+        error_text = "（本轮出错，请重试）"
         yield ServerSentEvent(raw_data="出错了，详见服务端日志。", event="token")
         yield ServerSentEvent(raw_data="error", event="done")
+    finally:
+        # 前端切走/刷新会断开连接：给这一轮留一条可回看的收尾，别只剩半截。
+        if sid and user_saved and not saved and session_exists(sid):
+            try:
+                partial = "".join(answer_parts).strip()
+                interrupted = (
+                    partial + "\n\n" + error_text if partial else error_text
+                )
+                append(sid, "assistant", interrupted, scope or "")
+            except Exception:  # noqa: BLE001
+                logger.exception("中断消息落库失败")
 
 
 @app.get("/notes")
@@ -577,7 +629,8 @@ def tutor_api(
     """P3–P5 Tutor：Agentic RAG + 笔记 + 可选费曼/小测。
 
     mode=feynman|quiz 时启用教学 system 后缀，并走 quiz_or_feynman 工具节点。
-    事件：step → sources → token → done。框选 passage 仍走 /ask。
+    事件：phase（thinking/answering）→ step → sources → token → done。
+    框选 passage 仍走 /ask。
     """
     text = (problem or "").strip()
     sid = (session_id or "").strip()
@@ -589,42 +642,104 @@ def tutor_api(
         return
 
     history = get(sid) if sid else []
+    if sid:
+        _STOPPED.discard(sid)
+    saved = False
+    user_saved = False
+    answer = ""
+    hits: list[dict] = []
+    notes: list[dict] = []
     try:
-        result = run_tutor(text, doc_id=scope, history=history, mode=teach)
-        for step in result.steps:
-            yield ServerSentEvent(event="step", data=step)
-        yield ServerSentEvent(
-            event="sources",
-            data=[
-                {
-                    "id": hit.get("id"),
-                    "doc_id": hit.get("doc_id"),
-                    "page": hit.get("page"),
-                    "text": hit.get("text") or "",
-                }
-                for hit in result.hits
-            ],
-        )
+        if sid:
+            append(sid, "user", text, scope or "")
+            user_saved = True
+        # 先给前端一个状态：Tutor 还在跑工具，不要白屏。
+        yield ServerSentEvent(event="phase", data={"phase": "thinking"})
+        answer_started = False
+        for ev in stream_tutor(
+            text, doc_id=scope, history=history, mode=teach
+        ):
+            if sid and sid in _STOPPED:
+                _STOPPED.discard(sid)
+                partial = (answer or "").strip()
+                stopped_text = (
+                    partial + "\n\n（已停止）" if partial else "（已停止）"
+                )
+                if session_exists(sid):
+                    append(sid, "assistant", stopped_text, scope or "")
+                saved = True
+                yield ServerSentEvent(raw_data="stopped", event="done")
+                return
+            kind = ev.get("type")
+            if kind == "step":
+                yield ServerSentEvent(
+                    event="step",
+                    data={
+                        "type": ev.get("step_type"),
+                        "name": ev.get("name"),
+                        "args": ev.get("args") or {},
+                        "preview": ev.get("preview") or "",
+                        "label": ev.get("label") or "",
+                    },
+                )
+            elif kind == "sources":
+                hits = ev.get("hits") or []
+                yield ServerSentEvent(event="sources", data=list(hits))
+            elif kind == "token":
+                if not answer_started:
+                    answer_started = True
+                    yield ServerSentEvent(
+                        event="phase", data={"phase": "answering"}
+                    )
+                piece = ev.get("text") or ""
+                answer += piece
+                yield ServerSentEvent(raw_data=piece, event="token")
+            elif kind == "replace":
+                answer = ev.get("text") or ""
+                if not answer_started:
+                    answer_started = True
+                    yield ServerSentEvent(
+                        event="phase", data={"phase": "answering"}
+                    )
+                yield ServerSentEvent(raw_data=answer, event="replace")
+            elif kind == "end":
+                answer = ev.get("answer") or answer
+                hits = ev.get("hits") or hits
+                notes = ev.get("notes_saved") or notes
         # 与 /ask 同源：Tutor 本轮工具命中当作允许出处
-        answer, cite_report = apply_cite_guard(
-            result.answer or "", result.hits
-        )
+        guarded, cite_report = apply_cite_guard(answer or "", hits)
         if not cite_report.get("ok"):
             logger.info(
                 "tutor cite_guard unknown=%s",
                 cite_report.get("unknown_cites") or [],
             )
-        yield ServerSentEvent(raw_data="回答:\n" + answer, event="token")
-        if result.notes_saved:
-            yield ServerSentEvent(event="notes", data=result.notes_saved)
+        if guarded != answer:
+            extra = guarded[len(answer) :]
+            if extra:
+                yield ServerSentEvent(raw_data=extra, event="token")
+            answer = guarded
+        if notes:
+            yield ServerSentEvent(event="notes", data=notes)
         if sid:
-            append(sid, "user", text, scope or "")
             append(sid, "assistant", answer, scope or "")
+            saved = True
         yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("Tutor 问答失败")
         yield ServerSentEvent(raw_data="Tutor 出错了，详见服务端日志。", event="token")
         yield ServerSentEvent(raw_data="error", event="done")
+    finally:
+        if sid and user_saved and not saved and session_exists(sid):
+            try:
+                partial = (answer or "").strip()
+                interrupted = (
+                    partial + "\n\n（本轮已中断）"
+                    if partial
+                    else "（本轮已中断）"
+                )
+                append(sid, "assistant", interrupted, scope or "")
+            except Exception:  # noqa: BLE001
+                logger.exception("Tutor 中断消息落库失败")
 
 
 if __name__ == "__main__":
