@@ -20,10 +20,12 @@
 - 评测：`eval/run_baseline.py`（问答，汇总 refuse / cite_ok）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf/rrf_rerank 金标页召回对比）
 - **Badcase 册（5g）：** [`eval/badcases.md`](eval/badcases.md) — 检索/切块/生成等失败案例（症状 / 根因 / 状态 / 复现），面试可讲 2～3 条
 - 表格窄路径：对成本构成表若干行（原材料 / 人工工资 / 折旧 / 能源）的同比或金额问法，从 PDF 抽数后计算或直接回报
+- **压测（P3）：** `loadtest/` 下 Locust 场景压「登录态 + 书库 + 会话列表」读路径，不把外部 LLM 算进 QPS；30 并发实测约 **403 req/s、P95 150ms**（本机 compose，详见 `loadtest/README.md`）
 
 ## Stack
 
-Python 3.13+ · FastAPI · LangChain · Chroma · PyMuPDF · MCP（FastMCP）· OpenAI-compatible LLM API（默认 DeepSeek）
+Python 3.13+ · FastAPI · LangChain · Chroma · PyMuPDF · MySQL/Redis · MCP（FastMCP）· OpenAI-compatible LLM API（默认 DeepSeek）  
+压测另装：Locust（只在本机 `.venv`，不进 API 镜像）；MySQL 连接池用 DBUtils。
 
 ## Requirements
 
@@ -75,6 +77,8 @@ HF_ENDPOINT=https://hf-mirror.com
 FINRAG_REBUILD_INDEX=1
 FINRAG_RETRIEVE_MODE=rrf
 FINRAG_RRF_K=60
+FINRAG_LIBRARY_TTL=15
+FINRAG_DB_POOL_MAX=20
 FINRAG_RERANK=0
 # FINRAG_RERANK=1
 # FINRAG_RERANK_MODEL=cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
@@ -191,6 +195,7 @@ Compose 现在是 **api + worker + mysql + redis** 四件套（N3/P1）：
 - 会话正文在 MySQL；Redis 缓存整段会话（默认 TTL 300 秒），**消息一写就删缓存**，缓存丢了回 MySQL，不影响正确性。
 - `/ask` 与 `/tutor` 共用每用户 **12 次/分钟**（N3 是每 IP；N4 登录后按 `user:{id}`；`FINRAG_RATE_PER_MIN` / `FINRAG_RATE_WINDOW`）；被挡住时前端提示、本轮不落库也不调模型。
 - `GET /version` 能看 `redis.backend=redis`、`rate_limit` 配置、缓存命中统计和 `auth` 状态；Redis 挂了会自动退回 MySQL + 放行，问答不中断。
+- MySQL 连接走进程内连接池（DBUtils），不再每请求握手；`/library` 有 15 秒 Redis 短缓存，上传/删除会失效。压测见下节。
 
 ### 认证（N4）
 
@@ -207,6 +212,18 @@ Compose 现在是 **api + worker + mysql + redis** 四件套（N3/P1）：
 - worker 用 `BLMOVE` + `processing` 列表：成功 ack，崩溃重启时 `recover` 未确认任务；单 worker。
 - Redis 不可用时 API 退回同步索引（`mode=sync-fallback`），上传不丢，但页面会重新变慢。
 - 任务状态 TTL 默认 24h（`FINRAG_JOB_TTL`）；`documents` 在 worker 成功时登记。
+
+### 压测（P3）
+
+只压页面读路径（登录态 / 书库 / 会话列表），不把 `/ask` 的外部 LLM 耗时算进 QPS：
+
+```powershell
+uv pip install -r loadtest/requirements.txt
+.\loadtest\run.ps1 -Users 30 -SpawnRate 5 -Seconds 40 -Tag my_run
+```
+
+2026-12-08 本机结果：30 并发 **403 req/s、P95 150ms、0 失败**；基线（无连接池/无书库缓存）24.5 req/s、P95 1700ms。CSV 在 `loadtest/results/`，方法、边界和排障见 [`loadtest/README.md`](loadtest/README.md)。  
+注意：这是单 API 容器、单 uvicorn 进程的本地数字，不是生产集群承诺；`wait_time=0` 测的是服务上限。
 
 面试前完整勾选清单（Docker + LangSmith + 口述三路径）：[`eval/demo_acceptance_B.md`](eval/demo_acceptance_B.md)。
 
@@ -261,18 +278,20 @@ python table_yoy_demo.py 人工工资
 | `reindex.py` | `upsert_document` 增量上传；`rebuild_all` 强制全量 |
 | `observability.py` | LangSmith tracing 开关与启动日志 |
 | `cache.py` | Redis JSON 缓存 + 统计；连不上自动降级（N3） |
+| `db.py` | MySQL 连接池 + 建表/降级（P3 起不再每请求新建连接） |
 | `rate_limit.py` | Redis 滑动窗口限流（limits 官方库，N3） |
 | `auth.py` | JWT 登录、Argon2 密码哈希、Cookie/Bearer 校验（N4） |
 | `job_queue.py` / `worker.py` | Redis 上传队列、任务状态、独立索引 worker（P1） |
 | `session_store.py` | 会话消息落 MySQL + Redis 缓存失效（N2/N3） |
 | `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |
+| `loadtest/` | P3 Locust 场景、运行脚本、CSV 结果与边界说明 |
 | `eval/` | 题集、runner、历史跑次；[`badcases.md`](eval/badcases.md) 失败案例册 |
 | `Dockerfile` / `docker-compose.yml` | 容器启动（api + worker + mysql + redis） |
 
 ## Limitations
 
-当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
 
 ## License
 

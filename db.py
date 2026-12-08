@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,16 @@ _DDL = (
 
 _cached: bool | None = None
 _reason = ""
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _pool_max() -> int:
+    """连接池上限；30 个并发浏览用户已够用，MySQL 默认 151 连接。"""
+    try:
+        return max(2, int(os.getenv("FINRAG_DB_POOL_MAX", "20") or "20"))
+    except ValueError:
+        return 20
 
 
 def mode() -> str:
@@ -152,17 +163,43 @@ def ensure() -> bool:
 
 @contextmanager
 def cursor():
-    """yield 一个 cursor；数据库不可用时 yield None（调用方走降级分支）。"""
+    """yield 一个 cursor；数据库不可用时 yield None（调用方走降级分支）。
+
+    P3 压测发现：每次 query 都 `pymysql.connect()` 约 20–60ms（Docker 网络 +
+    认证），30 个浏览用户就能把 P95 拖到 1.7s。这里改为 DBUtils 的线程安全
+    连接池：借出/归还，不再每请求握手。
+    """
+    global _pool
     if not ensure():
         yield None
         return
-    import pymysql
+    try:
+        if _pool is None:
+            with _pool_lock:
+                if _pool is None:
+                    import pymysql
+                    from dbutils.pooled_db import PooledDB
 
-    conn = pymysql.connect(database=_dbname(), **_cfg())
+                    _pool = PooledDB(
+                        creator=pymysql,
+                        maxconnections=_pool_max(),
+                        mincached=2,
+                        maxcached=10,
+                        blocking=True,
+                        ping=1,
+                        database=_dbname(),
+                        **_cfg(),
+                    )
+        conn = _pool.connection()
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("取数据库连接失败，本轮降级：%s", exc)
+        yield None
+        return
     try:
         with conn.cursor() as cur:
             yield cur
     finally:
+        # PooledDB 的 close() 是归还池子，不是断开 TCP。
         conn.close()
 
 

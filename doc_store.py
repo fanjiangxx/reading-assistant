@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import cache
 from db import cursor
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,8 @@ def record(
     name = (doc_id or "").strip()
     if not name:
         return False
+    # 书库列表短缓存必须跟着元数据走，否则上传/重建后看到旧书单。
+    cache.delete(cache.LIBRARY_KEY)
     with cursor() as cur:
         if cur is None:
             return False
@@ -80,6 +83,7 @@ def delete(doc_id: str) -> bool:
     name = (doc_id or "").strip()
     if not name:
         return False
+    cache.delete(cache.LIBRARY_KEY)
     with cursor() as cur:
         if cur is None:
             return False

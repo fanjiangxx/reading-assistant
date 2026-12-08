@@ -10,6 +10,7 @@ __pycache__
 .env
 chroma_db
 eval/chroma_db
+loadtest/
 *.log
 data/*.pdf
 临时.py

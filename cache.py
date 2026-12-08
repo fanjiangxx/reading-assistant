@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 # 连接失败后 30 秒内不再重试，避免每个请求都卡在 connect timeout 上。
 _RETRY_SECONDS = 30
 
+# P3：书库列表短缓存。写 documents / 上传 / 删除时统一删这个 key。
+LIBRARY_KEY = "finrag:lib:v1"
+
 _cached: bool | None = None
 _reason = ""
 _client = None
@@ -45,6 +48,14 @@ def _url() -> str:
 def url() -> str:
     """给 rate_limit 复用同一个地址。"""
     return _url()
+
+
+def library_ttl() -> int:
+    """书库列表缓存秒数；默认 15 秒，上传/删除会主动删 key，不靠 TTL 兜底。"""
+    try:
+        return max(1, int(os.getenv("FINRAG_LIBRARY_TTL", "15") or "15"))
+    except ValueError:
+        return 15
 
 
 def safe_url() -> str:
@@ -179,7 +190,17 @@ def status() -> dict:
         try:
             out["keys"] = int(conn.dbsize())
             out["server"] = str(conn.info("server").get("redis_version") or "")
-            out["stats"] = stats(("sess_hit", "sess_miss", "sess_set", "sess_del"))
+            out["stats"] = stats(
+                (
+                    "sess_hit",
+                    "sess_miss",
+                    "sess_set",
+                    "sess_del",
+                    "lib_hit",
+                    "lib_miss",
+                    "lib_set",
+                )
+            )
         except Exception:  # noqa: BLE001
             logger.debug("Redis status 读取失败", exc_info=True)
     return out

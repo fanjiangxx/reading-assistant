@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir --upgrade pip \
     # Keep in sync with pyproject.toml runtime deps (API image; mcp CLI not required here).
     && pip install --no-cache-dir \
         "beautifulsoup4>=4.12.0" \
+        "dbutils>=3.1" \
         "ebooklib>=0.18" \
         "fastapi[standard]>=0.142.2" \
         "langchain>=1.0" \

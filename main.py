@@ -257,6 +257,11 @@ def sessions_delete_api(session_id: str = ""):
 @app.get("/library")
 def library():
     """侧栏书库：优先读 MySQL 元数据；库里没有的现场回填；无库时纯扫描。"""
+    cached = cache.get_json(cache.LIBRARY_KEY)
+    if isinstance(cached, dict) and cached.get("ok"):
+        cache.bump("lib_hit")
+        return JSONResponse(cached, headers={"X-Cache": "HIT"})
+    cache.bump("lib_miss")
     data_root = _ROOT / "data"
     meta = doc_store.rows()
     try:
@@ -290,7 +295,10 @@ def library():
                 "updated_at": row.get("updated_at", ""),
             }
         )
-    return JSONResponse({"ok": True, "books": books})
+    payload = {"ok": True, "books": books}
+    if cache.set_json(cache.LIBRARY_KEY, payload, cache.library_ttl()):
+        cache.bump("lib_set")
+    return JSONResponse(payload, headers={"X-Cache": "MISS"})
 
 
 def _library_delete_impl(doc_id: str) -> JSONResponse:

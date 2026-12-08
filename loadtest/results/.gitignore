@@ -1,0 +1,4 @@
+# 压测产物：保留 stats/failures 作为证据；HTML 与逐秒历史太大，不提交。
+*.html
+*_stats_history.csv
+*.log
