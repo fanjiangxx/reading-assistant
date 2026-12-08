@@ -283,6 +283,15 @@ docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard
 
 当前结果：首轮 15/20（5 条是「书中没有…」被拒答 gate 误伤），修 gate 后 **20/20**、`judge_errors=0`。方法对比见 vault `项目/FinRAG/评测方法对比.md`；边界：judge 未做人工一致率校准，20 题仍小。
 
+多轮/歧义集（T3）：`eval/tutor_multiturn_questions.json` 9 题带 history（追问/指代/跨书/拒答），用同一个 runner：
+
+```powershell
+docker compose cp eval/tutor_multiturn_questions.json api:/app/eval/
+docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard.py --questions tutor_multiturn_questions.json
+```
+
+当前 9/9，仍是 ceiling；下一步是难度校准（弱配置/噪声/反事实/人工抽检），不是继续加同类型题。
+
 ### Table path smoke test
 
 对点名上述成本行、且含「同比 / 增长」或「成本 / 金额 / 多少」的问句，`pipeline` 会走 `table_calc`：同比题用两年金额计算增长率；金额题返回表内 2025 年数值（单位：千元）。该路由为演示范围，不是通用表格引擎。
@@ -326,7 +335,7 @@ python table_yoy_demo.py 人工工资
 
 ## Limitations
 
-当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；judge 尚未做人工一致率校准。正式问答分仍 **30/34**。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；多轮/歧义 9/9 仍是 ceiling；judge 尚未做人工一致率校准。下一步难度校准，不是继续加题。正式问答分仍 **30/34**。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
 
 ## License
 

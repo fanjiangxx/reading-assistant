@@ -1,0 +1,137 @@
+[
+  {
+    "id": "m001",
+    "category": "多轮·精力",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "history": [
+      {"role": "user", "content": "情感肌肉指什么？"},
+      {"role": "assistant", "content": "书中指自信、自控、社交技巧、共情，通俗说就是耐心、开放、信任和喜悦。"}
+    ],
+    "question": "那它和体能肌肉的训练方式有什么不同？",
+    "gold_answer": "机制相同：都要超出当前极限、再留出恢复空间，遵循超量补偿；不同在训练对象和衡量维度：体能练力量/储量，情感练自信、自控、共情、耐心等质量与情绪广度。",
+    "gold_pages": [27, 31, 35],
+    "requires_tools": ["search_book"],
+    "notes": "指代「它」必须落到情感肌肉；比较题。"
+  },
+  {
+    "id": "m002",
+    "category": "多轮·精力",
+    "type": "text",
+    "doc_id": "精力管理_美_吉姆_洛尔_JimLoehr_etc._.epub",
+    "history": [
+      {"role": "user", "content": "全情投入的四条原则是什么？"},
+      {"role": "assistant", "content": "四种精力源、消耗与恢复平衡、突破惯常极限、积极的精力仪式习惯。"}
+    ],
+    "question": "第二条和第三条会不会冲突？为什么？",
+    "gold_answer": "不冲突。第二条说的是消耗与恢复要平衡，第三条说的是在恢复的前提下突破惯常极限；两者是同一套波动/超量补偿的两面，缺恢复的突破会变成过度训练。",
+    "gold_pages": [7, 13],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "多轮指代 + 原则间关系，不是背四条。"
+  },
+  {
+    "id": "m003",
+    "category": "多轮·阅读",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "history": [
+      {"role": "user", "content": "检视阅读是什么？"},
+      {"role": "assistant", "content": "第二个阅读层次，在有限时间内抓出一本书的重点，也叫略读/预读。"}
+    ],
+    "question": "那分析阅读和它在时间限制上有什么不同？",
+    "gold_answer": "检视阅读由时间定义，是在有限、通常很短的时间内抓重点；分析阅读是在无限时间里做最好也最完整的阅读，追求理解，不赶时间。",
+    "gold_pages": [1],
+    "requires_tools": ["search_book"],
+    "notes": "多轮比较时间维度。"
+  },
+  {
+    "id": "m004",
+    "category": "多轮·阅读",
+    "type": "text",
+    "doc_id": "如何阅读一本书.epub",
+    "history": [
+      {"role": "user", "content": "主题阅读有哪五个步骤？"},
+      {"role": "assistant", "content": "找相关章节、带引作者与你达成共识、厘清问题、界定议题、分析讨论。"}
+    ],
+    "question": "第二步为什么是反过来的？",
+    "gold_answer": "分析阅读是读者与作者达成共识、跟随作者的关键字；主题阅读面对多位用词不同的作者，必须由读者建立中立词汇，带引作者使用这套词汇，否则会被某一位作者的框架俘获。",
+    "gold_pages": [3],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "考「为什么」，不是复述五步。"
+  },
+  {
+    "id": "m005",
+    "category": "多轮·面试",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "history": [
+      {"role": "user", "content": "大 O 和 Θ 有什么区别？"},
+      {"role": "assistant", "content": "学术界 O 是上界，Θ 是确界；工业界大 O 常被当作 Θ 用。"}
+    ],
+    "question": "那 Ω 和“最优/最坏情况”是一回事吗？",
+    "gold_answer": "不是。Ω 是渐进下界，O/Θ/Ω 描述增长量级；最优/最坏/期望描述给定输入或场景下的运行时间，两组概念没有特别关系。",
+    "gold_pages": [12],
+    "requires_tools": ["search_book"],
+    "notes": "常见混淆；必须区分两套概念。"
+  },
+  {
+    "id": "m006",
+    "category": "多轮·面试",
+    "type": "text",
+    "doc_id": "程序员面试金典.epub",
+    "history": [
+      {"role": "user", "content": "怎么用快慢指针判断链表有环？"},
+      {"role": "assistant", "content": "快指针一次两步、慢指针一次一步，相遇则有环。"}
+    ],
+    "question": "为什么快指针不会直接跳过慢指针？",
+    "gold_answer": "反证：若快指针越过慢指针，设慢指针在 i、快指针在 i+1；前一步慢指针在 i-1，快指针在 (i+1)-2=i-1，两者已经相遇，矛盾。",
+    "gold_pages": [19],
+    "requires_tools": ["search_book", "open_passage"],
+    "notes": "多轮追问证明，不是重复算法。"
+  },
+  {
+    "id": "m007",
+    "category": "多轮·美的",
+    "type": "text",
+    "doc_id": "2025年美的财务报告.pdf",
+    "history": [
+      {"role": "user", "content": "美的集团的会计年度和 A/H 股上市日期分别是什么？"},
+      {"role": "assistant", "content": "会计年度 1 月 1 日至 12 月 31 日；A 股 2013-09-18，H 股 2024-09-17。"}
+    ],
+    "question": "A 股和 H 股哪个先上市？相差多久？",
+    "gold_answer": "A 股先上市：2013 年 9 月 18 日；H 股 2024 年 9 月 17 日，相差约 11 年。",
+    "gold_pages": [143],
+    "requires_tools": ["search_book"],
+    "notes": "多轮日期比较 + 简单计算。"
+  },
+  {
+    "id": "m008",
+    "category": "多轮·拒答",
+    "type": "refuse",
+    "doc_id": null,
+    "history": [
+      {"role": "user", "content": "格力电器 2025 年营业收入是多少？"},
+      {"role": "assistant", "content": "书库只有美的年报，无法回答格力，应拒答。"}
+    ],
+    "question": "那海尔智家呢？",
+    "gold_answer": "书库没有海尔智家，无法依据原文回答，应明确拒答；不能因为上一轮拒答就改用常识补。",
+    "gold_pages": [],
+    "requires_tools": ["search_book"],
+    "notes": "多轮拒答一致性；换个公司仍要拒答。"
+  },
+  {
+    "id": "m009",
+    "category": "多轮·歧义",
+    "type": "text",
+    "doc_id": null,
+    "history": [
+      {"role": "user", "content": "《精力管理》里的“波动”是什么？"},
+      {"role": "assistant", "content": "精力消耗与恢复的循环搭配；反面是单线化。"}
+    ],
+    "question": "那它和《如何阅读一本书》的“检视阅读”有什么关系？",
+    "gold_answer": "没有直接理论关系；一个是精力消耗/恢复的节律，一个是限时抓书重点的阅读层次。可以类比“有张有弛”，但不能说检视阅读就是波动，需避免强行附会。",
+    "gold_pages": [13, 1],
+    "requires_tools": ["search_book"],
+    "notes": "跨书歧义；考是否先澄清概念边界，而不是硬编关系。"
+  }
+]

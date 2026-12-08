@@ -1,0 +1,42 @@
+{
+  "total": 9,
+  "verdicts": {
+    "pass": 9,
+    "review": 0,
+    "fail": 0
+  },
+  "by_category": {
+    "多轮·精力": {
+      "pass": 2,
+      "review": 0,
+      "fail": 0
+    },
+    "多轮·阅读": {
+      "pass": 2,
+      "review": 0,
+      "fail": 0
+    },
+    "多轮·面试": {
+      "pass": 2,
+      "review": 0,
+      "fail": 0
+    },
+    "多轮·美的": {
+      "pass": 1,
+      "review": 0,
+      "fail": 0
+    },
+    "多轮·拒答": {
+      "pass": 1,
+      "review": 0,
+      "fail": 0
+    },
+    "多轮·歧义": {
+      "pass": 1,
+      "review": 0,
+      "fail": 0
+    }
+  },
+  "judge_errors": 0,
+  "jsonl": "/app/eval/runs/tutor_hard_20261208_080122.jsonl"
+}

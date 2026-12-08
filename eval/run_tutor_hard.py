@@ -98,6 +98,7 @@ def _judge(
     answer: str,
     gold_answer: str,
     hits: list[dict],
+    history: list[dict] | None = None,
 ) -> dict:
     """让另一个模型只看语义：correct / faithful / complete + reason。
 
@@ -110,6 +111,16 @@ def _judge(
     if not api_key or not base_url:
         return {"error": "缺少 DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL"}
 
+    history_text = ""
+    if history:
+        lines = []
+        for turn in history[-6:]:
+            role = "用户" if (turn.get("role") or "") == "user" else "助手"
+            content = (turn.get("content") or "").strip()
+            if content:
+                lines.append(f"{role}：{content}")
+        if lines:
+            history_text = "对话历史：\n" + "\n".join(lines) + "\n\n"
     evidence = "\n".join(
         f"[{h.get('id')} p.{h.get('page')}] {(h.get('text') or '')[:320]}"
         for h in hits[:6]
@@ -125,6 +136,7 @@ def _judge(
         "若答案明确拒答且问题本身超出书库，correct=1；若问题可答却拒答，correct=0。"
     )
     user = (
+        f"{history_text}"
         f"问题：{question}\n\n"
         f"参考答案：{gold_answer}\n\n"
         f"证据：\n{evidence or '(无)'}\n\n"
@@ -195,9 +207,14 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0, help="最多跑几题")
     parser.add_argument("--no-judge", action="store_true", help="不调 LLM judge")
     parser.add_argument("--no-embed", action="store_true", help="不算 embedding 相似度")
+    parser.add_argument(
+        "--questions",
+        default="tutor_hard_questions.json",
+        help="题集文件名（相对 eval/，默认 tutor_hard_questions.json）",
+    )
     args = parser.parse_args()
 
-    qpath = Path(__file__).with_name("tutor_hard_questions.json")
+    qpath = Path(__file__).with_name(args.questions)
     items = json.loads(qpath.read_text(encoding="utf-8"))
     want_ids = {x.strip() for x in args.ids.split(",") if x.strip()}
     if want_ids:
@@ -232,7 +249,11 @@ def main() -> None:
             _safe_print(f"{item['id']} [{item['category']}] {item['category']}")
             _safe_print(item["question"])
             try:
-                run = run_tutor(item["question"], doc_id=item.get("doc_id"))
+                run = run_tutor(
+                    item["question"],
+                    doc_id=item.get("doc_id"),
+                    history=item.get("history") or None,
+                )
                 answer = run.answer or ""
                 hits = run.hits or []
                 steps = run.steps or []
@@ -276,6 +297,7 @@ def main() -> None:
                     answer,
                     item.get("gold_answer") or "",
                     hits,
+                    history=item.get("history") or None,
                 )
                 if "error" in judge:
                     judge_errors += 1
@@ -312,6 +334,7 @@ def main() -> None:
                         "type": item["type"],
                         "doc_id": item.get("doc_id"),
                         "question": item["question"],
+                        "history": item.get("history") or [],
                         "gold_answer": item.get("gold_answer"),
                         "gold_pages": gold_pages,
                         "required_tools": required,
