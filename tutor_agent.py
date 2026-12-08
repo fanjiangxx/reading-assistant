@@ -136,6 +136,16 @@ def _format_hits(hits: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _search_k() -> int:
+    """search_book 的 top-k；默认 5，可用 FINRAG_TUTOR_SEARCH_K 覆盖（难度校准用）。"""
+    raw = (os.environ.get("FINRAG_TUTOR_SEARCH_K") or "5").strip()
+    try:
+        k = int(raw)
+    except ValueError:
+        k = 5
+    return max(1, min(10, k))
+
+
 def _remember_hits(bucket: list[dict], hits: list[dict]) -> None:
     for h in hits:
         if not any(x.get("id") == h.get("id") for x in bucket):
@@ -159,7 +169,7 @@ def _make_tools(doc_id: str | None, bucket: list[dict], saved: list[dict]):
         if not q:
             return "query 不能为空。"
         with _RETRIEVE_LOCK:
-            hits = retrieve(q, k=5, doc_id=scope)
+            hits = retrieve(q, k=_search_k(), doc_id=scope)
         _remember_hits(bucket, hits)
         return _format_hits(hits)
 

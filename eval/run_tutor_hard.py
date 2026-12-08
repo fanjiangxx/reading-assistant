@@ -231,9 +231,22 @@ def main() -> None:
         default="",
         help="覆盖 FINRAG_RETRIEVE_MODE：rrf|vector|bm25（难度校准用）",
     )
+    parser.add_argument(
+        "--k",
+        type=int,
+        default=0,
+        help="覆盖 search_book 的 top-k（难度校准用；0=默认 5）",
+    )
+    parser.add_argument(
+        "--tag",
+        default="",
+        help="文件名后缀，便于区分难度校准配置，如 bm25_k5",
+    )
     args = parser.parse_args()
     if args.mode:
         os.environ["FINRAG_RETRIEVE_MODE"] = args.mode
+    if args.k and args.k > 0:
+        os.environ["FINRAG_TUTOR_SEARCH_K"] = str(args.k)
 
     qpath = Path(__file__).with_name(args.questions)
     items = json.loads(qpath.read_text(encoding="utf-8"))
@@ -257,12 +270,19 @@ def main() -> None:
     runs_dir = Path(__file__).with_name("runs")
     runs_dir.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    jsonl_path = runs_dir / f"tutor_hard_{stamp}.jsonl"
-    summary_path = runs_dir / f"tutor_hard_{stamp}_summary.json"
+    profile = (
+        (os.environ.get("FINRAG_RETRIEVE_MODE") or "rrf").strip().lower()
+        + "_k"
+        + (os.environ.get("FINRAG_TUTOR_SEARCH_K") or "5").strip()
+    )
+    suffix = f"_{args.tag}" if args.tag else ""
+    jsonl_path = runs_dir / f"tutor_hard_{stamp}{suffix}.jsonl"
+    summary_path = runs_dir / f"tutor_hard_{stamp}{suffix}_summary.json"
 
     counts = {"pass": 0, "review": 0, "fail": 0}
     by_category: dict[str, dict[str, int]] = {}
     judge_errors = 0
+    results: list[dict] = []
 
     with jsonl_path.open("w", encoding="utf-8") as out:
         for item in items:
@@ -352,6 +372,7 @@ def main() -> None:
                 json.dumps(
                     {
                         "id": item["id"],
+                        "profile": profile,
                         "category": item["category"],
                         "type": item["type"],
                         "doc_id": item.get("doc_id"),
@@ -386,12 +407,27 @@ def main() -> None:
                 + "\n"
             )
             out.flush()
+            results.append(
+                {
+                    "id": item["id"],
+                    "category": item["category"],
+                    "type": item["type"],
+                    "verdict": verdict,
+                    "gate_ok": gate_ok,
+                    "tool_ok": tool_ok,
+                    "evidence_ok": evidence_ok,
+                    "claim": round(claim, 3),
+                    "sim": None if sim is None else round(sim, 3),
+                }
+            )
 
     summary = {
         "total": len(items),
+        "profile": profile,
         "verdicts": counts,
         "by_category": by_category,
         "judge_errors": judge_errors,
+        "results": results,
         "jsonl": str(jsonl_path),
     }
     summary_path.write_text(

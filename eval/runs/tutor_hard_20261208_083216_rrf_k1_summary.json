@@ -1,0 +1,260 @@
+{
+  "total": 20,
+  "profile": "rrf_k1",
+  "verdicts": {
+    "pass": 20,
+    "review": 0,
+    "fail": 0
+  },
+  "by_category": {
+    "精力管理": {
+      "pass": 5,
+      "review": 0,
+      "fail": 0
+    },
+    "阅读方法": {
+      "pass": 5,
+      "review": 0,
+      "fail": 0
+    },
+    "面试准备": {
+      "pass": 4,
+      "review": 0,
+      "fail": 0
+    },
+    "美的财报": {
+      "pass": 4,
+      "review": 0,
+      "fail": 0
+    },
+    "拒答": {
+      "pass": 2,
+      "review": 0,
+      "fail": 0
+    }
+  },
+  "judge_errors": 0,
+  "results": [
+    {
+      "id": "h001",
+      "category": "精力管理",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.547,
+      "sim": 0.595
+    },
+    {
+      "id": "h002",
+      "category": "精力管理",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.685,
+      "sim": 0.602
+    },
+    {
+      "id": "h003",
+      "category": "精力管理",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.54,
+      "sim": 0.742
+    },
+    {
+      "id": "h004",
+      "category": "精力管理",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.607,
+      "sim": 0.798
+    },
+    {
+      "id": "h005",
+      "category": "精力管理",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.576,
+      "sim": 0.719
+    },
+    {
+      "id": "h006",
+      "category": "阅读方法",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.644,
+      "sim": 0.805
+    },
+    {
+      "id": "h007",
+      "category": "阅读方法",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.362,
+      "sim": 0.77
+    },
+    {
+      "id": "h008",
+      "category": "阅读方法",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.82,
+      "sim": 0.783
+    },
+    {
+      "id": "h009",
+      "category": "阅读方法",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.653,
+      "sim": 0.7
+    },
+    {
+      "id": "h010",
+      "category": "阅读方法",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.305,
+      "sim": 0.69
+    },
+    {
+      "id": "h011",
+      "category": "面试准备",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.58,
+      "sim": 0.765
+    },
+    {
+      "id": "h012",
+      "category": "面试准备",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.543,
+      "sim": 0.62
+    },
+    {
+      "id": "h013",
+      "category": "面试准备",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.625,
+      "sim": 0.674
+    },
+    {
+      "id": "h014",
+      "category": "面试准备",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.769,
+      "sim": 0.665
+    },
+    {
+      "id": "h015",
+      "category": "美的财报",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.42,
+      "sim": 0.698
+    },
+    {
+      "id": "h016",
+      "category": "美的财报",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.957,
+      "sim": 0.813
+    },
+    {
+      "id": "h017",
+      "category": "美的财报",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.809,
+      "sim": 0.574
+    },
+    {
+      "id": "h018",
+      "category": "美的财报",
+      "type": "text",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "sim": 0.528
+    },
+    {
+      "id": "h019",
+      "category": "拒答",
+      "type": "refuse",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.0,
+      "sim": 0.463
+    },
+    {
+      "id": "h020",
+      "category": "拒答",
+      "type": "refuse",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 0.0,
+      "sim": 0.414
+    }
+  ],
+  "jsonl": "/app/eval/runs/tutor_hard_20261208_083216_rrf_k1.jsonl"
+}

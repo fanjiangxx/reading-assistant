@@ -292,13 +292,17 @@ docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard
 
 当前 9/9，仍是 ceiling；下一步是难度校准（弱配置/噪声/反事实/人工抽检），不是继续加同类型题。
 
-难度校准 pilot（T4）：
+难度校准（T4）：用 `--mode` 和 `--k` 换检索配置，`--tag` 区分产物，`eval/calibrate_t4.py` 合成题×配置矩阵：
 
 ```powershell
-docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard.py --mode vector --ids h001,h002,h003,h006,h008,h012,h015,h017
+docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard.py --tag rrf_k5
+docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard.py --mode vector --tag vector_fixed
+docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard.py --mode bm25 --tag bm25_k5
+docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard.py --k 1 --tag rrf_k1
+docker compose exec -T api python eval/calibrate_t4.py --tags rrf_k5,vector_fixed,bm25_k5,rrf_k1
 ```
 
-同一组 8 题：hybrid 8/8，vector-only **3/8（37.5%）**，说明这组题对检索配置有区分度；但样本小，失败里也混着 gate，下一步补 bm25/top-k/噪声/人工。
+结果：`rrf` 20/20、`bm25` 20/20、`k=1` 20/20，`vector` 修索引前 11/20、修后 **18/20**。**没有任何配置落在 0.2–0.8**，所以这 20 题仍是覆盖/回归集，不是难度基准；top-k 也不是难度旋钮（k=1 时 agent 把平均检索次数从 8.6 加到 13）。修索引的细节见 vault `切片7i-T4难度校准`；边界：剩 h002/h017 两条真召回失败，下一步做中文 embedding A/B。矩阵：[t4_matrix.md](eval/runs/t4_matrix.md)、[t4_matrix_full.md](eval/runs/t4_matrix_full.md)。
 
 ### Table path smoke test
 
@@ -338,7 +342,7 @@ python table_yoy_demo.py 人工工资
 | `tutor_agent.py` | Tutor Agent（create_agent + 书库/笔记/费曼工具） |
 | `main.py` / `static/` | Web 入口与前端 |
 | `loadtest/` | P3 Locust 场景、运行脚本、CSV 结果与边界说明 |
-| `eval/` | 题集、runner、历史跑次；[`badcases.md`](eval/badcases.md) 失败案例册；Tutor 基础 20 题见 `eval/run_tutor_eval.py`，难题 20 题+融合评测见 `eval/run_tutor_hard.py` |
+| `eval/` | 题集、runner、历史跑次；[`badcases.md`](eval/badcases.md) 失败案例册；Tutor 基础 20 题见 `eval/run_tutor_eval.py`，难题 20 题+融合评测见 `eval/run_tutor_hard.py`，难度矩阵见 `eval/calibrate_t4.py` |
 | `Dockerfile` / `docker-compose.yml` | 容器启动（api + worker + mysql + redis） |
 
 ## Limitations

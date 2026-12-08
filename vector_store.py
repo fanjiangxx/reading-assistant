@@ -55,11 +55,6 @@ def wipe_persist_dir() -> None:
         logger.warning("已清除损坏的 chroma_db：%s", _PERSIST_DIR)
 
 
-def _indexed_count() -> int:
-    # 公开 get；ids 总会返回。不要用 vector_store._collection（私有）。
-    return len(_get_store().get(include=[])["ids"])
-
-
 def delete_doc_chunks(doc_id: str) -> int:
     """按 doc_id 删除向量库中该书的切块；返回删除条数。用于增量 upsert 前清旧版。"""
     did = (doc_id or "").strip()
@@ -98,7 +93,14 @@ def add_chunks(chunks: list[dict]) -> int:
 
 
 def ensure_indexed(chunks: list[dict], rebuild: bool | None = None) -> None:
-    """库空则写入；FINRAG_REBUILD_INDEX=1 或 rebuild=True 时先清空再写。"""
+    """保证向量库与当前 chunks 一致：缺的补、多的删；rebuild 时清空重写。
+
+    旧实现只在“库空”时写入，之后新增的书永远不会进向量库：
+    BM25 能搜到，dense 搜不到，RRF 把问题掩盖成“偶尔答不好”。
+    T4 的 vector-only 评测就是被这个缺口带偏的（精力管理/面试金典整本缺失）。
+    """
+    if not chunks:
+        return
     store = _get_store()
     if rebuild is None:
         rebuild = (os.environ.get("FINRAG_REBUILD_INDEX") or "").strip().lower() in (
@@ -109,9 +111,19 @@ def ensure_indexed(chunks: list[dict], rebuild: bool | None = None) -> None:
         )
     if rebuild:
         store.reset_collection()
-    elif _indexed_count() > 0:
+        add_chunks(chunks)
         return
-    add_chunks(chunks)
+
+    existing = set(store.get(include=[])["ids"])
+    incoming = {c["id"] for c in chunks}
+    missing = incoming - existing
+    stale = existing - incoming
+    if stale:
+        store.delete(ids=sorted(stale))
+    if missing:
+        add_chunks([c for c in chunks if c["id"] in missing])
+    if missing or stale:
+        logger.info("向量库自愈：补 %d 条，删 %d 条", len(missing), len(stale))
 
 
 def search(query: str, k: int = 5, doc_id: str | None = None) -> list[dict]:
