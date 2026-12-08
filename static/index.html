@@ -566,6 +566,17 @@
       font-family: var(--sans);
     }
     .turn .body { white-space: pre-wrap; }
+    .turn.has-hits { cursor: pointer; }
+    .turn.has-hits:hover { border-color: var(--mark); }
+    .turn.active {
+      border-color: var(--mark);
+      box-shadow: inset 0 0 0 1px var(--mark);
+    }
+    .cite-warning {
+      margin-top: 6px;
+      font: 11.5px/1.4 var(--sans);
+      color: var(--err);
+    }
     #chat-panel { position: relative; }
     .jump-bottom {
       position: absolute;
@@ -1458,6 +1469,54 @@
       return row;
     }
 
+    function historyTurn(m) {
+      const row = document.createElement("div");
+      row.className = "turn";
+      const roleEl = document.createElement("div");
+      roleEl.className = "role";
+      roleEl.textContent = m.role === "user" ? "你" : "助手";
+      const body = document.createElement("div");
+      body.className = "body";
+      row.append(roleEl, body);
+      if (m.role !== "assistant") {
+        body.textContent = m.content || "";
+        return row;
+      }
+      row.classList.add("assistant-turn");
+      paintRich(body, m.content || "", { hits: m.hits || [] });
+      const meta = m.meta || {};
+      if (meta.cite_ok === false) {
+        const warn = document.createElement("div");
+        warn.className = "cite-warning";
+        const n = Number(meta.unknown || 0);
+        warn.textContent = n
+          ? "⚠ " + n + " 个出处未能核实"
+          : "⚠ 本轮有出处未能核实";
+        body.appendChild(warn);
+      }
+      if ((m.hits || []).length) {
+        row.classList.add("has-hits");
+        row.addEventListener("click", (ev) => {
+          if (ev.target.closest(".cite")) return;
+          selectTurnHits(row, m.hits);
+        });
+      }
+      return row;
+    }
+
+    function selectTurnHits(row, hits) {
+      const pool = Array.isArray(hits) ? hits : [];
+      thread.querySelectorAll(".turn.active").forEach((el) => {
+        el.classList.remove("active");
+      });
+      if (row) row.classList.add("active");
+      lastHits = pool;
+      if (pool.length) {
+        renderHits(pool);
+        sourcesList.scrollTop = 0;
+      } else sourcesList.innerHTML = defaultSourcesHtml();
+    }
+
     function buildAssistantTurn(run) {
       const turn = document.createElement("div");
       turn.className = "turn";
@@ -1499,6 +1558,10 @@
       const answer = document.createElement("div");
       answer.className = "answer md-body";
 
+      const warning = document.createElement("div");
+      warning.className = "cite-warning";
+      warning.style.display = "none";
+
       const actions = document.createElement("div");
       actions.className = "run-actions";
       const stop = document.createElement("button");
@@ -1508,7 +1571,7 @@
       stop.addEventListener("click", () => stopRun(run));
       actions.appendChild(stop);
 
-      body.append(details, trace, answer, actions);
+      body.append(details, trace, answer, warning, actions);
       turn.append(role, body);
       return {
         turn,
@@ -1524,6 +1587,7 @@
         traceCount,
         traceList,
         answer,
+        warning,
         actions,
         stop,
         autoCollapsed: false,
@@ -1596,12 +1660,24 @@
       ui.stop.style.display = run.done ? "none" : "";
       if (run.done) {
         if (!ui.painted) {
-          paintRich(ui.answer, run.answer || "（没有内容）");
+          paintRich(ui.answer, run.answer || "（没有内容）", {
+            hits: run.hits || [],
+          });
           ui.painted = true;
         }
       } else {
         ui.answer.textContent =
           run.answer || (phase === "starting" ? "正在检索书里相关内容…" : "");
+      }
+      if (run.citeWarning) {
+        const n = Number(run.citeWarning.count || 0);
+        ui.warning.textContent = n
+          ? "⚠ " + n + " 个出处未能核实"
+          : "⚠ 本轮有出处未能核实";
+        ui.warning.title = (run.citeWarning.cites || []).join("、");
+        ui.warning.style.display = "";
+      } else {
+        ui.warning.style.display = "none";
       }
       if (scroll) {
         if (stickToBottom) thread.scrollTop = thread.scrollHeight;
@@ -1612,12 +1688,16 @@
     function renderRun(run) {
       thread.innerHTML = "";
       (run.base || []).forEach((m) => {
-        thread.appendChild(messageTurn(m.role, m.content));
+        thread.appendChild(historyTurn(m));
       });
       thread.appendChild(messageTurn("user", run.question));
       const ui = buildAssistantTurn(run);
       thread.appendChild(ui.turn);
       run.ui = ui;
+      ui.turn.addEventListener("click", (ev) => {
+        if (ev.target.closest(".cite")) return;
+        selectTurnHits(ui.turn, run.hits || []);
+      });
       paintRun(run, false);
       renderSourcesFor(run);
       syncLastAnswer(run);
@@ -1632,6 +1712,7 @@
         sourcesList.innerHTML = defaultSourcesHtml();
       } else {
         renderHits(run.hits);
+        sourcesList.scrollTop = 0;
       }
       if (run && run.rewriteNote) {
         const note = document.createElement("p");
@@ -1651,7 +1732,7 @@
       lastAnswerText = "";
       (msgs || []).forEach((m) => {
         if (m.role === "user") lastQuestionText = m.content || "";
-        else if (m.role === "assistant") lastAnswerText = m.content || "";
+        else if (m.role === "assistant") lastAnswerText = stripCiteNote(m.content);
       });
     }
 
@@ -1754,6 +1835,14 @@
           syncLastAnswer(run);
         }
       });
+      es.addEventListener("cite_warning", (message) => {
+        try {
+          run.citeWarning = JSON.parse(message.data);
+        } catch (_) {
+          run.citeWarning = { count: 0, cites: [] };
+        }
+        if (isCurrent()) paintRun(run, true);
+      });
       es.addEventListener("step", (message) => {
         if (run.done) return;
         let step = null;
@@ -1813,7 +1902,10 @@
     async function fetchMessages(sid) {
       try {
         const res = await fetch(
-          "/sessions/messages?session_id=" + encodeURIComponent(sid)
+          "/sessions/messages?session_id=" +
+            encodeURIComponent(sid) +
+            "&doc_id=" +
+            encodeURIComponent(selectedBook || "")
         );
         const data = await res.json();
         return (data && data.messages) || [];
@@ -1931,8 +2023,6 @@
       const msgs = await fetchMessages(sid);
       renderHistory(msgs);
       syncLastAnswerFromMessages(msgs);
-      lastHits = [];
-      sourcesList.innerHTML = defaultSourcesHtml();
       return msgs;
     }
 
@@ -1951,9 +2041,29 @@
       thread.innerHTML = "";
       if (!msgs.length) {
         thread.innerHTML = '<p class="empty">这个会话还没有消息。</p>';
+        lastHits = [];
+        sourcesList.innerHTML = defaultSourcesHtml();
         return;
       }
-      msgs.forEach((m) => thread.appendChild(messageTurn(m.role, m.content)));
+      const rows = [];
+      msgs.forEach((m) => {
+        const row = historyTurn(m);
+        thread.appendChild(row);
+        rows.push({ m, row });
+      });
+      const last = [...rows]
+        .reverse()
+        .find(
+          (x) =>
+            x.m.role === "assistant" &&
+            Array.isArray(x.m.hits) &&
+            x.m.hits.length
+        );
+      if (last) selectTurnHits(last.row, last.m.hits);
+      else {
+        lastHits = [];
+        sourcesList.innerHTML = defaultSourcesHtml();
+      }
       thread.scrollTop = thread.scrollHeight;
       stickToBottom = true;
       updateJumpButton();
@@ -2915,16 +3025,28 @@
       }
     }
 
-    function findHit(id, page) {
+    function findHit(id, page, hits) {
       const pageNum = page != null && page !== "" ? Number(page) : null;
+      const pool = Array.isArray(hits) && hits.length ? hits : lastHits;
       if (id) {
-        const byId = lastHits.find((h) => String(h.id) === String(id));
+        const byId = pool.find((h) => String(h.id) === String(id));
         if (byId) return byId;
+        // 模型常把长 id 缩成 epub_161；唯一后缀能对上就用它。
+        const aliases = pool.filter(
+          (h) =>
+            String(h.id).endsWith("_" + String(id)) ||
+            String(h.id).endsWith(String(id))
+        );
+        if (aliases.length === 1) return aliases[0];
       }
       if (pageNum != null && !Number.isNaN(pageNum)) {
-        return lastHits.find((h) => Number(h.page) === pageNum) || null;
+        return pool.find((h) => Number(h.page) === pageNum) || null;
       }
       return null;
+    }
+
+    function stripCiteNote(raw) {
+      return String(raw || "").replace(/\n\n【引用校验】[\s\S]*$/, "");
     }
 
     function escapeHtml(s) {
@@ -3015,14 +3137,19 @@
         out += text.slice(last, m.index);
         const id = m[1].trim();
         const page = m[2];
-        const label = escapeHtml(m[0]);
+        const fullTag = escapeHtml(m[0]);
         out +=
-          '<button type="button" class="cite" data-cite-id="' +
+          '<button type="button" class="cite" title="' +
+          fullTag +
+          '" aria-label="' +
+          fullTag +
+          '" data-cite-id="' +
           escapeHtml(id) +
           '" data-cite-page="' +
           escapeHtml(page) +
           '">' +
-          label +
+          "p." +
+          escapeHtml(page) +
           "</button>";
         last = m.index + m[0].length;
       }
@@ -3044,8 +3171,11 @@
       const opts = options || {};
       const stepsHtml = opts.stepsHtml || "";
       el.classList.add("md-body");
-      el.innerHTML = stepsHtml + renderRichText(raw);
-      bindCiteClicks(el, { closeNoteOnCite: !!opts.closeNoteOnCite });
+      el.innerHTML = stepsHtml + renderRichText(stripCiteNote(raw));
+      bindCiteClicks(el, {
+        closeNoteOnCite: !!opts.closeNoteOnCite,
+        hits: opts.hits,
+      });
     }
 
     function bindCiteClicks(root, options) {
@@ -3055,7 +3185,11 @@
           if (opts.closeNoteOnCite) {
             closeNoteSheet();
           }
-          const hit = findHit(btn.dataset.citeId, btn.dataset.citePage);
+          if (opts.hits && opts.hits.length) {
+            const turn = btn.closest(".turn");
+            if (turn) selectTurnHits(turn, opts.hits);
+          }
+          const hit = findHit(btn.dataset.citeId, btn.dataset.citePage, opts.hits);
           if (hit) openEvidence(hit);
           else if (selectedBook && btn.dataset.citeId) {
             openEvidence({

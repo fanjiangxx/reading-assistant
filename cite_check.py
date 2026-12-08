@@ -18,6 +18,14 @@ UNKNOWN_CITE_NOTE = (
 )
 
 
+def _resolve_id(cid: str, allowed: set[str]) -> str:
+    """模型常把长 chunk_id 缩成 epub_161；唯一后缀能对上就算同一处。"""
+    if cid in allowed:
+        return cid
+    matches = [a for a in allowed if a.endswith("_" + cid) or a.endswith(cid)]
+    return matches[0] if len(matches) == 1 else ""
+
+
 def check_cites(answer: str, hits: list[dict] | None) -> dict[str, Any]:
     """解析回答中的出处，对照 hits。
 
@@ -35,8 +43,9 @@ def check_cites(answer: str, hits: list[dict] | None) -> dict[str, Any]:
         cid = m.group(1).strip()
         page = m.group(2)
         tag = f"[{cid} p.{page}]"
-        found.append({"id": cid, "page": page, "tag": tag})
-        if cid not in allowed:
+        resolved = _resolve_id(cid, allowed)
+        found.append({"id": resolved or cid, "page": page, "tag": tag})
+        if not resolved:
             unknown.append(tag)
     # 保序去重
     unknown = list(dict.fromkeys(unknown))
@@ -56,6 +65,11 @@ def apply_cite_guard(
         return answer or "", report
     note = UNKNOWN_CITE_NOTE.format(cites="、".join(report["unknown_cites"]))
     return (answer or "") + note, report
+
+
+def strip_cite_note(answer: str) -> str:
+    """把「【引用校验】…」这段从正文里拿掉；前端用单独的小提示展示。"""
+    return re.sub(r"\n\n【引用校验】[\s\S]*$", "", answer or "")
 
 
 if __name__ == "__main__":

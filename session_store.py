@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from typing import TypedDict
@@ -25,15 +26,29 @@ _MAX_MESSAGES = 6
 _TITLE_LEN = 40
 
 
-class Message(TypedDict):
+class Message(TypedDict, total=False):
     role: str  # "user" | "assistant"
     content: str
+    hits: list[dict]  # 这一轮检索到的 Top K（绑在 assistant 消息上）
+    meta: dict  # 引用校验等附加信息
 
 
 # 降级用：数据库不可用时退回这里（重启即丢，与旧版行为一致）。
 _sessions: dict[str, list[Message]] = {}
 # 降级时记住会话属于哪本书，侧栏才能按书过滤（空会话也要能列出来）。
 _mem_meta: dict[str, str] = {}
+
+
+def _load_json(raw):
+    """MySQL JSON 列可能返回 str，也可能已被驱动解成对象。"""
+    if raw is None:
+        return None
+    if isinstance(raw, (list, dict)):
+        return raw
+    try:
+        return json.loads(raw)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _fetch(sid: str, limit: int | None) -> list[Message] | None:
@@ -44,21 +59,30 @@ def _fetch(sid: str, limit: int | None) -> list[Message] | None:
         try:
             if limit:
                 cur.execute(
-                    "SELECT role, content FROM sessions WHERE session_id = %s "
-                    "ORDER BY seq DESC LIMIT %s",
+                    "SELECT role, content, hits, meta FROM sessions "
+                    "WHERE session_id = %s ORDER BY seq DESC LIMIT %s",
                     (sid, limit),
                 )
                 rows = list(reversed(cur.fetchall()))
             else:
                 cur.execute(
-                    "SELECT role, content FROM sessions WHERE session_id = %s ORDER BY seq",
+                    "SELECT role, content, hits, meta FROM sessions "
+                    "WHERE session_id = %s ORDER BY seq",
                     (sid,),
                 )
                 rows = cur.fetchall()
         except Exception:  # noqa: BLE001
             logger.exception("读 sessions 失败")
             return None
-    return [{"role": r[0], "content": r[1]} for r in rows]
+    return [
+        {
+            "role": r[0],
+            "content": r[1],
+            "hits": _load_json(r[2]) or [],
+            "meta": _load_json(r[3]) or {},
+        }
+        for r in rows
+    ]
 
 
 def get(session_id: str) -> list[Message]:
@@ -83,9 +107,23 @@ def messages(session_id: str) -> list[Message]:
     return rows
 
 
-def _append_memory(sid: str, role: str, text: str, doc_id: str = "") -> None:
+def _append_memory(
+    sid: str,
+    role: str,
+    text: str,
+    doc_id: str = "",
+    hits: list[dict] | None = None,
+    meta: dict | None = None,
+) -> None:
     bucket = _sessions.setdefault(sid, [])
-    bucket.append({"role": role, "content": text})
+    bucket.append(
+        {
+            "role": role,
+            "content": text,
+            "hits": list(hits or []),
+            "meta": dict(meta or {}),
+        }
+    )
     if doc_id:
         _mem_meta.setdefault(sid, doc_id)
 
@@ -105,8 +143,15 @@ def _touch_meta(cur, sid: str, doc_id: str, title: str) -> None:
     )
 
 
-def append(session_id: str, role: str, content: str, doc_id: str = "") -> None:
-    """追加一条消息。doc_id 只在第一条 user 消息上带一次即可。"""
+def append(
+    session_id: str,
+    role: str,
+    content: str,
+    doc_id: str = "",
+    hits: list[dict] | None = None,
+    meta: dict | None = None,
+) -> None:
+    """追加一条消息。hits/meta 一般只挂在 assistant 消息上。"""
     sid = (session_id or "").strip()
     text = (content or "").strip()
     if not sid or not text:
@@ -114,9 +159,19 @@ def append(session_id: str, role: str, content: str, doc_id: str = "") -> None:
     if role not in ("user", "assistant"):
         raise ValueError(f"role 须是 user 或 assistant，收到: {role!r}")
     title = text[:_TITLE_LEN] if role == "user" else ""
+    hits_json = (
+        json.dumps(hits, ensure_ascii=False, default=str)
+        if hits is not None
+        else None
+    )
+    meta_json = (
+        json.dumps(meta, ensure_ascii=False, default=str)
+        if meta is not None
+        else None
+    )
     with cursor() as cur:
         if cur is None:
-            _append_memory(sid, role, text, doc_id)
+            _append_memory(sid, role, text, doc_id, hits, meta)
             return
         try:
             cur.execute(
@@ -125,13 +180,15 @@ def append(session_id: str, role: str, content: str, doc_id: str = "") -> None:
             )
             seq = int((cur.fetchone() or [0])[0] or 0) + 1
             cur.execute(
-                "INSERT INTO sessions (session_id, seq, role, content) VALUES (%s, %s, %s, %s)",
-                (sid, seq, role, text),
+                "INSERT INTO sessions "
+                "(session_id, seq, role, content, hits, meta) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (sid, seq, role, text, hits_json, meta_json),
             )
             _touch_meta(cur, sid, doc_id, title)
         except Exception:  # noqa: BLE001
             logger.exception("写 sessions 失败，本轮回退内存")
-            _append_memory(sid, role, text, doc_id)
+            _append_memory(sid, role, text, doc_id, hits, meta)
 
 
 def clear(session_id: str) -> None:

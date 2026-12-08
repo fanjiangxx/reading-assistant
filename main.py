@@ -20,7 +20,7 @@ from book_view import book_context, book_locate, book_section, book_text, book_t
 from db import status as db_status
 from ingest_pdf import list_data_files
 from notes_store import get_note, list_notes, save_note
-from cite_check import apply_cite_guard
+from cite_check import CITE_RE, apply_cite_guard, strip_cite_note
 from observability import langsmith_tracing_on, log_langsmith_status
 from pipeline import REFUSE_NO_HIT, begin_ask
 from reindex import remove_document, upsert_document
@@ -129,9 +129,69 @@ def sessions_stop_api(session_id: str = ""):
 
 
 @app.get("/sessions/messages")
-def sessions_messages_api(session_id: str = ""):
-    """回看某个会话的完整消息（不截断）。"""
-    return JSONResponse({"ok": True, "messages": session_messages(session_id)})
+def sessions_messages_api(session_id: str = "", doc_id: str = ""):
+    """回看某个会话的完整消息（不截断）。
+
+    旧消息没有存 hits：用回答里的出处反查切块，尽量把引用证据补回来。
+    """
+    msgs = session_messages(session_id)
+    return JSONResponse(
+        {"ok": True, "messages": _backfill_message_hits(msgs, doc_id)}
+    )
+
+
+def _backfill_message_hits(
+    messages: list[dict], doc_id: str | None = None
+) -> list[dict]:
+    """给没有 hits 的旧 assistant 消息补「被引用的切块」，只读、不写库。"""
+    need = any(
+        m.get("role") == "assistant" and not m.get("hits") for m in messages
+    )
+    if not need:
+        return messages
+    try:
+        chunks = load_chunks()
+    except Exception:  # noqa: BLE001
+        return messages
+    want = (doc_id or "").strip()
+    if want:
+        chunks = [c for c in chunks if str(c.get("doc_id") or "") == want]
+    by_id = {str(c.get("id") or ""): c for c in chunks}
+    by_tail: dict[str, list[dict]] = {}
+    for c in chunks:
+        tail = str(c.get("id") or "").rsplit("_", 1)[-1]
+        by_tail.setdefault(tail, []).append(c)
+    for msg in messages:
+        if msg.get("role") != "assistant" or msg.get("hits"):
+            continue
+        body = strip_cite_note(msg.get("content") or "")
+        found: list[dict] = []
+        seen: set[str] = set()
+        for m in CITE_RE.finditer(body):
+            cid = m.group(1).strip()
+            hit = by_id.get(cid)
+            if hit is None:
+                cands = by_tail.get(cid.rsplit("_", 1)[-1], [])
+                if len(cands) == 1:
+                    hit = cands[0]
+            if not hit:
+                continue
+            hid = str(hit.get("id") or "")
+            if not hid or hid in seen:
+                continue
+            seen.add(hid)
+            found.append(
+                {
+                    "id": hid,
+                    "doc_id": hit.get("doc_id"),
+                    "page": hit.get("page"),
+                    "text": hit.get("text") or "",
+                }
+            )
+        if found:
+            msg["hits"] = found
+            msg["meta"] = {"hits_source": "citations"}
+    return messages
 
 
 @app.post("/sessions/rename")
@@ -473,6 +533,7 @@ def ask_api(
     user_saved = False
     error_text = "（本轮已中断）"
     answer_parts: list[str] = []
+    hits: list[dict] = []
     # /ask 走 OpenAI SDK：用官方 trace 包一层根 run，LLM 由 wrap_openai 挂到其下
     ask_ctx = (
         ls_trace(
@@ -529,7 +590,13 @@ def ask_api(
                         partial + "\n\n（已停止）" if partial else "（已停止）"
                     )
                     if sid and session_exists(sid):
-                        append(sid, "assistant", stopped_text, scope or "")
+                        append(
+                            sid,
+                            "assistant",
+                            stopped_text,
+                            scope or "",
+                            hits=hits,
+                        )
                     saved = True
                     yield ServerSentEvent(raw_data="stopped", event="done")
                     return
@@ -537,7 +604,13 @@ def ask_api(
                     yield ServerSentEvent(raw_data=REFUSE_NO_HIT, event="token")
                     answer_parts.append(REFUSE_NO_HIT)
                     if sid:
-                        append(sid, "assistant", REFUSE_NO_HIT, scope or "")
+                        append(
+                            sid,
+                            "assistant",
+                            REFUSE_NO_HIT,
+                            scope or "",
+                            hits=hits,
+                        )
                         saved = True
                     yield ServerSentEvent(raw_data="refused", event="done")
                     return
@@ -554,13 +627,32 @@ def ask_api(
             # 切片 5：流式收工后校验出处（/ask；Tutor 见 tutor_api）
             final_answer = "".join(answer_parts) or REFUSE_NO_HIT
             guarded, cite_report = apply_cite_guard(final_answer, hits)
-            if not cite_report["ok"] and guarded != final_answer:
-                extra = guarded[len(final_answer) :]
+            clean_answer = strip_cite_note(guarded)
+            if clean_answer != final_answer:
+                extra = clean_answer[len(final_answer) :]
                 if extra:
                     yield ServerSentEvent(raw_data=extra, event="token")
-                final_answer = guarded
+            final_answer = clean_answer
+            if not cite_report["ok"]:
+                yield ServerSentEvent(
+                    event="cite_warning",
+                    data={
+                        "count": len(cite_report["unknown_cites"]),
+                        "cites": cite_report["unknown_cites"][:10],
+                    },
+                )
             if sid:
-                append(sid, "assistant", final_answer, scope or "")
+                append(
+                    sid,
+                    "assistant",
+                    final_answer,
+                    scope or "",
+                    hits=hits,
+                    meta={
+                        "cite_ok": bool(cite_report["ok"]),
+                        "unknown": len(cite_report["unknown_cites"]),
+                    },
+                )
                 saved = True
             yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
@@ -576,7 +668,14 @@ def ask_api(
                 interrupted = (
                     partial + "\n\n" + error_text if partial else error_text
                 )
-                append(sid, "assistant", interrupted, scope or "")
+                append(
+                    sid,
+                    "assistant",
+                    interrupted,
+                    scope or "",
+                    hits=hits,
+                    meta={"interrupted": True},
+                )
             except Exception:  # noqa: BLE001
                 logger.exception("中断消息落库失败")
 
@@ -666,7 +765,13 @@ def tutor_api(
                     partial + "\n\n（已停止）" if partial else "（已停止）"
                 )
                 if session_exists(sid):
-                    append(sid, "assistant", stopped_text, scope or "")
+                    append(
+                        sid,
+                        "assistant",
+                        stopped_text,
+                        scope or "",
+                        hits=hits,
+                    )
                 saved = True
                 yield ServerSentEvent(raw_data="stopped", event="done")
                 return
@@ -708,20 +813,39 @@ def tutor_api(
                 notes = ev.get("notes_saved") or notes
         # 与 /ask 同源：Tutor 本轮工具命中当作允许出处
         guarded, cite_report = apply_cite_guard(answer or "", hits)
+        clean_answer = strip_cite_note(guarded)
         if not cite_report.get("ok"):
             logger.info(
                 "tutor cite_guard unknown=%s",
                 cite_report.get("unknown_cites") or [],
             )
-        if guarded != answer:
-            extra = guarded[len(answer) :]
+        if clean_answer != answer:
+            extra = clean_answer[len(answer) :]
             if extra:
                 yield ServerSentEvent(raw_data=extra, event="token")
-            answer = guarded
+        answer = clean_answer
+        if not cite_report.get("ok"):
+            yield ServerSentEvent(
+                event="cite_warning",
+                data={
+                    "count": len(cite_report.get("unknown_cites") or []),
+                    "cites": (cite_report.get("unknown_cites") or [])[:10],
+                },
+            )
         if notes:
             yield ServerSentEvent(event="notes", data=notes)
         if sid:
-            append(sid, "assistant", answer, scope or "")
+            append(
+                sid,
+                "assistant",
+                answer,
+                scope or "",
+                hits=hits,
+                meta={
+                    "cite_ok": bool(cite_report.get("ok")),
+                    "unknown": len(cite_report.get("unknown_cites") or []),
+                },
+            )
             saved = True
         yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
@@ -737,7 +861,14 @@ def tutor_api(
                     if partial
                     else "（本轮已中断）"
                 )
-                append(sid, "assistant", interrupted, scope or "")
+                append(
+                    sid,
+                    "assistant",
+                    interrupted,
+                    scope or "",
+                    hits=hits,
+                    meta={"interrupted": True},
+                )
             except Exception:  # noqa: BLE001
                 logger.exception("Tutor 中断消息落库失败")
 

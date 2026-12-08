@@ -45,6 +45,8 @@ _DDL = (
       seq        INT NOT NULL,
       role       ENUM('user','assistant') NOT NULL,
       content    TEXT NOT NULL,
+      hits       JSON NULL,
+      meta       JSON NULL,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE KEY uk_sess_seq (session_id, seq),
       KEY idx_sess (session_id)
@@ -121,6 +123,16 @@ def ensure() -> bool:
             with conn.cursor() as cur:
                 for ddl in _DDL:
                     cur.execute(ddl)
+                # 老库迁移：hits/meta 是后加的列；已存在就跳过。
+                for alter in (
+                    "ALTER TABLE sessions ADD COLUMN hits JSON NULL",
+                    "ALTER TABLE sessions ADD COLUMN meta JSON NULL",
+                ):
+                    try:
+                        cur.execute(alter)
+                    except Exception as exc:  # noqa: BLE001
+                        if "Duplicate column" not in str(exc):
+                            raise
                 cur.execute(
                     "INSERT IGNORE INTO users(id, username) VALUES (1, 'demo')"
                 )
