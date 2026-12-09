@@ -454,7 +454,14 @@ def ingest_path(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
         preview = ensure_preview(file_path, name)
         if preview is not None:
             try:
-                return ingest_pdf(preview, doc_id=name)
+                chunks = ingest_pdf(preview, doc_id=name)
+                try:
+                    from office_struct import attach_office_structure
+
+                    attach_office_structure(chunks, file_path, preview)
+                except Exception:  # noqa: BLE001
+                    logger.exception("Office 结构补强失败（不影响入库）：%s", file_path.name)
+                return chunks
             except Exception:  # noqa: BLE001
                 logger.exception("按 PDF 解析失败，退回 XML：%s", file_path.name)
         if suffix == ".docx":
