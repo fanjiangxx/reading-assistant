@@ -6,7 +6,8 @@
 
 ## Features
 
-- 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB / DOCX / PPTX 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号，DOCX 为节号，PPTX 为 slide 号；切块可配 `FINRAG_CHUNK_MODE=fixed|recursive`、`FINRAG_CHUNK_SIZE`、`FINRAG_CHUNK_OVERLAP`（默认 **fixed/600/80**；5b 消融见下）
+- 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB / DOCX / PPTX 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号；**DOCX/PPTX 先用 LibreOffice 归一成 PDF**（缓存 `data/previews/`，见 `pdf_preview.py`），`page` 为 PDF 页/slide 号，正文、表格、页号与原件一致；切块可配 `FINRAG_CHUNK_MODE=fixed|recursive`、`FINRAG_CHUNK_SIZE`、`FINRAG_CHUNK_OVERLAP`（默认 **fixed/600/80**；5b 消融见下）
+- 原件页：`GET /book/pages`（页数/类型）、`GET /book/page?page=N`（PNG）；阅读区「看原件」按页翻，PDF 与 Office 都能看。Office 转换依赖镜像里的 LibreOffice（镜像约 4.1GB），没有 `soffice` 时自动退回 XML 解析
 - 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后**增量**写入向量库（只嵌该书；同名先删旧块）并内存重建 BM25；导入失败会回滚删除刚写入文件，并给出可读 EPUB/ZIP 错误；侧栏可 **删除**（`DELETE /library`）；强制全量见 `FINRAG_REBUILD_INDEX` / `reindex.rebuild_all`；**本版不支持 MOBI/AZW3**（行程后续）
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
 - Web 演示：FastAPI + SSE（可选 `rewrite` → `sources` → `token` → `done`）；中栏/右栏同款全书（`GET /book/text`），点命中经 `GET /book/locate` 只动右侧高亮；**大书（约 >8 万字）分段显示 + 右侧点命中再加载**，避免年报双栏卡死；无命中统一拒答
@@ -175,7 +176,7 @@ python main.py
 
 **N4 起先登录**：默认 `demo / demo123`（`FINRAG_DEMO_USER` / `FINRAG_DEMO_PASSWORD` 可改）。JWT 放在 HttpOnly Cookie 里，EventSource 同源自动带；也支持 `Authorization: Bearer` 给 curl。没登录访问 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都会 401。生产必须设 `FINRAG_JWT_SECRET`，本地默认开发密钥只适合 demo。
 
-顶栏可「导入书籍」（PDF / TXT / MD / EPUB / DOCX / PPTX）。上传成功后返回 **202 + `job_id`**，由独立 worker 后台做增量索引；页面导入队列轮询 `GET /upload/status`，到 `ready` 后刷新书库。索引期间可以关抽屉继续读别的书。大文件在 `data/uploads/`（已 gitignore）。DOCX/PPTX 上传后可直接在阅读区打开（按节 / 按 slide 定位），也能被 `/ask` 引用。**导入的书只留在本机 `data/uploads/`：不进 Git，也不打进 Docker 镜像**（`.gitignore` / `.dockerignore` 均已排除），删书即删文件。损坏的 EPUB（非合法 ZIP）会提示换源/Calibre，失败文件不留在书单。侧栏每本书可「删除」。若选 MOBI/AZW3，页面会明确提示本版暂不支持。
+顶栏可「导入书籍」（PDF / TXT / MD / EPUB / DOCX / PPTX）。上传成功后返回 **202 + `job_id`**，由独立 worker 后台做增量索引；页面导入队列轮询 `GET /upload/status`，到 `ready` 后刷新书库。索引期间可以关抽屉继续读别的书。DOCX/PPTX 在上传后自动转 PDF（5 页约 1.6 秒），阅读区按 PDF 页打开，可点「看原件」核对版面。大文件在 `data/uploads/`（已 gitignore）。**导入的书只留在本机 `data/uploads/`：不进 Git，也不打进 Docker 镜像**（`.gitignore` / `.dockerignore` 均已排除），删书即删文件。损坏的 EPUB（非合法 ZIP）会提示换源/Calibre，失败文件不留在书单。侧栏每本书可「删除」。若选 MOBI/AZW3，页面会明确提示本版暂不支持。
 
 同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。追问默认走 **Query Rewrite**（命中栏顶可见「检索改写」）；`FINRAG_QUERY_REWRITE=0` 则回退字符串拼接。点「新会话」清空上下文。会话正文已落 MySQL（N2），Redis 只做热点缓存与限流（N3），重启进程不会丢会话。
 
@@ -356,6 +357,7 @@ python table_yoy_demo.py 人工工资
 | Path | Role |
 |------|------|
 | `ingest_pdf.py` | PDF / TXT / MD / EPUB / DOCX / PPTX 切块 |
+| `pdf_preview.py` | Office → PDF 归一、页图渲染、预览缓存 |
 | `store.py` / `vector_store.py` | 切块加载与 Chroma 索引 |
 | `retrieve.py` / `generate.py` / `gateway.py` | 检索、生成、LLM 网关 |
 | `table_calc.py` | 表格抽取与同比计算 |

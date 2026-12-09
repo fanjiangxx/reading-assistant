@@ -16,3 +16,4 @@ data/*.pdf
 data/uploads/*
 data/notes/*
 临时.py
+data/previews/

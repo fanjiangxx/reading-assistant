@@ -240,6 +240,33 @@
       border-top: 1px solid var(--line);
       background: color-mix(in srgb, var(--paper) 70%, #fff);
     }
+    /* 原件页：DOCX/PPTX 由服务端转 PDF 后逐页渲染，PDF 直接渲染 */
+    .page-sheet {
+      width: min(980px, calc(100vw - 32px));
+      max-height: min(90vh, 940px);
+    }
+    .page-sheet-body {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 0;
+      background: #e9e4da;
+      display: flex;
+      justify-content: center;
+    }
+    .page-sheet-body img {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #fff;
+    }
+    .page-pos {
+      align-self: center;
+      margin: 0 auto 0 4px;
+      font-family: var(--sans);
+      font-size: 12px;
+      color: var(--muted);
+    }
     .notes-status {
       font-family: var(--sans);
       font-size: 11px;
@@ -418,6 +445,11 @@
       font-size: 14px;
       font-family: var(--sans);
       font-weight: 650;
+    }
+    .panel-head-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
     .ask-block { flex-shrink: 0; margin-bottom: var(--space-md); }
     .mode-row {
@@ -1202,9 +1234,14 @@
         <section class="panel" id="reader" aria-label="阅读区">
           <div class="panel-head">
             <h2>正在读</h2>
-            <button type="button" class="btn secondary" id="ask-from-selection" disabled>
-              就选中内容提问
-            </button>
+            <div class="panel-head-actions">
+              <button type="button" class="btn secondary" id="view-original" disabled>
+                看原件
+              </button>
+              <button type="button" class="btn secondary" id="ask-from-selection" disabled>
+                就选中内容提问
+              </button>
+            </div>
           </div>
           <p class="reader-meta empty" id="reader-meta">请先在左侧选一本书</p>
           <div class="book-stream empty" id="reader-body">选书后加载全书连续正文。这里只供自由阅读与划词；点证据不会抢走滚动位置。</div>
@@ -1236,6 +1273,25 @@
     <div class="note-sheet-foot">
       <button type="button" class="btn secondary" id="copy-note-path">复制路径</button>
       <button type="button" class="btn" id="close-note-sheet-ok">完成</button>
+    </div>
+  </section>
+
+  <div class="note-sheet-backdrop" id="page-sheet-backdrop"></div>
+  <section class="note-sheet page-sheet" id="page-sheet" aria-label="原件页" aria-hidden="true">
+    <div class="note-sheet-head">
+      <div>
+        <h2 id="page-sheet-title">原件页</h2>
+        <p class="note-sheet-path" id="page-sheet-meta"></p>
+      </div>
+      <button type="button" class="btn ghost" id="close-page-sheet">关闭</button>
+    </div>
+    <div class="page-sheet-body" id="page-sheet-body">
+      <img id="page-sheet-img" alt="原件页" />
+    </div>
+    <div class="note-sheet-foot">
+      <button type="button" class="btn secondary" id="page-prev">上一页</button>
+      <span class="page-pos" id="page-pos">1 / 1</span>
+      <button type="button" class="btn secondary" id="page-next">下一页</button>
     </div>
   </section>
 
@@ -1325,6 +1381,15 @@
     ];
     const closeImportBtn = document.querySelector("#close-import");
     const askFromSelectionBtn = document.querySelector("#ask-from-selection");
+    const viewOriginalBtn = document.querySelector("#view-original");
+    const pageSheet = document.querySelector("#page-sheet");
+    const pageSheetBackdrop = document.querySelector("#page-sheet-backdrop");
+    const pageSheetTitle = document.querySelector("#page-sheet-title");
+    const pageSheetMeta = document.querySelector("#page-sheet-meta");
+    const pageSheetImg = document.querySelector("#page-sheet-img");
+    const pagePos = document.querySelector("#page-pos");
+    const pagePrevBtn = document.querySelector("#page-prev");
+    const pageNextBtn = document.querySelector("#page-next");
     const passageChip = document.querySelector("#passage-chip");
     const passagePreview = document.querySelector("#passage-preview");
     const clearPassageBtn = document.querySelector("#clear-passage");
@@ -1351,6 +1416,8 @@
     let liveSelection = "";
     let bookLoadToken = 0;
     let bookFullText = "";
+    let bookPageTotal = 0;
+    let bookPageCurrent = 1;
     let bookIsLarge = false;
     let midWindowCenter = 0;
     let readerScrollTimer = null;
@@ -2370,6 +2437,65 @@
       readerScrollTimer = setTimeout(onReaderScrollNearEdge, 120);
     });
 
+    async function refreshPageInfo(doc) {
+      bookPageTotal = 0;
+      bookPageCurrent = 1;
+      if (viewOriginalBtn) viewOriginalBtn.disabled = true;
+      if (!doc) return;
+      try {
+        const res = await fetch("/book/pages?doc_id=" + encodeURIComponent(doc));
+        const data = await res.json();
+        if (selectedBook !== doc) return;
+        bookPageTotal = data && data.ok ? Number(data.pages) || 0 : 0;
+        if (viewOriginalBtn) viewOriginalBtn.disabled = bookPageTotal < 1;
+      } catch (err) {
+        bookPageTotal = 0;
+      }
+    }
+
+    function renderPageSheet() {
+      if (!selectedBook || bookPageTotal < 1) return;
+      const total = bookPageTotal;
+      const page = Math.min(Math.max(1, bookPageCurrent), total);
+      bookPageCurrent = page;
+      const fmt = (selectedBook.split(".").pop() || "").toUpperCase();
+      pageSheetTitle.textContent = selectedBook;
+      pageSheetMeta.textContent =
+        (fmt ? fmt + " 原件 · " : "") + "第 " + page + " / " + total + " 页";
+      pageSheetImg.src =
+        "/book/page?doc_id=" +
+        encodeURIComponent(selectedBook) +
+        "&page=" +
+        page +
+        "&dpi=130";
+      pageSheetImg.alt = "第 " + page + " 页";
+      pagePos.textContent = page + " / " + total;
+      pagePrevBtn.disabled = page <= 1;
+      pageNextBtn.disabled = page >= total;
+    }
+
+    function openPageSheet(page) {
+      if (!selectedBook || bookPageTotal < 1 || !pageSheet) return;
+      bookPageCurrent = Number(page) || 1;
+      renderPageSheet();
+      pageSheet.classList.add("open");
+      pageSheet.setAttribute("aria-hidden", "false");
+      if (pageSheetBackdrop) {
+        pageSheetBackdrop.hidden = false;
+        pageSheetBackdrop.classList.add("open");
+      }
+    }
+
+    function closePageSheet() {
+      if (!pageSheet) return;
+      pageSheet.classList.remove("open");
+      pageSheet.setAttribute("aria-hidden", "true");
+      if (pageSheetBackdrop) {
+        pageSheetBackdrop.classList.remove("open");
+        pageSheetBackdrop.hidden = true;
+      }
+    }
+
     async function loadBook(docId) {
       const token = ++bookLoadToken;
       lastLocate = null;
@@ -2414,6 +2540,7 @@
           paintBookWindow(evidenceBody, bookFullText, { forceWindow: false });
           evidenceBody.scrollTop = 0;
         }
+        refreshPageInfo(docId);
       } catch (err) {
         if (token !== bookLoadToken) return;
         showReaderEmpty(
@@ -2512,6 +2639,7 @@
           return;
         }
         jumpEvidenceToLocate(data);
+        bookPageCurrent = Number(data.page) || bookPageCurrent;
       } catch (err) {
         evidenceMeta.className = "reader-meta empty";
         evidenceMeta.textContent =
@@ -2647,6 +2775,10 @@
       if (selectedBook === name) {
         localStorage.removeItem(SELECTED_KEY);
         selectedBook = "";
+        bookPageTotal = 0;
+        bookPageCurrent = 1;
+        if (viewOriginalBtn) viewOriginalBtn.disabled = true;
+        closePageSheet();
       }
       await refreshLibrary();
       showToast("已删除《" + name + "》，正在后台清理索引…", "ok");
@@ -2921,6 +3053,29 @@
     }
 
     if (saveNoteBtn) saveNoteBtn.addEventListener("click", saveCurrentAnswerAsNote);
+    if (viewOriginalBtn) {
+      viewOriginalBtn.addEventListener("click", () => openPageSheet(bookPageCurrent));
+    }
+    const closePageSheetBtn = document.querySelector("#close-page-sheet");
+    if (closePageSheetBtn) closePageSheetBtn.addEventListener("click", closePageSheet);
+    if (pageSheetBackdrop) pageSheetBackdrop.addEventListener("click", closePageSheet);
+    if (pagePrevBtn) {
+      pagePrevBtn.addEventListener("click", () => {
+        bookPageCurrent = Math.max(1, bookPageCurrent - 1);
+        renderPageSheet();
+      });
+    }
+    if (pageNextBtn) {
+      pageNextBtn.addEventListener("click", () => {
+        bookPageCurrent = Math.min(bookPageTotal, bookPageCurrent + 1);
+        renderPageSheet();
+      });
+    }
+    if (pageSheetImg) {
+      pageSheetImg.addEventListener("error", () => {
+        pageSheetMeta.textContent = "原件页加载失败（可能还在转换，稍后再试）。";
+      });
+    }
     if (closeNoteSheetBtn) closeNoteSheetBtn.addEventListener("click", closeNoteSheet);
     if (closeNoteSheetOk) closeNoteSheetOk.addEventListener("click", closeNoteSheet);
     if (noteSheetBackdrop) noteSheetBackdrop.addEventListener("click", closeNoteSheet);

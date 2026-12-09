@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Request, UploadFile
+from fastapi import FastAPI, File, Request, Response, UploadFile
 from fastapi.responses import EventSourceResponse, HTMLResponse, JSONResponse
 from fastapi.sse import ServerSentEvent
 from langsmith import trace as ls_trace
@@ -20,7 +20,15 @@ import doc_store
 import job_queue
 import rate_limit
 import auth
-from book_view import book_context, book_locate, book_section, book_text, book_toc
+from book_view import (
+    book_context,
+    book_locate,
+    book_section,
+    book_text,
+    book_toc,
+    resolve_book_path,
+)
+from pdf_preview import page_count, preview_pdf, remove_preview, render_page
 from db import status as db_status
 from ingest_pdf import list_data_files
 from notes_store import get_note, list_notes, save_note
@@ -101,7 +109,7 @@ def _log_observability() -> None:
 # 启动时读一次；每次请求再读盘，避免改 HTML 后还像旧页。
 _HTML_PATH = _ROOT / "static" / "index.html"
 _UPLOAD_DIR = _ROOT / "data" / "uploads"
-_ALLOWED_UPLOAD = {".pdf", ".txt", ".md", ".markdown", ".epub"}
+_ALLOWED_UPLOAD = {".pdf", ".txt", ".md", ".markdown", ".epub", ".docx", ".pptx"}
 _DEFERRED_UPLOAD = {".mobi", ".azw", ".azw3"}
 _SAFE_NAME = re.compile(r"[^\w.\u4e00-\u9fff\-]+", re.UNICODE)
 
@@ -312,6 +320,7 @@ def _library_delete_impl(doc_id: str) -> JSONResponse:
     t0 = time.perf_counter()
     try:
         info = remove_document(name)
+        remove_preview(name)  # 原件页缓存一并清
         doc_store.delete(name)  # 元数据一并清；无库时是空操作
         logger.info(
             "删书完成 doc_id=%s 用时=%.1fs 删块=%s 剩余块=%s",
@@ -361,6 +370,54 @@ def book_text_api(doc_id: str = ""):
     except Exception as exc:
         logger.exception("读取全书失败")
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+
+def _preview_source(doc_id: str) -> Path | None:
+    """原件页来源：Office 用转好的 PDF，PDF 直接用原文件；其它格式没有。"""
+    preview = preview_pdf(doc_id)
+    if preview is not None:
+        return preview
+    src = resolve_book_path(doc_id)
+    if src is not None and src.suffix.lower() == ".pdf":
+        return src
+    return None
+
+
+@app.get("/book/pages")
+def book_pages_api(doc_id: str = ""):
+    """这本文档有没有“原件页”，一共几页。前端据此决定要不要显示「看原件」。"""
+    name = (doc_id or "").strip()
+    if not name:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id（书名）。"}, status_code=400
+        )
+    src = _preview_source(name)
+    if src is None:
+        return JSONResponse({"ok": True, "pages": 0, "kind": "none"})
+    src_book = resolve_book_path(name)
+    kind = "pdf" if src_book and src_book.suffix.lower() == ".pdf" else "office"
+    return JSONResponse({"ok": True, "pages": page_count(src), "kind": kind})
+
+
+@app.get("/book/page")
+def book_page_api(doc_id: str = "", page: int = 1, dpi: int = 110):
+    """原件页图（PNG）：PDF 直接渲染；DOCX/PPTX 用 LibreOffice 转出的 PDF。"""
+    name = (doc_id or "").strip()
+    src = _preview_source(name) if name else None
+    if src is None:
+        return JSONResponse(
+            {"ok": False, "error": "这本文档没有原件页。"}, status_code=404
+        )
+    png = render_page(src, page, dpi=dpi)
+    if png is None:
+        return JSONResponse(
+            {"ok": False, "error": f"页号超出范围：{page}"}, status_code=404
+        )
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=600"},
+    )
 
 
 @app.get("/book/locate")
@@ -537,7 +594,7 @@ async def upload_book(file: UploadFile = File(...)):
         return JSONResponse(
             {
                 "ok": False,
-                "error": f"不支持的格式 {suffix or '(无后缀)'}。请上传 PDF / TXT / MD / EPUB。",
+                "error": f"不支持的格式 {suffix or '(无后缀)'}。请上传 PDF / TXT / MD / EPUB / DOCX / PPTX。",
             },
             status_code=400,
         )

@@ -7,13 +7,17 @@ import re
 import zipfile
 from pathlib import Path
 from typing import TypedDict
+import logging
 from xml.etree import ElementTree as ET
 
 import pymupdf
 from bs4 import BeautifulSoup
 from ebooklib import ITEM_DOCUMENT, epub
 
+from pdf_preview import ensure_preview
+
 _ROOT = Path(__file__).resolve().parent
+logger = logging.getLogger(__name__)
 _DATA_DIR = _ROOT / "data"
 _DEFAULT_PDF = _DATA_DIR / "2025年美的财务报告.pdf"
 _TEXT_SUFFIXES = {".txt", ".md", ".markdown"}
@@ -282,6 +286,46 @@ def _chunks_from_sections(
     return result
 
 
+def _docx_table_text(tbl: ET.Element, w: str) -> str:
+    """DOCX 表格 → 文本。
+
+    2 列以上的规整表转 Markdown；单列/单行（公文表单常见）直接摊平，
+    不能因为“不是二维表”就把里面的正文丢掉。
+    """
+    rows: list[list[str]] = []
+    for tr in tbl.findall(f"{w}tr"):
+        cells: list[str] = []
+        for tc in tr.findall(f"{w}tc"):
+            text = "".join(t.text or "" for t in tc.iter(f"{w}t")).strip()
+            cells.append(text)
+        if any(cells):
+            rows.append(cells)
+    if not rows:
+        return ""
+    width = max(len(r) for r in rows)
+    if width >= 2 and len(rows) >= 2:
+        md = _table_markdown(rows)
+        if md:
+            return "【表格】\n" + md
+    flat = [c for row in rows for c in row if c.strip()]
+    return "\n".join(flat)
+
+
+def _docx_blocks(el: ET.Element, w: str):
+    """按文档顺序遍历块；内容控件（w:sdt）里的段落/表格也要进去。"""
+    for child in list(el):
+        tag = child.tag
+        if tag == f"{w}p":
+            yield ("p", child)
+        elif tag == f"{w}tbl":
+            yield ("tbl", child)
+        elif tag == f"{w}sdt":
+            content = child.find(f"{w}sdtContent")
+            yield from _docx_blocks(content if content is not None else child, w)
+        elif tag == f"{w}customXml":
+            yield from _docx_blocks(child, w)
+
+
 def docx_sections(path: str | Path) -> list[tuple[int, str]]:
     """DOCX → [(节号, 正文)]；入库与阅读视图共用同一份解析。"""
     file_path = Path(path)
@@ -307,28 +351,20 @@ def docx_sections(path: str | Path) -> list[tuple[int, str]]:
             sections.append((sec, text))
         current = []
 
-    for child in list(body):
-        if child.tag == f"{w}p":
-            style = child.find(f".//{w}pStyle")
+    for kind, node in _docx_blocks(body, w):
+        if kind == "p":
+            style = node.find(f".//{w}pStyle")
             style_val = (style.get(f"{w}val") or "") if style is not None else ""
-            text = "".join(t.text or "" for t in child.iter(f"{w}t")).strip()
+            text = "".join(t.text or "" for t in node.iter(f"{w}t")).strip()
             if style_val.lower().startswith(("heading", "标题")) and current:
                 flush()
                 sec += 1
             if text:
                 current.append(text)
-        elif child.tag == f"{w}tbl":
-            rows: list[list[str]] = []
-            for tr in child.findall(f".//{w}tr"):
-                cells = [
-                    "".join(t.text or "" for t in tc.iter(f"{w}t")).strip()
-                    for tc in tr.findall(f"{w}tc")
-                ]
-                if any(cells):
-                    rows.append(cells)
-            md = _table_markdown(rows)
-            if md:
-                current.append("【表格】\n" + md)
+        else:
+            block = _docx_table_text(node, w)
+            if block:
+                current.append(block)
     flush()
     if not sections:
         raise ValueError(f"DOCX 未解析出正文: {file_path.name}")
@@ -400,7 +436,11 @@ def ingest_pptx(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
 
 
 def ingest_path(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
-    """按后缀分流：pdf / txt·md / epub。"""
+    """按后缀分流：pdf / txt·md / epub / docx / pptx。
+
+    DOCX/PPTX 优先用 LibreOffice 转 PDF 再按页解析：版面、表格、页号与原件一致，
+    阅读视图与“原件页”也复用这份 PDF；没有 soffice 时退回 XML 解析。
+    """
     file_path = Path(path)
     suffix = file_path.suffix.lower()
     if suffix == ".pdf":
@@ -409,9 +449,16 @@ def ingest_path(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
         return ingest_text(file_path, doc_id=doc_id)
     if suffix == ".epub":
         return ingest_epub(file_path, doc_id=doc_id)
-    if suffix == ".docx":
-        return ingest_docx(file_path, doc_id=doc_id)
-    if suffix == ".pptx":
+    if suffix in (".docx", ".pptx"):
+        name = doc_id or file_path.name
+        preview = ensure_preview(file_path, name)
+        if preview is not None:
+            try:
+                return ingest_pdf(preview, doc_id=name)
+            except Exception:  # noqa: BLE001
+                logger.exception("按 PDF 解析失败，退回 XML：%s", file_path.name)
+        if suffix == ".docx":
+            return ingest_docx(file_path, doc_id=doc_id)
         return ingest_pptx(file_path, doc_id=doc_id)
     raise ValueError(
         f"暂不支持的格式 {suffix or '(无后缀)'}，仅支持: {', '.join(sorted(_SUPPORTED_SUFFIXES))}"
@@ -422,6 +469,7 @@ def list_data_files(data_dir: str | Path | None = None) -> list[Path]:
     """列出 data/（含 uploads 子目录）下可入库文件，按路径名排序。
 
     跳过 data/notes：那是 P4 主动笔记目录，不应进书库 / MCP list_docs / 重建索引。
+    跳过 data/previews：Office 转出的 PDF 是原件页缓存，不是用户导入的书。
     """
     root = Path(data_dir) if data_dir else _DATA_DIR
     if not root.is_dir():
@@ -434,7 +482,7 @@ def list_data_files(data_dir: str | Path | None = None) -> list[Path]:
             rel_parts = p.relative_to(root).parts
         except ValueError:
             rel_parts = p.parts
-        if rel_parts and rel_parts[0].lower() == "notes":
+        if rel_parts and rel_parts[0].lower() in ("notes", "previews"):
             continue
         files.append(p)
     return sorted(files, key=lambda x: str(x).lower())

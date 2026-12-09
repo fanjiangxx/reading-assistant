@@ -19,3 +19,4 @@ eval/chroma_db/
 临时.py
 *.log
 
+data/previews/

@@ -4,7 +4,11 @@ FROM python:3.13-slim-bookworm
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        libreoffice-writer \
+        libreoffice-impress \
+        fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
 # Install deps before copying app code so rebuilds stay faster when only .py changes.

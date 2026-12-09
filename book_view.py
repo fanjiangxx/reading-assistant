@@ -19,6 +19,7 @@ from ingest_pdf import (
     list_data_files,
     pptx_sections,
 )
+from pdf_preview import preview_pdf
 from store import load_chunks
 
 _SECTION_SEP = "\n\n"
@@ -106,10 +107,14 @@ def _load_units(doc_id: str) -> list[tuple[int, str]]:
         units = _epub_unit_texts(path)
     elif suffix == ".pdf":
         units = _pdf_unit_texts(path)
-    elif suffix == ".docx":
-        units = _docx_unit_texts(path)
-    elif suffix == ".pptx":
-        units = _pptx_unit_texts(path)
+    elif suffix in (".docx", ".pptx"):
+        preview = preview_pdf(doc_id)
+        if preview is not None:
+            units = _pdf_unit_texts(preview)
+        elif suffix == ".docx":
+            units = _docx_unit_texts(path)
+        else:
+            units = _pptx_unit_texts(path)
     elif suffix in _TEXT_SUFFIXES:
         units = _text_unit_texts(path)
     else:
