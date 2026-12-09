@@ -1,0 +1,140 @@
+{
+  "total": 10,
+  "profile": "rrf_k5",
+  "verdicts": {
+    "pass": 10,
+    "review": 0,
+    "fail": 0
+  },
+  "by_category": {
+    "表格": {
+      "pass": 10,
+      "review": 0,
+      "fail": 0
+    }
+  },
+  "judge_errors": 0,
+  "results": [
+    {
+      "id": "q017",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    },
+    {
+      "id": "q023",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    },
+    {
+      "id": "q026",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    },
+    {
+      "id": "q027",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    },
+    {
+      "id": "q028",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    },
+    {
+      "id": "q036",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    },
+    {
+      "id": "q041",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    },
+    {
+      "id": "q044",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    },
+    {
+      "id": "q047",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    },
+    {
+      "id": "q058",
+      "category": "表格",
+      "type": "numeric",
+      "verdict": "pass",
+      "gate_ok": true,
+      "tool_ok": true,
+      "evidence_ok": true,
+      "claim": 1.0,
+      "numeric_ok": true,
+      "sim": null
+    }
+  ],
+  "jsonl": "/app/eval/runs/tutor_hard_20261209_044124_table_final2.jsonl"
+}

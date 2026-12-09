@@ -294,13 +294,26 @@ def main() -> None:
         print("没有匹配的题。")
         return
 
+    if not args.no_embed and items and all(
+        x.get("type") == "numeric" for x in items
+    ):
+        args.no_embed = True
+        print("全部是数值题：跳过 embedding，用确定性数字判分。")
+
     embeddings = None
     if not args.no_embed:
         model_name = (
             os.getenv("FINRAG_EMBEDDING_MODEL")
-            or "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+            or "BAAI/bge-small-zh-v1.5"
         ).strip()
-        embeddings = HuggingFaceEmbeddings(model_name=model_name)
+        try:
+            embeddings = HuggingFaceEmbeddings(
+                model_name=model_name,
+                model_kwargs={"local_files_only": True},
+            )
+        except Exception as exc:  # noqa: BLE001
+            # 模型没缓存/离线不可用不应该让整轮评测崩：降级为无 sim。
+            print(f"EMBED INIT WARN（继续无 sim）：{type(exc).__name__}: {exc}")
 
     runs_dir = Path(__file__).with_name("runs")
     runs_dir.mkdir(exist_ok=True)
