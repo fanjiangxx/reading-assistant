@@ -61,6 +61,33 @@ _REFUSE_MARKERS = (
 )
 _CITE_RE = re.compile(r"\[([^\]]+?)\s+p\.(\d+)\]")
 _JSON_RE = re.compile(r"\{.*\}", re.S)
+_NUM_RE = re.compile(r"-?\d+(?:,\d{3})*(?:\.\d+)?")
+
+
+def _numbers(text: str) -> list[float]:
+    """抽答案里的数字；先去掉引用标签，避免把页码/年份当答案。"""
+    s = _CITE_RE.sub(" ", text or "")
+    s = re.sub(r"\[[^\]]*\]", " ", s)
+    out: list[float] = []
+    for m in _NUM_RE.findall(s):
+        try:
+            out.append(float(m.replace(",", "")))
+        except ValueError:
+            continue
+    return out
+
+
+def _numeric_match(gold: str, answer: str, rel: float = 0.01) -> bool | None:
+    """数值题确定性判分：金标数字在答案里按相对误差命中；无金标数字返回 None。"""
+    gs = _numbers(gold)
+    if not gs:
+        return None
+    ans = _numbers(answer)
+    for g in gs:
+        for a in ans:
+            if abs(a - g) <= max(abs(g) * rel, 0.01):
+                return True
+    return False
 
 
 def _norm(text: str) -> str:
@@ -193,9 +220,17 @@ def _fused(
     claim: float,
     sim: float | None,
     judge: dict | None,
+    numeric_ok: bool | None = None,
 ) -> str:
-    """融合判决：规则是硬门槛，judge 是语义意见，冲突进 review。"""
+    """融合判决：规则是硬门槛；数值题优先用确定性数字匹配；judge 只补语义。"""
     if not gate_ok:
+        return "fail"
+    if numeric_ok is True:
+        return "pass"
+    if numeric_ok is False:
+        # 数字不在答案里，但 judge 认为语义答对：不硬判死，交人看
+        if judge and "error" not in judge and judge.get("correct") and judge.get("faithful"):
+            return "review"
         return "fail"
     s = sim if sim is not None else 0.0
     if judge and "error" not in judge:
@@ -345,7 +380,18 @@ def main() -> None:
                     judge_errors += 1
                     _safe_print(f"JUDGE WARN: {judge['error'][:160]}")
 
-            verdict = _fused(gate_ok=gate_ok, claim=claim, sim=sim, judge=judge)
+            numeric_ok = None
+            if item.get("type") == "numeric":
+                numeric_ok = _numeric_match(
+                    item.get("gold_answer") or "", answer or ""
+                )
+            verdict = _fused(
+                gate_ok=gate_ok,
+                claim=claim,
+                sim=sim,
+                judge=judge,
+                numeric_ok=numeric_ok,
+            )
             counts[verdict] += 1
             bucket = by_category.setdefault(
                 item["category"], {"pass": 0, "review": 0, "fail": 0}
@@ -355,6 +401,7 @@ def main() -> None:
             _safe_print(
                 f"verdict={verdict} gate={gate_ok} tool={tool_ok} "
                 f"evidence={evidence_ok} refuse={refusal_ok} "
+                f"numeric={numeric_ok} "
                 f"claim={claim:.3f} sim={sim if sim is None else round(sim, 3)}"
             )
             if judge and "error" not in judge:
@@ -388,6 +435,7 @@ def main() -> None:
                         "evidence_ok": evidence_ok,
                         "refusal_ok": refusal_ok,
                         "claim_score": claim,
+                        "numeric_ok": numeric_ok,
                         "sim": sim,
                         "judge": judge,
                         "verdict": verdict,
@@ -417,6 +465,7 @@ def main() -> None:
                     "tool_ok": tool_ok,
                     "evidence_ok": evidence_ok,
                     "claim": round(claim, 3),
+                    "numeric_ok": numeric_ok,
                     "sim": None if sim is None else round(sim, 3),
                 }
             )

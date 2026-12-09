@@ -2,7 +2,7 @@
   {
     "id": "q017",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "截至报告期末，方洪波持有的美的集团股份数量是多少股？",
     "gold_answer": "116990492",
@@ -16,7 +16,7 @@
   {
     "id": "q023",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "2025年度美的集团聘请境内会计师事务所担任内部控制审计的审计费用是多少万元？",
     "gold_answer": "270",
@@ -30,7 +30,7 @@
   {
     "id": "q026",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "截至2025年末报告期末，美的集团实际担保总额占公司净资产的比例是多少？",
     "gold_answer": "23.55%",
@@ -44,7 +44,7 @@
   {
     "id": "q027",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "2025年度美的集团报告期末的股份总数是多少股？",
     "gold_answer": "7597145346",
@@ -58,7 +58,7 @@
   {
     "id": "q028",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "2025年6月24日美的集团完成了多少股回购股份的注销手续？",
     "gold_answer": "11090741",
@@ -72,7 +72,7 @@
   {
     "id": "q036",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "根据美的集团的重要性标准，单项计提坏账准备的应收账款/其他应收款等，其坏账准备期末余额占相关期末账面余额的比例达到多少以上才被视为重要？",
     "gold_answer": "10%",
@@ -86,7 +86,7 @@
   {
     "id": "q041",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "于2025年12月31日，美的集团发放贷款和垫款的账面价值是多少？（单位：人民币千元）",
     "gold_answer": "12401465",
@@ -100,7 +100,7 @@
   {
     "id": "q044",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "按担保方式划分，2025年12月31日美的集团质押贷款金额是多少千元？",
     "gold_answer": "11277960",
@@ -114,7 +114,7 @@
   {
     "id": "q047",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "2025年度美的集团结转至营业成本的存货成本是多少元？",
     "gold_answer": "334539034000",
@@ -128,7 +128,7 @@
   {
     "id": "q058",
     "category": "表格",
-    "type": "text",
+    "type": "numeric",
     "doc_id": "2025年美的财务报告.pdf",
     "question": "2025年度美的集团关键管理人员薪酬总额是多少千元？",
     "gold_answer": "318736",
