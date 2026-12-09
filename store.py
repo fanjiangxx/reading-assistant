@@ -2,28 +2,111 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 
 from ingest_pdf import Chunk, ingest_path, list_data_files
 
 logger = logging.getLogger(__name__)
 
+_ROOT = Path(__file__).resolve().parent
+_DATA_DIR = _ROOT / "data"
+_CACHE_FILE = _DATA_DIR / "previews" / "chunks_cache.json"
+_CODE_FILES = (
+    "ingest_pdf.py",
+    "ocr.py",
+    "vlm_caption.py",
+    "office_struct.py",
+    "pdf_preview.py",
+    "store.py",
+)
+
 _chunks: list[Chunk] | None = None
+# data/ 文件集合（路径+大小+修改时间）签名：worker 在另一个进程里导入新书，
+# API 进程的缓存必须能自己发现“库变了”，否则新书只有 /book/text 能看到、检索查不到。
+_sig: tuple | None = None
+
+
+def _data_signature() -> tuple:
+    try:
+        files = list_data_files()
+    except Exception:  # noqa: BLE001
+        return ()
+    sig: list[tuple[str, int, int]] = []
+    for path in files:
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        sig.append((str(path), int(st.st_size), int(st.st_mtime_ns)))
+    return tuple(sig)
+
+
+def _code_signature() -> tuple:
+    """解析器代码变了，旧的落盘缓存也不能再用（避免改了 parser 还读旧块）。"""
+    sig: list[tuple[str, int, int]] = []
+    for name in _CODE_FILES:
+        path = _ROOT / name
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        sig.append((name, int(st.st_size), int(st.st_mtime_ns)))
+    return tuple(sig)
+
+
+def _signature() -> tuple:
+    return (_data_signature(), _code_signature())
+
+
+def _sig_json(sig: tuple) -> list:
+    return [[list(x) for x in sig[0]], [list(x) for x in sig[1]]]
+
+
+def _read_disk(sig_json: list) -> list[Chunk] | None:
+    if not _CACHE_FILE.is_file():
+        return None
+    try:
+        data = json.loads(_CACHE_FILE.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    if data.get("sig") != sig_json:
+        return None
+    chunks = data.get("chunks")
+    if not isinstance(chunks, list) or not chunks:
+        return None
+    return chunks
+
+
+def _write_disk(sig_json: list, chunks: list[Chunk]) -> None:
+    try:
+        _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _CACHE_FILE.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps({"sig": sig_json, "chunks": chunks}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        tmp.replace(_CACHE_FILE)
+    except Exception:  # noqa: BLE001
+        logger.warning("写切块缓存失败（不影响本次加载）")
 
 
 def clear_chunks() -> None:
     """上传/重建前清空进程内切块缓存。"""
-    global _chunks
+    global _chunks, _sig
     _chunks = None
+    _sig = None
 
 
 def drop_doc_from_cache(doc_id: str) -> list[Chunk] | None:
     """缓存已热时就地去掉该书切块并返回新列表；未加载则返回 None（调用方再 load）。"""
-    global _chunks
+    global _chunks, _sig
     want = (doc_id or "").strip()
     if _chunks is None or not want:
         return None
     _chunks = [c for c in _chunks if str(c.get("doc_id") or "") != want]
+    _sig = None
     return _chunks
 
 
@@ -34,8 +117,18 @@ def load_chunks() -> list[Chunk]:
     默认 PDF 若存在，本来就会被 list_data_files 扫到；空目录应明确失败。
     单本解析失败（如坏 EPUB）跳过并打日志，不拖垮整库加载/删书重建。
     """
-    global _chunks
+    global _chunks, _sig
+    sig = _signature()
+    sig_json = _sig_json(sig)
+    if _chunks is not None and sig == _sig:
+        return _chunks
     if _chunks is None:
+        cached = _read_disk(sig_json)
+        if cached:
+            _chunks = cached
+            _sig = sig
+            return _chunks
+    if _chunks is None or sig != _sig:
         files = list_data_files()
         if not files:
             raise FileNotFoundError(
@@ -53,6 +146,8 @@ def load_chunks() -> list[Chunk]:
                 "data/ 下的文件都无法解析成切块。请检查 EPUB/PDF 是否损坏后重新导入。"
             )
         _chunks = merged
+        _sig = sig
+        _write_disk(sig_json, merged)
     return _chunks
 
 

@@ -12,7 +12,9 @@
 - 结构样例与评测：`eval/fixtures/` 下有可直接导入的 `office_merged_table.docx`（合并表头）和 `office_chart.pptx`（原生柱图）；`python eval/run_office_struct.py` 跑 4 题（开/关补强结果 4/4 vs 2/4）
 - 看结构：`GET /book/structure?doc_id=&page=` 返回该页表格/图表结构；「看原件」弹层点「结构」展开核对
 - 缓存刷新：`store.load_chunks()` 按 `data/` 文件签名（路径+大小+mtime）自动失效；worker 后台导入的新书**不用重启 API** 就能被检索到（多副本部署仍需共享版本通知）
+- 启动缓存：切块结果落盘到 `data/previews/chunks_cache.json`，签名含解析器代码；重启后首访 `/library` 约 0.2 秒，上传/删除/改 parser 自动失效
 - 扫描件 OCR：仅当页面 `get_text()` 极少（<20 字）时，用 Tesseract（`chi_sim+eng`）200dpi 渲染识别；结果按文件签名缓存在 `data/previews/ocr/`，`FINRAG_OCR=0` 可关闭；阅读区与入库共用缓存
+- PDF 图表说明：图表页（大图或图注+矢量绘制）用多模态模型 `qwen3-vl-plus` 生成“标题/坐标/系列/数值/趋势”，以 `【图表说明】` 并入该页 chunk；结果按页缓存、单本上限 `FINRAG_VLM_MAX_PAGES=20`，`FINRAG_VLM_CAPTION=0` 可关闭；Office 转出的 PDF 不重复生成
 - 答案渲染：聊天/笔记里的 GFM 表格会渲染成 `<table>`，不再挤成一行
 - 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后**增量**写入向量库（只嵌该书；同名先删旧块）并内存重建 BM25；导入失败会回滚删除刚写入文件，并给出可读 EPUB/ZIP 错误；侧栏可 **删除**（`DELETE /library`）；强制全量见 `FINRAG_REBUILD_INDEX` / `reindex.rebuild_all`；**本版不支持 MOBI/AZW3**（行程后续）
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
