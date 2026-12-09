@@ -21,13 +21,14 @@ _DEFAULT_CHUNK_SIZE = 600
 _DEFAULT_CHUNK_OVERLAP = 80
 
 
-class Chunk(TypedDict):
-    """一块正文：稳定 id、来源文件名、页码（从 1 起）、文本。"""
+class Chunk(TypedDict, total=False):
+    """一块内容：稳定 id、来源文件名、页码（从 1 起）、文本、元素类型。"""
 
     id: str
     doc_id: str
     page: int
     text: str
+    kind: str
 
 
 def chunk_settings() -> tuple[str, int, int]:
@@ -95,6 +96,34 @@ def split_pieces(
     return split_text(text or "", size=use_size, overlap=use_overlap)
 
 
+def _table_markdown(rows: list[list[str | None]]) -> str:
+    """把 PyMuPDF 抽出的二维表转成 Markdown；保留行列，空单元格留空。"""
+
+    def cell(v: str | None) -> str:
+        s = "" if v is None else str(v)
+        s = s.replace("\n", " ").replace("|", "\\|").strip()
+        return s[:200]
+
+    norm = [[cell(v) for v in row] for row in rows if row]
+    width = max((len(r) for r in norm), default=0)
+    if width < 2 or len(norm) < 2:
+        return ""
+    norm = [r + [""] * (width - len(r)) for r in norm]
+    lines = [
+        "| " + " | ".join(norm[0]) + " |",
+        "|" + "---|" * width,
+    ]
+    lines += ["| " + " | ".join(r) + " |" for r in norm[1:]]
+    return "\n".join(lines)
+
+
+def _pdf_tables_enabled() -> bool:
+    # 默认关：裸 TableFinder 的合并单元格/跨页表质量不稳，2026-12-08 试过
+    # 单独成块与附加页文本，34 题从 31 掉到 30/29；先保留 opt-in，等表格评测与质量门。
+    raw = (os.environ.get("FINRAG_PDF_TABLES") or "0").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def ingest_pdf(pdf_path: str | Path | None = None, doc_id: str | None = None) -> list[Chunk]:
     """打开一份 PDF，按页切块。默认读项目 data/ 下的美的年报。"""
     path = Path(pdf_path) if pdf_path else _DEFAULT_PDF
@@ -107,9 +136,26 @@ def ingest_pdf(pdf_path: str | Path | None = None, doc_id: str | None = None) ->
     doc = pymupdf.open(path)
     result: list[Chunk] = []
     n = 0
+    use_tables = _pdf_tables_enabled()
     try:
         for page_idx, page in enumerate(doc):
             page_text = page.get_text()
+            if use_tables:
+                table_mds: list[str] = []
+                try:
+                    found = page.find_tables().tables
+                except Exception:
+                    found = []
+                for table in found:
+                    try:
+                        md = _table_markdown(table.extract())
+                    except Exception:
+                        continue
+                    if md:
+                        table_mds.append(md)
+                if table_mds:
+                    # 表格不单独成 chunk：附在该页文本后，避免新候选挤掉正文页。
+                    page_text += "\n\n【表格】\n" + "\n\n".join(table_mds)
             for piece in split_pieces(page_text):
                 n = n + 1
                 result.append(
@@ -118,6 +164,7 @@ def ingest_pdf(pdf_path: str | Path | None = None, doc_id: str | None = None) ->
                         "doc_id": doc_id,
                         "page": page_idx + 1,
                         "text": piece,
+                        "kind": "text",
                     }
                 )
     finally:

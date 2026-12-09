@@ -326,6 +326,16 @@ bge-small-zh + query 前缀       16/18  MRR 0.750   ← 默认
 docker compose exec -T api python eval/embed_ab.py
 ```
 
+### 表格评测（10 题，单书）
+
+`eval/tutor_table_questions.json` 从 34 题 numeric 里选 10 道表格数值题，带 `doc_id` 单书检索；当前 **10/10**：
+
+```powershell
+docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard.py --questions tutor_table_questions.json
+```
+
+结论：简单数值表的数字本来就在 PDF 文本层里，单书检索已够；PDF 表格抽取（`FINRAG_PDF_TABLES`）默认关，只对合并单元格/跨页/图表再评估。
+
 ### Table path smoke test
 
 对点名上述成本行、且含「同比 / 增长」或「成本 / 金额 / 多少」的问句，`pipeline` 会走 `table_calc`：同比题用两年金额计算增长率；金额题返回表内 2025 年数值（单位：千元）。该路由为演示范围，不是通用表格引擎。
