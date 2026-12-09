@@ -212,6 +212,27 @@
     .md-body strong {
       font-weight: 700;
     }
+    .md-body table {
+      width: 100%;
+      margin: 0 0 0.9em;
+      border-collapse: collapse;
+      font-size: 0.92em;
+      font-family: var(--sans);
+    }
+    .md-body th,
+    .md-body td {
+      border: 1px solid var(--line);
+      padding: 6px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+    .md-body th {
+      background: color-mix(in srgb, var(--mark-soft) 60%, #fff);
+      font-weight: 650;
+    }
+    .md-body tr:nth-child(even) td {
+      background: color-mix(in srgb, var(--paper) 55%, #fff);
+    }
     .md-body .cite {
       margin: 0 2px;
       vertical-align: baseline;
@@ -252,8 +273,8 @@
       padding: 0;
       background: #e9e4da;
       display: flex;
-      justify-content: center;
-      align-items: flex-start;
+      flex-direction: column;
+      align-items: center;
     }
     .page-sheet-body img {
       display: block;
@@ -261,6 +282,21 @@
       max-width: 100%;
       height: auto;
       background: #fff;
+    }
+    .page-structure {
+      width: 100%;
+      max-height: 240px;
+      overflow: auto;
+      margin: 0;
+      padding: 12px 14px;
+      background: #fff;
+      border-top: 1px solid var(--line);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      text-align: left;
+      color: var(--ink);
     }
     .page-pos {
       align-self: center;
@@ -1289,8 +1325,10 @@
     </div>
     <div class="page-sheet-body" id="page-sheet-body">
       <img id="page-sheet-img" alt="原件页" />
+      <pre class="page-structure" id="page-structure" hidden></pre>
     </div>
     <div class="note-sheet-foot">
+      <button type="button" class="btn secondary" id="page-structure-btn" disabled>结构</button>
       <button type="button" class="btn secondary" id="page-prev">上一页</button>
       <span class="page-pos" id="page-pos">1 / 1</span>
       <button type="button" class="btn secondary" id="page-next">下一页</button>
@@ -1389,6 +1427,8 @@
     const pageSheetTitle = document.querySelector("#page-sheet-title");
     const pageSheetMeta = document.querySelector("#page-sheet-meta");
     const pageSheetImg = document.querySelector("#page-sheet-img");
+    const pageStructureEl = document.querySelector("#page-structure");
+    const pageStructureBtn = document.querySelector("#page-structure-btn");
     const pagePos = document.querySelector("#page-pos");
     const pagePrevBtn = document.querySelector("#page-prev");
     const pageNextBtn = document.querySelector("#page-next");
@@ -1420,6 +1460,7 @@
     let bookFullText = "";
     let bookPageTotal = 0;
     let bookPageCurrent = 1;
+    let pageStructBlocks = [];
     let bookIsLarge = false;
     let midWindowCenter = 0;
     let readerScrollTimer = null;
@@ -2455,6 +2496,38 @@
       }
     }
 
+    async function loadPageStructure(doc, page) {
+      pageStructBlocks = [];
+      if (pageStructureEl) {
+        pageStructureEl.hidden = true;
+        pageStructureEl.textContent = "";
+      }
+      if (pageStructureBtn) {
+        pageStructureBtn.disabled = true;
+        pageStructureBtn.textContent = "结构";
+      }
+      try {
+        const res = await fetch(
+          "/book/structure?doc_id=" +
+            encodeURIComponent(doc) +
+            "&page=" +
+            encodeURIComponent(page)
+        );
+        const data = await res.json();
+        if (!res.ok || !data || !data.ok) return;
+        if (selectedBook !== doc || bookPageCurrent !== page) return;
+        pageStructBlocks = data.blocks || [];
+        if (pageStructureEl) {
+          pageStructureEl.textContent = pageStructBlocks.join("\n\n");
+        }
+        if (pageStructureBtn) {
+          pageStructureBtn.disabled = pageStructBlocks.length === 0;
+        }
+      } catch (err) {
+        pageStructBlocks = [];
+      }
+    }
+
     function renderPageSheet() {
       if (!selectedBook || bookPageTotal < 1) return;
       const total = bookPageTotal;
@@ -2474,6 +2547,7 @@
       pagePos.textContent = page + " / " + total;
       pagePrevBtn.disabled = page <= 1;
       pageNextBtn.disabled = page >= total;
+      loadPageStructure(selectedBook, page);
     }
 
     function openPageSheet(page) {
@@ -2492,6 +2566,12 @@
       if (!pageSheet) return;
       pageSheet.classList.remove("open");
       pageSheet.setAttribute("aria-hidden", "true");
+      if (pageStructureEl) {
+        pageStructureEl.hidden = true;
+      }
+      if (pageStructureBtn) {
+        pageStructureBtn.textContent = "结构";
+      }
       if (pageSheetBackdrop) {
         pageSheetBackdrop.classList.remove("open");
         pageSheetBackdrop.hidden = true;
@@ -3078,6 +3158,13 @@
         pageSheetMeta.textContent = "原件页加载失败（可能还在转换，稍后再试）。";
       });
     }
+    if (pageStructureBtn) {
+      pageStructureBtn.addEventListener("click", () => {
+        if (!pageStructureEl || pageStructBlocks.length === 0) return;
+        pageStructureEl.hidden = !pageStructureEl.hidden;
+        pageStructureBtn.textContent = pageStructureEl.hidden ? "结构" : "收起结构";
+      });
+    }
     if (closeNoteSheetBtn) closeNoteSheetBtn.addEventListener("click", closeNoteSheet);
     if (closeNoteSheetOk) closeNoteSheetOk.addEventListener("click", closeNoteSheet);
     if (noteSheetBackdrop) noteSheetBackdrop.addEventListener("click", closeNoteSheet);
@@ -3439,13 +3526,55 @@
         );
         listItems = [];
       }
+      function splitRow(line) {
+        let s = line.trim();
+        if (s.startsWith("|")) s = s.slice(1);
+        if (s.endsWith("|")) s = s.slice(0, -1);
+        return s.split("|").map((c) => c.trim());
+      }
+      function isSeparator(line) {
+        return /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$/.test(line.trim());
+      }
 
-      lines.forEach((line) => {
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
         const trimmed = line.trim();
         if (!trimmed) {
           flushPara();
           flushList();
-          return;
+          continue;
+        }
+        // GFM 表格：表头行 + |---|---| 分隔行 + 数据行
+        if (
+          trimmed.startsWith("|") &&
+          i + 1 < lines.length &&
+          isSeparator(lines[i + 1])
+        ) {
+          flushPara();
+          flushList();
+          const head = splitRow(trimmed);
+          const rows = [];
+          i += 2;
+          while (i < lines.length && lines[i].trim().startsWith("|")) {
+            rows.push(splitRow(lines[i]));
+            i += 1;
+          }
+          i -= 1;
+          let html = "<table><thead><tr>";
+          head.forEach((c) => {
+            html += "<th>" + inlineMarkdown(c) + "</th>";
+          });
+          html += "</tr></thead><tbody>";
+          rows.forEach((r) => {
+            html += "<tr>";
+            head.forEach((_, idx) => {
+              html += "<td>" + inlineMarkdown(r[idx] || "") + "</td>";
+            });
+            html += "</tr>";
+          });
+          html += "</tbody></table>";
+          parts.push(html);
+          continue;
         }
         const h3 = trimmed.match(/^###\s+(.+)$/);
         const h2 = trimmed.match(/^##\s+(.+)$/);
@@ -3455,28 +3584,28 @@
           flushPara();
           flushList();
           parts.push("<h3>" + inlineMarkdown(h3[1]) + "</h3>");
-          return;
+          continue;
         }
         if (h2) {
           flushPara();
           flushList();
           parts.push("<h2>" + inlineMarkdown(h2[1]) + "</h2>");
-          return;
+          continue;
         }
         if (h1) {
           flushPara();
           flushList();
           parts.push("<h2>" + inlineMarkdown(h1[1]) + "</h2>");
-          return;
+          continue;
         }
         if (li) {
           flushPara();
           listItems.push(li[1]);
-          return;
+          continue;
         }
         flushList();
         para.push(trimmed);
-      });
+      }
       flushPara();
       flushList();
       return parts.join("") || "<p></p>";

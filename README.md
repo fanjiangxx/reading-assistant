@@ -8,7 +8,12 @@
 
 - 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB / DOCX / PPTX 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号；**DOCX/PPTX 先用 LibreOffice 归一成 PDF**（缓存 `data/previews/`，见 `pdf_preview.py`），`page` 为 PDF 页/slide 号，正文、表格、页号与原件一致；切块可配 `FINRAG_CHUNK_MODE=fixed|recursive`、`FINRAG_CHUNK_SIZE`、`FINRAG_CHUNK_OVERLAP`（默认 **fixed/600/80**；5b 消融见下）
 - 原件页：`GET /book/pages`（页数/类型）、`GET /book/page?page=N`（PNG）；阅读区「看原件」按页翻，PDF 与 Office 都能看。Office 转换依赖镜像里的 LibreOffice（镜像约 4.1GB），没有 `soffice` 时自动退回 XML 解析
-- Office 结构补强：DOCX 合并单元格（`gridSpan`/`vMerge`）还原成 Markdown 表、PPTX 原生图表（`c:chart`）读取类目/系列精确数值，按页追加到检索 chunk（不改 id/页码）；单列表单等噪声表自动跳过，见 `office_struct.py`
+- Office 结构补强：DOCX 合并单元格（`gridSpan`/`vMerge`）还原成 Markdown 表、PPTX 原生图表（`c:chart`）读取类目/系列精确数值，按页追加到检索 chunk（不改 id/页码）；单列表单等噪声表自动跳过，见 `office_struct.py`；`FINRAG_OFFICE_STRUCT=0` 可关闭
+- 结构样例与评测：`eval/fixtures/` 下有可直接导入的 `office_merged_table.docx`（合并表头）和 `office_chart.pptx`（原生柱图）；`python eval/run_office_struct.py` 跑 4 题（开/关补强结果 4/4 vs 2/4）
+- 看结构：`GET /book/structure?doc_id=&page=` 返回该页表格/图表结构；「看原件」弹层点「结构」展开核对
+- 缓存刷新：`store.load_chunks()` 按 `data/` 文件签名（路径+大小+mtime）自动失效；worker 后台导入的新书**不用重启 API** 就能被检索到（多副本部署仍需共享版本通知）
+- 扫描件 OCR：仅当页面 `get_text()` 极少（<20 字）时，用 Tesseract（`chi_sim+eng`）200dpi 渲染识别；结果按文件签名缓存在 `data/previews/ocr/`，`FINRAG_OCR=0` 可关闭；阅读区与入库共用缓存
+- 答案渲染：聊天/笔记里的 GFM 表格会渲染成 `<table>`，不再挤成一行
 - 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后**增量**写入向量库（只嵌该书；同名先删旧块）并内存重建 BM25；导入失败会回滚删除刚写入文件，并给出可读 EPUB/ZIP 错误；侧栏可 **删除**（`DELETE /library`）；强制全量见 `FINRAG_REBUILD_INDEX` / `reindex.rebuild_all`；**本版不支持 MOBI/AZW3**（行程后续）
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
 - Web 演示：FastAPI + SSE（可选 `rewrite` → `sources` → `token` → `done`）；中栏/右栏同款全书（`GET /book/text`），点命中经 `GET /book/locate` 只动右侧高亮；**大书（约 >8 万字）分段显示 + 右侧点命中再加载**，避免年报双栏卡死；无命中统一拒答

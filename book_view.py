@@ -80,7 +80,16 @@ def _pdf_unit_texts(path: Path) -> list[tuple[int, str]]:
     units: list[tuple[int, str]] = []
     try:
         for i, page in enumerate(doc):
-            units.append((i + 1, page.get_text() or ""))
+            text = page.get_text() or ""
+            if len(text.strip()) < 20:
+                # 扫描页：与入库共用 OCR 缓存，阅读区也能看到文字
+                try:
+                    from ocr import page_text as ocr_page_text
+
+                    text = ocr_page_text(path, i + 1) or text
+                except Exception:  # noqa: BLE001
+                    pass
+            units.append((i + 1, text))
     finally:
         doc.close()
     return units

@@ -20,6 +20,7 @@ dependencies = [
     "pwdlib[argon2]>=0.4",
     "pyjwt>=2.15",
     "pymupdf>=1.28.2",
+    "pytesseract>=0.3.13",
     "pymysql>=1.1",
     "python-dotenv>=1.2.4",
     "rank-bm25>=0.2.2",

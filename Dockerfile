@@ -9,10 +9,13 @@ RUN apt-get update \
         libreoffice-writer \
         libreoffice-impress \
         fonts-noto-cjk \
+        tesseract-ocr \
+        tesseract-ocr-chi-sim \
     && rm -rf /var/lib/apt/lists/*
 
 # Install deps before copying app code so rebuilds stay faster when only .py changes.
-COPY pyproject.toml README.md ./
+# README 放在 pip 之后：改文档不会让依赖层失效（否则每次改 README 都要重装 4 分钟）。
+COPY pyproject.toml ./
 # CPU torch first: default PyPI torch pulls multi-GB CUDA wheels and can fail in slim images.
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir \
@@ -36,6 +39,7 @@ RUN pip install --no-cache-dir --upgrade pip \
         "pwdlib[argon2]>=0.4" \
         "pyjwt>=2.15" \
         "pymupdf>=1.28.2" \
+        "pytesseract>=0.3.13" \
         "pymysql>=1.1" \
         "python-dotenv>=1.2.4" \
         "rank-bm25>=0.2.2" \

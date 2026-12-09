@@ -146,6 +146,18 @@ def ingest_pdf(pdf_path: str | Path | None = None, doc_id: str | None = None) ->
     try:
         for page_idx, page in enumerate(doc):
             page_text = page.get_text()
+            used_ocr = False
+            if len(page_text.strip()) < 20:
+                # 扫描件：没有文本层才 OCR，页面结果按文件签名缓存
+                try:
+                    from ocr import page_text as ocr_page_text
+
+                    ocr_text = ocr_page_text(path, page_idx + 1)
+                    if ocr_text.strip():
+                        page_text = ocr_text
+                        used_ocr = True
+                except Exception:  # noqa: BLE001
+                    logger.exception("OCR 失败，保留空页：%s p.%s", path, page_idx + 1)
             if use_tables:
                 table_mds: list[str] = []
                 try:
@@ -170,7 +182,7 @@ def ingest_pdf(pdf_path: str | Path | None = None, doc_id: str | None = None) ->
                         "doc_id": doc_id,
                         "page": page_idx + 1,
                         "text": piece,
-                        "kind": "text",
+                        "kind": "ocr" if used_ocr else "text",
                     }
                 )
     finally:
