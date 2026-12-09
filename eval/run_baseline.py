@@ -145,13 +145,19 @@ def _strip_list_prefix(part: str) -> str:
     return s.strip()
 
 
-def text_match(gold: str, answer: str) -> bool:
+def text_match(gold: str, answer: str, groups: list[list[str]] | None = None) -> bool:
     """文本题：关键词全覆盖；无分隔符时整段包含。
 
     分号/顿号拆出的片段若带（1）/4个：等前缀，前缀去掉后再比，
     避免模型答对要点却因枚举格式被判错。
+    groups 是“每组任一同义词命中”的验收口径，用于是非/口径题。
     """
     a = _norm_text(answer)
+    if groups:
+        for group in groups:
+            if not any(_norm_text(x) in a for x in group if x):
+                return False
+        return True
     g = _norm_text(gold)
     parts = [p for p in re.split(r"[、，,；;]", gold) if p.strip()]
     if len(parts) <= 1:
@@ -181,7 +187,7 @@ def grade(item: dict, hit_ok: bool, answer: str) -> bool:
     if t == "numeric":
         return hit_ok and numeric_match(item["gold"], answer)
     if t == "text":
-        return hit_ok and text_match(item["gold"], answer)
+        return hit_ok and text_match(item["gold"], answer, item.get("must_include_any"))
     if t == "refuse":
         return refuse_match(hit_ok, answer)
     raise ValueError(f"未知 type: {t!r}（题 {item.get('id')}）")

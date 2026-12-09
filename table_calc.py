@@ -131,7 +131,13 @@ def is_cost_table_question(problem: str) -> bool:
     text = (problem or "").strip()
     if detect_cost_row(text) is None:
         return False
-    return _wants_yoy(text) or _wants_amount(text)
+    # q010「合康新能…规模超过多少MW」含「能源」+「多少」，但不是成本表题；
+    # 这类规模/产能题不能走成本表硬路由。
+    if any(mark in text for mark in ("MW", "规模", "项目")):
+        return False
+    if _wants_yoy(text):
+        return True
+    return ("成本" in text or "金额" in text) and _wants_amount(text)
 
 
 def is_materials_table_question(problem: str) -> bool:

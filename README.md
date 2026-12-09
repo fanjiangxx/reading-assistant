@@ -2,7 +2,7 @@
 
 面向本地文档的检索增强问答（RAG）演示项目：将 PDF / TXT / Markdown / EPUB 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
 
-当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**31/34**（bge-small-zh 直跑 `eval/runs/20261208_101632.jsonl`；路径 18→27→29→30→31；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
+当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**33/34**（bge-small-zh 直跑 `eval/runs/20261209_064325.jsonl`；路径 18→27→29→30→31→33；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
 ## Features
 
@@ -92,7 +92,7 @@ FINRAG_RERANK=0
 # FINRAG_RERANK_MODEL=cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
 ```
 
-Rerank（粗排→精排）：官方推荐两阶段检索；本仓用本地 CrossEncoder（[retrieval-optimization](https://docs.langchain.com/oss/python/langchain/retrieval-optimization#rerank-retrieved-documents)），默认关闭以免拖慢演示。用户验收消融（`python eval/run_retrieval_ablation.py`，recall@5，金标页，2026-12-08，bge-small-zh）：vector **56.2%** · bm25 81.2% · **rrf 78.1%** · **rrf_rerank 78.1%**（本集精排无增益 → 默认关；旧 MiniLM 是 34.4/75.0）。报告：`eval/runs/retrieval_ablation_20261208_101032.json`。
+Rerank（粗排→精排）：官方推荐两阶段检索；本仓用本地 CrossEncoder（[retrieval-optimization](https://docs.langchain.com/oss/python/langchain/retrieval-optimization#rerank-retrieved-documents)）。代码默认 `FINRAG_RERANK=0`；本项目 `.env` 设为 **1**——34 题对比：开 33/34，关 30/34，当前语料精排有增益。用户验收消融（`python eval/run_retrieval_ablation.py`，recall@5，金标页，2026-12-08，bge-small-zh）：vector **56.2%** · bm25 81.2% · **rrf 78.1%** · **rrf_rerank 78.1%**（召回尺上精排无增益，端到端有增益；如实记录）。报告：`eval/runs/retrieval_ablation_20261208_101032.json`。
 
 ### Observability（LangSmith）
 
