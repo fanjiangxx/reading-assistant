@@ -60,8 +60,10 @@ pip install -e .
 
 ```text
 DEEPSEEK_API_KEY=your_key
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-FINRAG_MODEL=deepseek-flash
+# 当前项目用阿里云百炼 OpenAI 兼容端点 + DeepSeek Flash
+DEEPSEEK_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+FINRAG_MODEL=deepseek-v4.1-flash-1017
+# 官方 DeepSeek 仍可用：https://api.deepseek.com + deepseek-chat
 ```
 
 常用可选变量：

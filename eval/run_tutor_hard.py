@@ -190,7 +190,7 @@ def _judge(
             base_url=base_url,
             temperature=0,
             timeout=60,
-            max_tokens=500,
+            max_tokens=1500,
         )
         raw = llm.invoke(
             [{"role": "system", "content": system}, {"role": "user", "content": user}]
