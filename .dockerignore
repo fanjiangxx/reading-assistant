@@ -13,4 +13,6 @@ eval/chroma_db
 loadtest/
 *.log
 data/*.pdf
+data/uploads/*
+data/notes/*
 临时.py

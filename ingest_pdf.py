@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
 import zipfile
 from pathlib import Path
 from typing import TypedDict
+from xml.etree import ElementTree as ET
 
 import pymupdf
 from bs4 import BeautifulSoup
@@ -15,7 +17,7 @@ _ROOT = Path(__file__).resolve().parent
 _DATA_DIR = _ROOT / "data"
 _DEFAULT_PDF = _DATA_DIR / "2025年美的财务报告.pdf"
 _TEXT_SUFFIXES = {".txt", ".md", ".markdown"}
-_SUPPORTED_SUFFIXES = {".pdf", ".epub"} | _TEXT_SUFFIXES
+_SUPPORTED_SUFFIXES = {".pdf", ".epub", ".docx", ".pptx"} | _TEXT_SUFFIXES
 _DEFAULT_CHUNK_MODE = "fixed"
 _DEFAULT_CHUNK_SIZE = 600
 _DEFAULT_CHUNK_OVERLAP = 80
@@ -260,6 +262,143 @@ def ingest_epub(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
     return result
 
 
+def _chunks_from_sections(
+    doc_id: str, sections: list[tuple[int, str]], *, label: str = "节"
+) -> list[Chunk]:
+    result: list[Chunk] = []
+    n = 0
+    for page, text in sections:
+        for piece in split_pieces(text):
+            n += 1
+            result.append(
+                {
+                    "id": f"{doc_id}_{n:03d}",
+                    "doc_id": doc_id,
+                    "page": page,
+                    "text": piece,
+                    "kind": "text",
+                }
+            )
+    return result
+
+
+def docx_sections(path: str | Path) -> list[tuple[int, str]]:
+    """DOCX → [(节号, 正文)]；入库与阅读视图共用同一份解析。"""
+    file_path = Path(path)
+    if not file_path.exists():
+        raise FileNotFoundError(f"DOCX 不存在: {file_path}")
+    if file_path.suffix.lower() != ".docx":
+        raise ValueError(f"需要 .docx 文件，收到: {file_path.suffix or '(无后缀)'}")
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    with zipfile.ZipFile(file_path) as zf:
+        root = ET.fromstring(zf.read("word/document.xml"))
+    body = root.find(f"{w}body")
+    if body is None:
+        raise ValueError(f"DOCX 未解析出正文: {file_path.name}")
+
+    sections: list[tuple[int, str]] = []
+    current: list[str] = []
+    sec = 1
+
+    def flush() -> None:
+        nonlocal current
+        text = "\n".join(x for x in current if x.strip())
+        if text.strip():
+            sections.append((sec, text))
+        current = []
+
+    for child in list(body):
+        if child.tag == f"{w}p":
+            style = child.find(f".//{w}pStyle")
+            style_val = (style.get(f"{w}val") or "") if style is not None else ""
+            text = "".join(t.text or "" for t in child.iter(f"{w}t")).strip()
+            if style_val.lower().startswith(("heading", "标题")) and current:
+                flush()
+                sec += 1
+            if text:
+                current.append(text)
+        elif child.tag == f"{w}tbl":
+            rows: list[list[str]] = []
+            for tr in child.findall(f".//{w}tr"):
+                cells = [
+                    "".join(t.text or "" for t in tc.iter(f"{w}t")).strip()
+                    for tc in tr.findall(f"{w}tc")
+                ]
+                if any(cells):
+                    rows.append(cells)
+            md = _table_markdown(rows)
+            if md:
+                current.append("【表格】\n" + md)
+    flush()
+    if not sections:
+        raise ValueError(f"DOCX 未解析出正文: {file_path.name}")
+    return sections
+
+
+def ingest_docx(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
+    """DOCX：按标题切节，段落 + 表格 Markdown；page=节号（从 1 起）。"""
+    sections = docx_sections(path)
+    if doc_id is None:
+        doc_id = Path(path).name
+    return _chunks_from_sections(doc_id, sections, label="节")
+
+
+def pptx_sections(path: str | Path) -> list[tuple[int, str]]:
+    """PPTX → [(slide 号, 正文)]；入库与阅读视图共用同一份解析。"""
+    file_path = Path(path)
+    if not file_path.exists():
+        raise FileNotFoundError(f"PPTX 不存在: {file_path}")
+    if file_path.suffix.lower() != ".pptx":
+        raise ValueError(f"需要 .pptx 文件，收到: {file_path.suffix or '(无后缀)'}")
+    a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    with zipfile.ZipFile(file_path) as zf:
+        names = [
+            n
+            for n in zf.namelist()
+            if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)
+        ]
+        names.sort(key=lambda x: int(re.search(r"(\d+)\.xml$", x).group(1)))
+        sections: list[tuple[int, str]] = []
+        for idx, name in enumerate(names, start=1):
+            root = ET.fromstring(zf.read(name))
+            parts: list[str] = []
+            table_cell_texts: set[int] = set()
+            for tbl in root.iter(f"{a}tbl"):
+                rows: list[list[str]] = []
+                for tr in tbl.findall(f"{a}tr"):
+                    cells = []
+                    for tc in tr.findall(f"{a}tc"):
+                        cells.append(
+                            "".join(t.text or "" for t in tc.iter(f"{a}t")).strip()
+                        )
+                        table_cell_texts.update(id(t) for t in tc.iter(f"{a}t"))
+                    if any(cells):
+                        rows.append(cells)
+                md = _table_markdown(rows)
+                if md:
+                    parts.append("【表格】\n" + md)
+            texts = [
+                (t.text or "").strip()
+                for t in root.iter(f"{a}t")
+                if id(t) not in table_cell_texts and (t.text or "").strip()
+            ]
+            if texts:
+                parts.insert(0, "\n".join(texts))
+            if parts:
+                sections.append((idx, "\n".join(parts)))
+    if not sections:
+        raise ValueError(f"PPTX 未解析出正文: {file_path.name}")
+    return sections
+
+
+def ingest_pptx(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
+    """PPTX：一页一张 slide，文本 + 表格 Markdown；page=slide 序号（从 1 起）。"""
+    sections = pptx_sections(path)
+    if doc_id is None:
+        doc_id = Path(path).name
+    return _chunks_from_sections(doc_id, sections, label="页")
+
+
 def ingest_path(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
     """按后缀分流：pdf / txt·md / epub。"""
     file_path = Path(path)
@@ -270,6 +409,10 @@ def ingest_path(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
         return ingest_text(file_path, doc_id=doc_id)
     if suffix == ".epub":
         return ingest_epub(file_path, doc_id=doc_id)
+    if suffix == ".docx":
+        return ingest_docx(file_path, doc_id=doc_id)
+    if suffix == ".pptx":
+        return ingest_pptx(file_path, doc_id=doc_id)
     raise ValueError(
         f"暂不支持的格式 {suffix or '(无后缀)'}，仅支持: {', '.join(sorted(_SUPPORTED_SUFFIXES))}"
     )

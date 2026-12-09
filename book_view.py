@@ -11,7 +11,14 @@ from pathlib import Path
 import pymupdf
 from ebooklib import ITEM_DOCUMENT, epub
 
-from ingest_pdf import _DATA_DIR, _TEXT_SUFFIXES, _html_to_text, list_data_files
+from ingest_pdf import (
+    _DATA_DIR,
+    _TEXT_SUFFIXES,
+    _html_to_text,
+    docx_sections,
+    list_data_files,
+    pptx_sections,
+)
 from store import load_chunks
 
 _SECTION_SEP = "\n\n"
@@ -82,6 +89,14 @@ def _text_unit_texts(path: Path) -> list[tuple[int, str]]:
     return [(1, path.read_text(encoding="utf-8-sig"))]
 
 
+def _docx_unit_texts(path: Path) -> list[tuple[int, str]]:
+    return docx_sections(path)
+
+
+def _pptx_unit_texts(path: Path) -> list[tuple[int, str]]:
+    return pptx_sections(path)
+
+
 def _load_units(doc_id: str) -> list[tuple[int, str]]:
     path = resolve_book_path(doc_id)
     if path is None:
@@ -91,6 +106,10 @@ def _load_units(doc_id: str) -> list[tuple[int, str]]:
         units = _epub_unit_texts(path)
     elif suffix == ".pdf":
         units = _pdf_unit_texts(path)
+    elif suffix == ".docx":
+        units = _docx_unit_texts(path)
+    elif suffix == ".pptx":
+        units = _pptx_unit_texts(path)
     elif suffix in _TEXT_SUFFIXES:
         units = _text_unit_texts(path)
     else:

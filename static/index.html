@@ -1279,10 +1279,10 @@
     </div>
     <div class="drawer-body">
       <div class="dropzone" id="dropzone">
-        <strong>拖入 PDF / TXT / MD / EPUB</strong>
+        <strong>拖入 PDF / TXT / MD / EPUB / DOCX / PPTX</strong>
         <span>可一次多本，按队列串行导入。暂不支持 MOBI / AZW3。</span>
         <label class="btn secondary" for="book-file">选择文件</label>
-        <input id="book-file" type="file" multiple accept=".pdf,.txt,.md,.markdown,.epub,application/pdf,application/epub+zip,text/plain,text/markdown" />
+        <input id="book-file" type="file" multiple accept=".pdf,.txt,.md,.markdown,.epub,.docx,.pptx,application/pdf,application/epub+zip,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation" />
       </div>
       <p class="queue-title">导入队列</p>
       <ul id="import-queue"><li><p class="empty">还没有排队的文件。</p></li></ul>
@@ -1372,7 +1372,7 @@
       '</svg>';
     const CITE_RE = /\[([^\]\n]+?)\s+p\.(\d+)\]/g;
     const DEFERRED_EXT = /\.(mobi|azw3?)$/i;
-    const ALLOWED_EXT = /\.(pdf|txt|md|markdown|epub)$/i;
+    const ALLOWED_EXT = /\.(pdf|txt|md|markdown|epub|docx|pptx)$/i;
     // 超过此字数：中间栏窗口化、右侧先不装全书（避免年报双栏卡死）
     const LARGE_BOOK_CHARS = 80000;
     const BOOK_WINDOW_RADIUS = 14000;
@@ -3031,7 +3031,7 @@
             name: file.name,
             status: "error",
             progress: 0,
-            message: "不支持的格式。请用 PDF / TXT / MD / EPUB。",
+            message: "不支持的格式。请用 PDF / TXT / MD / EPUB / DOCX / PPTX。",
           });
           return;
         }
