@@ -110,6 +110,39 @@ def _expand_one(hit: dict, all_chunks: list[dict], *, max_chars: int, neighbors:
     return out
 
 
+_NUMERIC_Q_MARKERS = ("多少", "几", "比例", "金额", "总数", "同比", "增长", "占比", "汇率")
+
+
+def wants_prev_page(problem: str) -> bool:
+    """数值/表格题才补上一页：表格行常跨页，纯语义题补页只会加噪。"""
+    text = problem or ""
+    return any(m in text for m in _NUMERIC_Q_MARKERS)
+
+
+def expand_hits_prev_page(hits: list[dict] | None, problem: str, max_extra: int = 4) -> list[dict]:
+    """数值题把 hit 的上一页切块追加到证据末尾，救“表头/合计在上一页”的近失。"""
+    if not hits or not page_expand_enabled() or not wants_prev_page(problem):
+        return list(hits or [])
+    all_chunks: list[dict[str, Any]] = list(load_chunks())
+    seen = {str(h.get("id") or "") for h in hits}
+    extras: list[dict] = []
+    for hit in hits:
+        doc_id = str(hit.get("doc_id") or "")
+        try:
+            page = int(hit.get("page"))
+        except (TypeError, ValueError):
+            continue
+        for c in _page_chunks(doc_id, page - 1, all_chunks):
+            cid = str(c.get("id") or "")
+            if not cid or cid in seen:
+                continue
+            seen.add(cid)
+            extras.append(c)
+            if len(extras) >= max_extra:
+                return list(hits) + extras
+    return list(hits) + extras
+
+
 def expand_hits_same_page(hits: list[dict] | None) -> list[dict]:
     """对检索命中做同页扩窗；关闭开关或空命中则原样返回。"""
     if not hits:
