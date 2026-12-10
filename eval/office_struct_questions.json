@@ -1,0 +1,42 @@
+[
+  {
+    "id": "ot01",
+    "category": "复杂表格",
+    "type": "numeric",
+    "doc_id": "office_merged_table.docx",
+    "question": "2025年智能家居海外收入是多少万元？",
+    "gold_answer": "800",
+    "gold_pages": ["1"],
+    "requires_tools": ["search_book"]
+  },
+  {
+    "id": "ot02",
+    "category": "复杂表格",
+    "type": "numeric",
+    "doc_id": "office_merged_table.docx",
+    "question": "2025年分业务收入合计是多少万元？",
+    "gold_answer": "2000",
+    "gold_pages": ["1"],
+    "requires_tools": ["search_book"]
+  },
+  {
+    "id": "oc01",
+    "category": "图表",
+    "type": "numeric",
+    "doc_id": "office_chart.pptx",
+    "question": "2024年营业收入是多少？",
+    "gold_answer": "1200",
+    "gold_pages": ["1"],
+    "requires_tools": ["search_book"]
+  },
+  {
+    "id": "oc02",
+    "category": "图表",
+    "type": "numeric",
+    "doc_id": "office_chart.pptx",
+    "question": "2025年净利润是多少？",
+    "gold_answer": "180",
+    "gold_pages": ["1"],
+    "requires_tools": ["search_book"]
+  }
+]
