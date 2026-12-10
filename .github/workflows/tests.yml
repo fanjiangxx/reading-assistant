@@ -21,8 +21,9 @@ jobs:
           python -m pip --version
 
       # 只装单测需要的最小依赖：不拉 torch / embedding，30 秒内跑完。
+      # pymysql：会话单测直接 import 它来判断 IntegrityError/OperationalError。
       - name: Install test deps
-        run: python -m pip install --no-cache-dir "pytest>=8" pymupdf ebooklib beautifulsoup4
+        run: python -m pip install --no-cache-dir "pytest>=8" pymupdf ebooklib beautifulsoup4 pymysql
 
       # tee 留一份日志；pipefail 保证 pytest 失败时这一步也失败（否则 tee 会吞掉退出码）。
       - name: Run tests
