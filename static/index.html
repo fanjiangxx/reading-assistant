@@ -509,6 +509,12 @@
     .mode-row input { accent-color: var(--mark); }
     #ask-form { display: flex; gap: var(--space-sm); align-items: flex-end; }
     .near-miss { display: flex; flex-direction: column; gap: var(--space-sm); }
+    /* 引用被点开时，让「同步到我正在读」自己亮一下：既不抢阅读位置，也不让用户找不到入口 */
+    @keyframes syncAttn {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(92, 64, 51, 0); }
+      40% { box-shadow: 0 0 0 4px rgba(92, 64, 51, 0.18); }
+    }
+    #sync-to-mid.attention { animation: syncAttn 0.9s ease-in-out 2; }
     .near-miss-head {
       margin: 0;
       font-size: 13px;
@@ -2712,7 +2718,15 @@
       return /\.epub$/i.test(String(doc || ""));
     }
 
-    function citeChipLabel(page) {
+    function citeChipLabel(page, hitId, hits, fallbackSeq) {
+      // 同一页常常对应多个片段（EPUB 尤其明显）。有本轮命中列表就用它在列表里的序号，
+      // 没有（历史消息）就按出现顺序编号——无论是哪种，同一段话里的角标必须唯一。
+      const pool = Array.isArray(hits) && hits.length ? hits : null;
+      if (pool) {
+        const idx = pool.findIndex((h) => String(h.id) === String(hitId));
+        if (idx >= 0) return String(idx + 1);
+      }
+      if (fallbackSeq) return String(fallbackSeq);
       const doc = selectedBook || "";
       if (isEpubDoc(doc)) return "§" + page;
       if (/\.(txt|md|markdown)$/i.test(doc)) return "全文";
@@ -2722,19 +2736,66 @@
     function hitLocator(hit) {
       const doc = (hit && hit.doc_id) || selectedBook || "";
       const page = hit && hit.page != null ? hit.page : "?";
-      const cid = String((hit && hit.id) || "");
-      const m = cid.match(/_(\d+)$/);
-      const seg = m ? Number(m[1]) : 0;
       if (isEpubDoc(doc)) {
-        return "第 " + page + " 部分" + (seg ? " · 片段 " + seg : "");
+        return "第 " + page + " 部分";
       }
       if (/\.(txt|md|markdown)$/i.test(doc)) return "全文";
       return "第 " + page + " 页";
     }
 
+    // 引用跳转只高亮"最相关的那一句"，不是整块几千字。
+    // 依据：块是检索单位，用户核对时关心的是"哪句话支撑了这个结论"。
+    function questionTerms(q) {
+      const s = String(q || "").replace(
+        /[\s，。；：！？、“”‘’（）()《》〈〉【】\[\]0-9.,;:!?"'()\-]/g,
+        ""
+      );
+      const grams = new Set();
+      for (let i = 0; i + 2 <= s.length; i += 1) grams.add(s.slice(i, i + 2));
+      return Array.from(grams).slice(0, 40);
+    }
+
+    function sentenceHighlight(data, question) {
+      const start = Number(data && data.start);
+      const end = Number(data && data.end);
+      if (!bookFullText || !Number.isFinite(start) || !Number.isFinite(end)) {
+        return data;
+      }
+      if (end <= start) return data;
+      const chunk = bookFullText.slice(start, end);
+      const grams = questionTerms(question);
+      if (!grams.length || chunk.length < 80) return data;
+      const parts = chunk.split(/(?<=[。！？；\n])/);
+      let best = null;
+      let bestScore = 0;
+      let cursor = 0;
+      parts.forEach((piece) => {
+        const pieceStart = cursor;
+        cursor += piece.length;
+        if (!piece.trim()) return;
+        let hits = 0;
+        grams.forEach((g) => {
+          if (piece.includes(g)) hits += 1;
+        });
+        if (!hits) return;
+        const score = hits / Math.sqrt(Math.max(piece.length, 1));
+        if (score > bestScore) {
+          bestScore = score;
+          best = { from: pieceStart, to: pieceStart + piece.length };
+        }
+      });
+      if (!best) return data;
+      return Object.assign({}, data, {
+        start: start + best.from,
+        end: start + best.to,
+      });
+    }
+
     function jumpEvidenceToLocate(data) {
-      lastLocate = data;
-      syncToMidBtn.disabled = !(bookFullText && data);
+      // 段落级 → 句子级：只高亮与问题最相关的那一句，减少"满屏黄底"。
+      const narrowed = sentenceHighlight(data, lastQuestionText);
+      lastLocate = narrowed;
+      syncToMidBtn.disabled = !(bookFullText && narrowed);
       evidenceMeta.className = "reader-meta";
       evidenceMeta.textContent =
         "命中 " +
@@ -2747,7 +2808,7 @@
         }) +
         " · 已跳到附近原文";
       const mark = paintBookWindow(evidenceBody, bookFullText, {
-        highlight: data,
+        highlight: narrowed,
         forceWindow: bookIsLarge,
         markId: "evidence-hit",
       });
@@ -2756,6 +2817,10 @@
       } else {
         evidenceBody.scrollTop = 0;
       }
+      // 右栏的职责是"不打断阅读"：中间阅读区停在用户自己读到的地方，
+      // 要跟过去由用户点「同步到我正在读」决定。这里只提示按钮可用了。
+      syncToMidBtn.classList.add("attention");
+      setTimeout(() => syncToMidBtn.classList.remove("attention"), 1800);
     }
 
     async function openEvidence(hit) {
@@ -2805,18 +2870,19 @@
       }
     }
 
-    syncToMidBtn.addEventListener("click", () => {
+    function applyLocateToMid() {
       if (!lastLocate || !bookFullText) return;
       const mark = paintMidPane(null, lastLocate);
       readerMeta.className = "reader-meta";
-      readerMeta.textContent =
-        "已同步到证据位置 · 可继续划词（之后滚动仍由你控制）";
+      readerMeta.textContent = "已同步到证据位置 · 可继续划词（之后滚动仍由你控制）";
       if (mark && mark.scrollIntoView) {
         mark.scrollIntoView({ block: "center", behavior: "smooth" });
       } else {
         readerBody.scrollTop = Math.min(120, readerBody.scrollHeight / 4);
       }
-    });
+    }
+
+    syncToMidBtn.addEventListener("click", () => applyLocateToMid());
 
     function setPendingPassage(text) {
       pendingPassage = (text || "").trim();
@@ -3687,24 +3753,25 @@
       return parts.join("") || "<p></p>";
     }
 
-    function linkifyCitesInHtml(html) {
+    function linkifyCitesInHtml(html, hits) {
       const text = String(html || "");
       let out = "";
       let last = 0;
       CITE_RE.lastIndex = 0;
       let m;
+      let seq = 0;
       while ((m = CITE_RE.exec(text)) !== null) {
         out += text.slice(last, m.index);
         const id = m[1].trim();
         const page = m[2];
         const fullTag = escapeHtml(m[0]);
-        const hint = isEpubDoc(selectedBook)
-          ? "（EPUB 第 " + page + " 部分；无固定页码）"
-          : "";
+        const hit = findHit(id, page, hits);
+        const where = hit ? hitLocator(hit) : "";
+        seq += 1;
         out +=
           '<button type="button" class="cite" title="' +
           fullTag +
-          hint +
+          (where ? " · " + escapeHtml(where) : "") +
           '" aria-label="' +
           fullTag +
           '" data-cite-id="' +
@@ -3712,7 +3779,7 @@
           '" data-cite-page="' +
           escapeHtml(page) +
           '">' +
-          escapeHtml(citeChipLabel(page)) +
+          escapeHtml(citeChipLabel(page, id, hits, seq)) +
           "</button>";
         last = m.index + m[0].length;
       }
@@ -3720,13 +3787,13 @@
       return out;
     }
 
-    function linkifyCites(raw) {
-      return linkifyCitesInHtml(escapeHtml(raw));
+    function linkifyCites(raw, hits) {
+      return linkifyCitesInHtml(escapeHtml(raw), hits);
     }
 
-    function renderRichText(raw) {
+    function renderRichText(raw, hits) {
       const escaped = escapeHtml(String(raw || ""));
-      return linkifyCitesInHtml(renderMarkdownSubset(escaped));
+      return linkifyCitesInHtml(renderMarkdownSubset(escaped), hits);
     }
 
     function paintRich(el, raw, options) {
@@ -3734,7 +3801,7 @@
       const opts = options || {};
       const stepsHtml = opts.stepsHtml || "";
       el.classList.add("md-body");
-      el.innerHTML = stepsHtml + renderRichText(stripCiteNote(raw));
+      el.innerHTML = stepsHtml + renderRichText(stripCiteNote(raw), opts.hits);
       bindCiteClicks(el, {
         closeNoteOnCite: !!opts.closeNoteOnCite,
         hits: opts.hits,
@@ -3806,14 +3873,15 @@
         sourcesList.appendChild(p);
         return;
       }
-      lastHits.forEach((hit) => {
+      lastHits.forEach((hit, index) => {
         const box = document.createElement("div");
         box.className = "hit";
         box.dataset.hitId = String(hit.id || "");
         const toggle = document.createElement("button");
         toggle.type = "button";
-        toggle.textContent =
-          (hit.id || "片段") + " · " + hitLocator(hit);
+        // 与正文里的引用角标同号，用户才对得上「第 3 条」是哪段。
+        toggle.textContent = index + 1 + ". " + hitLocator(hit);
+        toggle.title = String(hit.id || "");
         const preview = document.createElement("p");
         preview.className = "preview";
         preview.textContent = hit.text || "";
