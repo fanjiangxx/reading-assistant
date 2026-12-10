@@ -29,3 +29,11 @@ dependencies = [
     "sentence-transformers>=3.0.0,<4",
     "transformers>=4.44,<5",
 ]
+
+[project.optional-dependencies]
+# 单测只依赖标准库 + 解析器；镜像里也装了 pytest，方便 `docker compose exec api pytest`。
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

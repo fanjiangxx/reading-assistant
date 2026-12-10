@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 import threading
 from pathlib import Path
 
 from bm25_store import ensure_bm25, reset_bm25
+from file_guard import backup_existing, backup_path, drop_backup, restore_backup
 from ingest_pdf import ingest_path, list_data_files
 from store import clear_chunks, drop_doc_from_cache, load_chunks
 from vector_store import (
@@ -22,32 +22,6 @@ logger = logging.getLogger(__name__)
 
 _ROOT = Path(__file__).resolve().parent
 _DATA_DIR = _ROOT / "data"
-
-# 同名重传的旧文件先挪成 xxx.bak（.bak 不在可入库后缀里，不会被当成书），
-# 新文件索引成功才删；失败自动还原，避免“传坏一本把好书顶掉”。
-BACKUP_SUFFIX = ".bak"
-
-
-def backup_existing(path: str | Path) -> Path | None:
-    """把已存在的同名书挪到 .bak 并返回备份路径；没有旧文件返回 None。"""
-    file_path = Path(path)
-    bak = file_path.with_name(file_path.name + BACKUP_SUFFIX)
-    if bak.exists():
-        bak.unlink(missing_ok=True)
-    if file_path.exists():
-        os.replace(file_path, bak)
-        return bak
-    return None
-
-
-def restore_backup(path: str | Path) -> bool:
-    """有 .bak 就还原（幂等：没有备份时什么都不做）。"""
-    file_path = Path(path)
-    bak = file_path.with_name(file_path.name + BACKUP_SUFFIX)
-    if bak.exists():
-        os.replace(bak, file_path)
-        return True
-    return False
 
 # 写操作串行化：上传、删除、全量重建都会动向量库 + 内存切块 + BM25，
 # 两个请求同时进来会互相踩（删到一半又被重嵌、BM25 用半截数据重建）。
@@ -83,7 +57,7 @@ def upsert_document(path: str | Path) -> dict:
     BM25 无持久库，用全量切块在内存重建（远便宜于重嵌全部向量）。
     """
     file_path = Path(path)
-    had_backup = file_path.with_name(file_path.name + BACKUP_SUFFIX).exists()
+    had_backup = backup_path(file_path).exists()
     try:
         new_chunks = ingest_path(file_path)
         if not new_chunks:
@@ -102,7 +76,7 @@ def upsert_document(path: str | Path) -> dict:
         else:
             file_path.unlink(missing_ok=True)  # 新书失败，不留半本
         raise
-    file_path.with_name(file_path.name + BACKUP_SUFFIX).unlink(missing_ok=True)
+    drop_backup(file_path)
     docs = sorted({c["doc_id"] for c in all_chunks})
     return {
         "doc_id": doc_id,

@@ -1,5 +1,7 @@
 # Reading Assistant（读书助手）
 
+[![unit tests](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml)
+
 面向本地文档的检索增强问答（RAG）演示项目：将 PDF / TXT / Markdown / EPUB / DOCX / PPTX 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
 
 当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**34/34**（bge-small-zh 直跑 `eval/runs/20261209_065808.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
@@ -99,6 +101,19 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e .
 ```
+
+## 测试
+
+单测只覆盖“纯逻辑 + 文件保护 + 入库门禁”，不调模型、不连数据库，**10 秒内跑完**：
+
+```text
+python -m pytest -q          # 本机 venv
+docker compose exec api pytest -q   # 容器里（镜像已装 pytest）
+```
+
+覆盖：引用校验（精确/唯一后缀/歧义/假引用留痕）、RRF 排序与去重、表格窄路由（按 `doc_id` 收窄、规模题不抢答、年报缺失不路由）、切块缓存签名（环境变量必须改变签名）、同名文件备份/还原、坏 DOCX/PPTX 与未知后缀的拒绝。
+
+CI：GitHub Actions 只装 `pytest + pymupdf + ebooklib + beautifulsoup4`，不拉 torch，push 即跑。
 
 ## Configuration
 

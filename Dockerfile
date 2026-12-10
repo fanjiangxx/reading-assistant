@@ -46,6 +46,9 @@ RUN pip install --no-cache-dir --upgrade pip \
         "sentence-transformers>=3.0.0,<4" \
         "transformers>=4.44,<5"
 
+# 测试依赖单独一层：只多几 MB，`docker compose exec api pytest -q` 开箱可用。
+RUN pip install --no-cache-dir "pytest>=8"
+
 COPY . .
 
 ENV FINRAG_HOST=0.0.0.0
