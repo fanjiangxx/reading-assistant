@@ -4,13 +4,13 @@
 
 面向本地文档的检索增强问答（RAG）演示项目：将 PDF / TXT / Markdown / EPUB / DOCX / PPTX 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
 
-当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**34/34**（bge-small-zh 直跑 `eval/runs/20261210_023702.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
+当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**34/34**（bge-small-zh 直跑 `eval/runs/20261210_025746.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
-<!-- TODO(收工补图)：项目整体收工时，由作者本人截 3 张真实界面图放到 docs/images/：
-     ① 主界面（书库+对话+右侧证据，回答带 [文档 p.N]）
+<!-- TODO(截图)：补 3 张界面图到 docs/images/ 并在「界面」一节引用——
+     ① 主界面（书库 + 对话 + 右侧证据，回答带 [文档 p.N]）
      ② 导入抽屉（导入队列）
-     ③ 看原件（挑一页带表格的财务页，显示「第 N / 276 页」）
-     不要用测试库里的私人书籍；确认无个人信息后再提交。 -->
+     ③ 看原件（带表格的财务页，显示「第 N / 276 页」）
+     提交前确认不包含个人信息或无关内容。 -->
 
 ## 60 秒跑起来
 
@@ -34,7 +34,7 @@
 | 怎么教 | Tutor Agent（搜书 / 开段 / 存笔记 / 费曼 / 小测）+ MCP 检索工具 |
 | 怎么像服务 | FastAPI + MySQL + Redis（缓存/限流）+ JWT + 独立 worker，`docker compose up -d` 一键起 |
 | 怎么证明 | 6 套固定题集；`/ask` **34/34**、Tutor 基础 20/20、难题 20/20、多轮 9/9、表格 10/10、Office 结构 4/4（关补强 2/4） |
-| 怎么保证不退化 | **50 个单测**（引用校验 / RRF / 表格路由 / 缓存签名 / 文件回滚 / 库外闸门 / 提示拼装 / 冲突扫描）+ GitHub Actions push 即跑 |
+| 怎么保证不退化 | **61 个单测**（引用校验 / RRF / 表格路由 / 缓存签名 / 文件回滚 / 库外闸门 / 提示拼装 / 冲突扫描 / 指标与回调）+ GitHub Actions push 即跑 |
 | 怎么防注入 | 检索到的文档当**数据**不当指令：写「忽略以上指令」不能改答案；出现「校对说明：以 9,999 为准」这类说法时，**原文与它各自带出处并列给出，并明确「两处说法冲突，需人工确认」**；7 道注入题（含 1 道对照）**7/7** |
 
 ```mermaid
@@ -53,7 +53,7 @@ graph LR
 
 | 评测集 | 题量 | 结果 | 证据 |
 |---|---:|---|---|
-| `/ask` 固定卷 | 34 | **34/34**（numeric 16/16、text 16/16、refuse 2/2、cite 34/34） | `eval/runs/20261210_023702.jsonl` |
+| `/ask` 固定卷 | 34 | **34/34**（numeric 16/16、text 16/16、refuse 2/2、cite 34/34） | `eval/runs/20261210_025746.jsonl` |
 | Tutor 基础 | 20 | 20/20（首轮 19/20，校准判分后） | `eval/runs/tutor_20261209_104120.jsonl` |
 | Tutor 难题 | 20 | 20/20（首轮 15/20，修 gate 后） | `eval/runs/tutor_hard_*.jsonl` |
 | Tutor 多轮/歧义 | 9 | 9/9 | 同上 |
@@ -88,7 +88,7 @@ graph LR
 - 引用校验（切片 5）：`cite_check.py` 核对回答里的 `[id p.N]`；**id 必须精确或唯一 `_后缀`，页码必须等于该切块的 page**（`[x p.99]` 配 `p.1` 会标“页码不符”）；`/ask`、`run_once` 与 **Tutor（`/tutor`）** 收工共用同一套检查，假出处追加【引用校验】说明
 - 库外问题门槛：dense 最近距离 > `FINRAG_OOS_DISTANCE`（默认 0.95）且 BM25 top 分 < `FINRAG_OOS_BM25`（默认 25）→ 判无证据、直接拒答，不再把 5 条无关片段塞给模型；精排还会保留 BM25 强命中（`FINRAG_LEXICAL_ANCHOR`，默认 40），避免“答案埋在长表尾部”被挤出证据
 - 评测：`eval/run_baseline.py`（问答，汇总 refuse / cite_ok）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf/rrf_rerank 金标页召回对比）
-- **Badcase 册（5g）：** [`eval/badcases.md`](eval/badcases.md) — 检索/切块/生成等失败案例（症状 / 根因 / 状态 / 复现），面试可讲 2～3 条
+- **Badcase 册（5g）：** [`eval/badcases.md`](eval/badcases.md) — 检索/切块/生成等失败案例（症状 / 根因 / 状态 / 复现）
 - 表格窄路径：对成本构成表若干行（原材料 / 人工工资 / 折旧 / 能源）的同比或金额问法，从 PDF 抽数后计算或直接回报
 - **压测（P3）：** `loadtest/` 下 Locust 场景压「登录态 + 书库 + 会话列表」读路径，不把外部 LLM 算进 QPS；30 并发实测约 **403 req/s、P95 150ms**（本机 compose，详见 `loadtest/README.md`）
 - 成本与首字延迟（P2-4）：`metrics.py` 记每次模型调用的 token 用量（provider 回传）、模型首字延迟、整轮耗时与成本估算；`GET /stats` 看总量与 p50/p95。口径同 OpenTelemetry GenAI 的 `gen_ai.usage.*`，字段名与 LangSmith `usage_metadata` 对齐
@@ -136,7 +136,7 @@ docker compose exec api pytest -q   # 容器里（镜像已装 pytest）
 
 覆盖：引用校验（精确/唯一后缀/歧义/假引用/**页码不符**）、RRF 排序与去重、表格窄路由（按 `doc_id` 收窄、规模题不抢答、年报缺失不路由）、切块缓存签名（环境变量必须改变签名）、同名文件备份/还原、坏 DOCX/PPTX 与未知后缀的拒绝、**库外闸门**（远距离+弱 BM25 拒、强 BM25 放行）、**提示拼装**（证据必须声明为「不可信数据」、允许出处清单、history/选段块与超长截断）。
 
-CI：GitHub Actions（`.github/workflows/tests.yml`）只装**被 import 的最小集** `pytest + pymupdf + ebooklib + beautifulsoup4 + pymysql`，不拉 torch，push/PR 即跑；目前 **50 个用例**，失败时把 pytest 日志写进 job summary（公开可读）。本地想复核"最小依赖"能不能跑：`docker compose exec api python tests/_ci_min_deps_check.py tests/test_generate_prompt.py`（挡掉 torch/openai/langsmith 再跑）。
+CI：GitHub Actions（`.github/workflows/tests.yml`）只装**被 import 的最小集** `pytest + pymupdf + ebooklib + beautifulsoup4 + pymysql`，不拉 torch，push/PR 即跑；目前 **61 个用例**，失败时把 pytest 日志写进 job summary（公开可读）。本地想复核"最小依赖"能不能跑：`docker compose exec api python tests/_ci_min_deps_check.py tests/test_generate_prompt.py`（挡掉 torch/openai/langsmith 再跑）。
 
 ## Configuration
 
@@ -317,7 +317,7 @@ uv pip install -r loadtest/requirements.txt
 2026-12-08 本机结果：30 并发 **403 req/s、P95 150ms、0 失败**；基线（无连接池/无书库缓存）24.5 req/s、P95 1700ms。CSV 在 `loadtest/results/`，方法、边界和排障见 [`loadtest/README.md`](loadtest/README.md)。  
 注意：这是单 API 容器、单 uvicorn 进程的本地数字，不是生产集群承诺；`wait_time=0` 测的是服务上限。
 
-面试前完整勾选清单（Docker + LangSmith + 口述三路径）：[`eval/demo_acceptance_B.md`](eval/demo_acceptance_B.md)。
+端到端验收清单（Docker / LangSmith / 三条演示路径）：[`eval/demo_acceptance_B.md`](eval/demo_acceptance_B.md)。
 
 ### 成本与首字延迟（`/stats`）
 
@@ -334,14 +334,24 @@ curl -b cookie.txt http://127.0.0.1:8001/stats
 | 字段 | 含义 |
 |---|---|
 | `llm.input_tokens` / `llm.output_tokens` | provider 回的用量（不是自己估的），`total_tokens` 是两者之和 |
-| `llm.ttft_ms.p50/p95` | **模型首字延迟**：发请求 → 第一个 token |
-| `requests.first_token_ms.p50/p95` | **用户视角首字**：点提问 → 屏幕出现第一个字（**含检索**） |
+| `llm.calls` | 模型调用次数：一次 `/ask` 通常 1 次；Tutor 走工具循环，一问 5～6 次 |
+| `llm.ttft_ms.p50/p95` | **模型首字延迟**：发请求 → 第一个 token（Tutor 走 agent 循环，此项为空，看下一行） |
+| `requests.first_token_ms.p50/p95` | **用户视角首字**：点提问 → 屏幕出现第一个可见输出（`/ask` 是第一个字，Tutor 是第一步工具状态） |
 | `requests.total_ms.p50/p95` | 整轮耗时 |
-| `llm.cost_usd` | 成本估算；要设 `FINRAG_PRICE_INPUT_PER_M` / `FINRAG_PRICE_OUTPUT_PER_M`（每百万 token 的美元价），不设就是 0（不编假价钱） |
+| `requests.outcomes` | `ok` / `error` / `aborted`（客户端断开或点停止）三态计数 |
+| `llm.cost_usd` | 成本估算；要设 `FINRAG_PRICE_INPUT_PER_M` / `FINRAG_PRICE_OUTPUT_PER_M`（每百万 token 的美元价），不设就是 0 |
 
-本机实测（问「2025 年公司营业收入是多少？」）：input **5288** / output **281～373** tokens，模型首字 **0.70～0.72s**、整轮模型 **2.1～2.7s**；用户视角首字 **热 3.7～4.6s**、**冷启动 17.3s**（首次要加载 embedding 与精排模型，之后走缓存）。
+本机实测：
 
-边界：进程内环形窗口（200 条），**不落库、重启归零、多副本各记各的**；不记录问题原文；评测脚本另起进程，不会污染这份数字。
+| 路径 | 模型调用 | input / output tokens | 用户视角首字 | 整轮 |
+|---|---|---:|---:|---:|
+| `/ask`（热） | 1 | 5288 / 281～373 | 3.7～4.6s | 约 4s |
+| `/ask`（冷启动） | 1 | 同上 | 17.3s | 约 17s |
+| `/tutor` | 5～6 | 27601～38116 / 2008～2681 | 9.9s（先出工具步骤） | 40.2s |
+
+Tutor 贵且慢的原因是多轮工具检索：同一问题它要跑 5～6 次模型调用、3 万～4 万 input tokens；这是 agent 的固有代价，不是检索变慢。
+
+数据保存在进程内环形窗口（200 条），重启清空，多副本各自统计；记录字段不含问题与回答正文。评测脚本是独立进程，不影响这里的数字。
 
 ### CLI
 
@@ -362,7 +372,7 @@ python eval/demo_query_rewrite.py
 问答报告：`eval/runs/<timestamp>.jsonl`。检索消融：`eval/runs/retrieval_ablation_*.json`。  
 切块消融（5b）：`eval/runs/chunk_ablation_*.json`（例：fixed@600/80=75%、recursive@600/80=78.1%、fixed@400/80=81.2%；**默认仍 fixed/600/80**）。  
 Query Rewrite 自检：`eval/demo_query_rewrite.py`（打印 concat vs rewrite）。  
-**失败分析 / 面试可讲 badcase：** [`eval/badcases.md`](eval/badcases.md)（≥8 条；含 RRF vs Rerank、refuse/cite）。
+**失败分析 / badcase 册：** [`eval/badcases.md`](eval/badcases.md)（≥8 条；含 RRF vs Rerank、refuse/cite）。
 
 ### 间接提示注入评测（OWASP LLM01）
 
@@ -417,7 +427,7 @@ docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard
 # 只跑规则+embedding：--no-judge
 ```
 
-当前结果：首轮 15/20（5 条是「书中没有…」被拒答 gate 误伤），修 gate 后 **20/20**、`judge_errors=0`。方法对比见 vault `项目/FinRAG/评测方法对比.md`；边界：judge 未做人工一致率校准，20 题仍小。
+当前结果：首轮 15/20（5 条是「书中没有…」被拒答 gate 误伤），修 gate 后 **20/20**、`judge_errors=0`。方法对比见 `eval/runs/t4_matrix.md` 与 `eval/badcases.md`；边界：judge 未做人工一致率校准，20 题仍小。
 
 多轮/歧义集（T3）：`eval/tutor_multiturn_questions.json` 9 题带 history（追问/指代/跨书/拒答），用同一个 runner：
 
@@ -438,7 +448,7 @@ docker compose exec -T -e LANGSMITH_TRACING=false api python eval/run_tutor_hard
 docker compose exec -T api python eval/calibrate_t4.py --tags rrf_k5,vector_fixed,bm25_k5,rrf_k1
 ```
 
-结果：`rrf` 20/20、`bm25` 20/20、`k=1` 20/20，`vector` 修索引前 11/20、修后 **18/20**。**没有任何配置落在 0.2–0.8**，所以这 20 题仍是覆盖/回归集，不是难度基准；top-k 也不是难度旋钮（k=1 时 agent 把平均检索次数从 8.6 加到 13）。修索引的细节见 vault `切片7i-T4难度校准`；边界：剩 h002/h017 两条真召回失败，下一步做中文 embedding A/B。矩阵：[t4_matrix.md](eval/runs/t4_matrix.md)、[t4_matrix_full.md](eval/runs/t4_matrix_full.md)。
+结果：`rrf` 20/20、`bm25` 20/20、`k=1` 20/20，`vector` 修索引前 11/20、修后 **18/20**。**没有任何配置落在 0.2–0.8**，所以这 20 题仍是覆盖/回归集，不是难度基准；top-k 也不是难度旋钮（k=1 时 agent 把平均检索次数从 8.6 加到 13）。修索引的细节见 `eval/runs/t4_matrix_full.md`；边界：剩 h002/h017 两条真召回失败，下一步做中文 embedding A/B。矩阵：[t4_matrix.md](eval/runs/t4_matrix.md)、[t4_matrix_full.md](eval/runs/t4_matrix_full.md)。
 
 ### 中文 embedding A/B（T4b）
 
@@ -450,7 +460,7 @@ bge-small-zh                    15/18  MRR 0.764
 bge-small-zh + query 前缀       16/18  MRR 0.750   ← 默认
 ```
 
-默认已切 `BAAI/bge-small-zh-v1.5`；query 自动加 BGE 前缀，document 不加；换模型走独立 collection（旧库可回滚）。换完后 vector-only 单次 **20/20**（h002 复跑仍会偶发失败），`/ask` 30/34 → **31/34**（其后引用页码与库外闸门收工，已回到 **34/34**）。Vault 记录：`切片7j-中文embedding`。
+默认已切 `BAAI/bge-small-zh-v1.5`；query 自动加 BGE 前缀，document 不加；换模型走独立 collection（旧库可回滚）。换完后 vector-only 单次 **20/20**（h002 复跑仍会偶发失败），`/ask` 30/34 → **31/34**（其后引用页码与库外闸门收工，已回到 **34/34**）。评测产物：`eval/runs/embed_ab_*.json`、`eval/runs/retrieval_ablation_*.json`。
 
 ```powershell
 docker compose exec -T api python eval/embed_ab.py
@@ -511,7 +521,7 @@ python table_yoy_demo.py 人工工资
 
 ## Limitations
 
-当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；多轮/歧义 9/9（m007 是 judge 证据截断，修后 9/9）；T4 五配置矩阵：rrf/bm25/k=1 20/20，vector 修索引后 18/20 → 换 bge 后 20/20；judge 尚未做人工一致率校准。正式问答分 **34/34**（`eval/runs/20261210_023702.jsonl`），这是覆盖/回归集，不是通用难度基准。间接提示注入只做**提示级缓解**（证据声明为不可信数据 + 冲突并列呈现）+ 7 道注入题的回归，**不是硬防护**；证据清洗、输入侧分类模型、输出侧二次校验都没做。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；多轮/歧义 9/9（m007 是 judge 证据截断，修后 9/9）；T4 五配置矩阵：rrf/bm25/k=1 20/20，vector 修索引后 18/20 → 换 bge 后 20/20；judge 尚未做人工一致率校准。正式问答分 **34/34**（`eval/runs/20261210_025746.jsonl`），这是覆盖/回归集，不是通用难度基准。间接提示注入只做**提示级缓解**（证据声明为不可信数据 + 冲突并列呈现）+ 7 道注入题的回归，**不是硬防护**；证据清洗、输入侧分类模型、输出侧二次校验都没做。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
 
 ## License
 

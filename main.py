@@ -158,11 +158,10 @@ def version():
 
 @app.get("/stats")
 def stats_api():
-    """P2-4：本进程的 token 用量、首字延迟、成本估算（需登录）。
+    """本进程的 token 用量、首字延迟与成本估算（需登录，JSON）。
 
-    口径：token 来自 provider 回的 usage；`llm.ttft_ms` 是模型首字，
-    `requests.first_token_ms` 是"用户从提问到看到第一个字"（含检索）。
-    进程内环形窗口，重启归零；不记录问题原文。
+    `llm.ttft_ms`：模型收到请求到首个 token；`requests.first_token_ms`：请求开始到
+    首个答案片段（含检索）。数据为进程内环形窗口，重启清空。
     """
     return JSONResponse(metrics.snapshot())
 
@@ -753,6 +752,7 @@ def ask_api(
     _t0 = time.perf_counter()
     _first_ms: float | None = None
     _ok = False
+    _error = False
     if not text:
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
@@ -914,6 +914,7 @@ def ask_api(
             yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("网页问答失败")
+        _error = True
         error_text = "（本轮出错，请重试）"
         yield ServerSentEvent(raw_data="出错了，详见服务端日志。", event="token")
         yield ServerSentEvent(raw_data="error", event="done")
@@ -922,7 +923,7 @@ def ask_api(
             endpoint="ask",
             first_token_ms=_first_ms,
             total_ms=(time.perf_counter() - _t0) * 1000,
-            ok=_ok,
+            outcome="ok" if _ok else ("error" if _error else "aborted"),
         )
         # 前端切走/刷新会断开连接：给这一轮留一条可回看的收尾，别只剩半截。
         if sid and user_saved and not saved and session_exists(sid):
@@ -1060,6 +1061,9 @@ def tutor_api(
                 return
             kind = ev.get("type")
             if kind == "step":
+                if _first_ms is None:
+                    # Tutor 的"第一个字"是第一步工具状态，不是最终答案的首个 token
+                    _first_ms = (time.perf_counter() - _t0) * 1000
                 yield ServerSentEvent(
                     event="step",
                     data={
@@ -1135,6 +1139,7 @@ def tutor_api(
         yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("Tutor 问答失败")
+        _error = True
         yield ServerSentEvent(raw_data="Tutor 出错了，详见服务端日志。", event="token")
         yield ServerSentEvent(raw_data="error", event="done")
     finally:
@@ -1142,7 +1147,7 @@ def tutor_api(
             endpoint="tutor",
             first_token_ms=_first_ms,
             total_ms=(time.perf_counter() - _t0) * 1000,
-            ok=_ok,
+            outcome="ok" if _ok else ("error" if _error else "aborted"),
         )
         if sid and user_saved and not saved and session_exists(sid):
             try:

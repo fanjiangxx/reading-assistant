@@ -1,10 +1,11 @@
-"""指标层单测：只测纯逻辑，不调模型、不连库。
+"""指标层单测：纯逻辑，不调模型、不连库。
 
-盯三件事：
-1. token 只认 provider 给的 usage，取不到就是 None（不猜、不造假）；
-2. p50/p95 与平均值的算法；
-3. 成本按环境变量算，没配价格就是 0（不编一个假价钱出来）。
+覆盖：provider usage 取值、p50/p95、成本按环境变量、请求结果三态、
+LangChain 回调记账（Tutor 路径）。
 """
+
+import json
+import os
 
 import pytest
 
@@ -22,12 +23,22 @@ class _Chunk:
         self.usage = usage
 
 
+class _Gen:
+    def __init__(self, message):
+        self.message = message
+
+
+class _LLMResult:
+    def __init__(self, llm_output=None, generations=None):
+        self.llm_output = llm_output or {}
+        self.generations = generations or []
+
+
 @pytest.fixture(autouse=True)
 def _clean():
     metrics.reset()
     for k in ("FINRAG_PRICE_INPUT_PER_M", "FINRAG_PRICE_OUTPUT_PER_M"):
-        if k in __import__("os").environ:
-            del __import__("os").environ[k]
+        os.environ.pop(k, None)
     yield
     metrics.reset()
 
@@ -52,15 +63,23 @@ def test_extract_usage_from_chunk():
 
 def test_record_and_snapshot_totals():
     metrics.record_llm_call(
-        model="m1", usage={"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
-        ttft_ms=500, total_ms=2000,
+        model="m1",
+        usage={"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
+        ttft_ms=500,
+        total_ms=2000,
     )
     metrics.record_llm_call(
-        model="m1", usage={"input_tokens": 300, "output_tokens": 30, "total_tokens": 330},
-        ttft_ms=1500, total_ms=6000,
+        model="m1",
+        usage={"input_tokens": 300, "output_tokens": 30, "total_tokens": 330},
+        ttft_ms=1500,
+        total_ms=6000,
     )
-    metrics.record_request(endpoint="ask", first_token_ms=1200, total_ms=7000, ok=True)
-    metrics.record_request(endpoint="ask", first_token_ms=800, total_ms=4000, ok=False)
+    metrics.record_request(
+        endpoint="ask", first_token_ms=1200, total_ms=7000, outcome="ok"
+    )
+    metrics.record_request(
+        endpoint="ask", first_token_ms=None, total_ms=4000, outcome="aborted"
+    )
 
     snap = metrics.snapshot()
     assert snap["llm"]["calls"] == 2
@@ -69,32 +88,35 @@ def test_record_and_snapshot_totals():
     assert snap["llm"]["avg_input_tokens"] == 200
     assert snap["llm"]["ttft_ms"]["p50"] == 1000
     assert snap["requests"]["count"] == 2
-    assert snap["requests"]["failed"] == 1
+    assert snap["requests"]["outcomes"] == {"ok": 1, "aborted": 1}
     assert snap["requests"]["endpoints"] == {"ask": 2}
-    assert snap["boundary"].startswith("进程内环形窗口")
 
 
 def test_cost_is_zero_when_prices_unset():
     metrics.record_llm_call(
-        model="m", usage={"input_tokens": 1_000_000, "output_tokens": 1_000_000},
-        ttft_ms=1, total_ms=10,
+        model="m",
+        usage={"input_tokens": 1_000_000, "output_tokens": 1_000_000},
+        ttft_ms=1,
+        total_ms=10,
     )
     snap = metrics.snapshot()
     assert snap["llm"]["cost_usd"] == 0
-    assert snap["pricing"]["input_per_m"] == 0
+    assert snap["pricing"]["configured"] is False
 
 
 def test_cost_uses_env_prices(monkeypatch):
     monkeypatch.setenv("FINRAG_PRICE_INPUT_PER_M", "2")
     monkeypatch.setenv("FINRAG_PRICE_OUTPUT_PER_M", "8")
     metrics.record_llm_call(
-        model="m", usage={"input_tokens": 1_000_000, "output_tokens": 500_000},
-        ttft_ms=1, total_ms=10,
+        model="m",
+        usage={"input_tokens": 1_000_000, "output_tokens": 500_000},
+        ttft_ms=1,
+        total_ms=10,
     )
     snap = metrics.snapshot()
-    # 1M×2/1M + 0.5M×8/1M = 2 + 4 = 6
+    # 1M × 2/1M + 0.5M × 8/1M = 6
     assert snap["llm"]["cost_usd"] == 6
-    assert snap["llm"]["avg_cost_usd"] == 6
+    assert snap["pricing"]["configured"] is True
 
 
 def test_percentile_handles_single_and_empty():
@@ -102,8 +124,48 @@ def test_percentile_handles_single_and_empty():
     assert metrics._pct([42.0], 95) == 42.0
 
 
-def test_snapshot_is_json_safe():
-    import json
+def test_snapshot_is_json_safe_and_has_no_free_text():
+    metrics.record_request(endpoint="ask", first_token_ms=None, total_ms=1.5)
+    snap = metrics.snapshot()
+    json.dumps(snap)
+    assert "boundary" not in snap
+    assert "note" not in snap["pricing"]
 
-    metrics.record_request(endpoint="ask", first_token_ms=None, total_ms=1.5, ok=True)
-    json.dumps(metrics.snapshot())  # 不抛异常即可
+
+def test_usage_from_langchain_reads_llm_output():
+    result = _LLMResult(
+        llm_output={"model_name": "m-x", "token_usage": {"prompt_tokens": 7, "completion_tokens": 3}}
+    )
+    usage, model = metrics.usage_from_langchain(result)
+    assert usage == {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
+    assert model == "m-x"
+
+
+def test_usage_from_langchain_falls_back_to_message_metadata():
+    message = type(
+        "_M",
+        (),
+        {
+            "usage_metadata": {"input_tokens": 5, "output_tokens": 2},
+            "response_metadata": {"model_name": "m-y"},
+        },
+    )()
+    result = _LLMResult(generations=[[_Gen(message)]])
+    usage, model = metrics.usage_from_langchain(result)
+    assert usage["total_tokens"] == 7
+    assert model == "m-y"
+
+
+def test_langchain_callback_records_call():
+    pytest.importorskip("langchain_core.callbacks")
+    callbacks = metrics.usage_callback()
+    assert callbacks, "应返回一个 LangChain 回调"
+    handler = callbacks[0]
+    handler.on_llm_start({}, ["hi"], run_id="r1")
+    handler.on_llm_end(
+        _LLMResult(llm_output={"token_usage": {"prompt_tokens": 11, "completion_tokens": 4}}),
+        run_id="r1",
+    )
+    snap = metrics.snapshot()
+    assert snap["llm"]["calls"] == 1
+    assert snap["llm"]["total_tokens"] == 15

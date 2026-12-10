@@ -20,6 +20,7 @@ from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 
 from bm25_store import ensure_bm25
+import metrics
 from book_view import book_locate, book_text
 from notes_store import list_notes as list_saved_notes
 from notes_store import save_note as persist_note
@@ -405,6 +406,8 @@ def stream_tutor(
             "doc_id": (doc_id or "").strip(),
             "mode": teach or "",
         },
+        # 记 token 用量：Tutor 不经过 gateway.chat，用回调记账
+        "callbacks": metrics.usage_callback(),
     }
 
     answer_parts: list[str] = []
