@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import time
 from collections import Counter
@@ -56,11 +57,60 @@ _ROOT = Path(__file__).resolve().parent
 # 必须在首次 LLM/Agent 调用前把 .env 灌进 os.environ（含 LANGSMITH_*）
 load_dotenv(_ROOT / ".env", override=True)
 logger = logging.getLogger(__name__)
-app = FastAPI()
+_PUBLIC_DOCS = (os.getenv("FINRAG_PUBLIC_DOCS") or "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+app = FastAPI(
+    title="FinRAG",
+    # 接口文档默认不对外：本地需要时设 FINRAG_PUBLIC_DOCS=1 再启动。
+    docs_url="/docs" if _PUBLIC_DOCS else None,
+    redoc_url="/redoc" if _PUBLIC_DOCS else None,
+    openapi_url="/openapi.json" if _PUBLIC_DOCS else None,
+)
 app.include_router(auth.router)
 
 # 「停止」用：前端点停止时记一下，生成循环每圈看一眼，尽快收尾。
 _STOPPED: set[str] = set()
+
+# 请求幂等键。浏览器 EventSource 断线后会按固定间隔自动重连同一个 GET，
+# /ask、/tutor 带副作用（落库 + 调模型），不去重就会把同一个问题写两遍、模型跑两遍。
+_RID_ACTIVE: set[str] = set()
+_RID_DONE: dict[str, float] = {}
+_RID_TTL_SECONDS = 300.0
+
+
+def _rid_expire() -> None:
+    """丢掉超过保留期的幂等键，避免长期运行后字典无界增长。"""
+    if len(_RID_DONE) < 512:
+        return
+    cutoff = time.time() - _RID_TTL_SECONDS
+    for key in [k for k, done_at in _RID_DONE.items() if done_at < cutoff]:
+        _RID_DONE.pop(key, None)
+
+
+def _rid_is_duplicate(rid: str) -> bool:
+    """同一个 rid 正在跑或刚跑完，都算重复请求。"""
+    if not rid:
+        return False
+    if rid in _RID_ACTIVE:
+        return True
+    done_at = _RID_DONE.get(rid)
+    return bool(done_at) and time.time() - done_at < _RID_TTL_SECONDS
+
+
+def _rid_begin(rid: str) -> None:
+    if rid:
+        _RID_ACTIVE.add(rid)
+
+
+def _rid_finish(rid: str) -> None:
+    if not rid:
+        return
+    _RID_ACTIVE.discard(rid)
+    _RID_DONE[rid] = time.time()
+    _rid_expire()
 
 
 def _client_ip(request: Request) -> str:
@@ -73,7 +123,7 @@ def _client_ip(request: Request) -> str:
 
 # N4：登录门禁。页面/版本/登录接口公开；其余数据与问答接口要 JWT。
 _PUBLIC_PATHS = {"/", "/version", "/favicon.ico"}
-_PUBLIC_PREFIXES = ("/auth/", "/docs", "/redoc", "/openapi.json")
+_PUBLIC_PREFIXES = ("/auth/",)
 _PROTECTED_PREFIXES = (
     "/ask",
     "/tutor",
@@ -737,6 +787,7 @@ def ask_api(
     session_id: str = "",
     doc_id: str = "",
     passage: str = "",
+    rid: str = "",
 ):
     """先发 sources / phase，再发 think / token。session_id 非空则多轮。
 
@@ -757,6 +808,11 @@ def ask_api(
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
         return
+    if _rid_is_duplicate(rid):
+        logger.info("忽略重复的问答请求：rid=%s session=%s", rid, sid)
+        yield ServerSentEvent(raw_data="duplicate", event="done")
+        return
+    _rid_begin(rid)
 
     # 限流放在最前：被挡住就不落库、不检索、不调模型。事件走 SSE，前端能提示。
     user = getattr(request.state, "user", None)
@@ -942,6 +998,7 @@ def ask_api(
                 )
             except Exception:  # noqa: BLE001
                 logger.exception("中断消息落库失败")
+        _rid_finish(rid)
 
 
 @app.get("/notes")
@@ -989,6 +1046,7 @@ def tutor_api(
     session_id: str = "",
     doc_id: str = "",
     mode: str = "",
+    rid: str = "",
 ):
     """P3–P5 Tutor：Agentic RAG + 笔记 + 可选费曼/小测。
 
@@ -1007,6 +1065,11 @@ def tutor_api(
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
         return
+    if _rid_is_duplicate(rid):
+        logger.info("忽略重复的 Tutor 请求：rid=%s session=%s", rid, sid)
+        yield ServerSentEvent(raw_data="duplicate", event="done")
+        return
+    _rid_begin(rid)
 
     # /ask 与 /tutor 共用一份配额：挡的是"刷接口"，不是只挡某一种问法。
     user = getattr(request.state, "user", None)
@@ -1167,6 +1230,7 @@ def tutor_api(
                 )
             except Exception:  # noqa: BLE001
                 logger.exception("Tutor 中断消息落库失败")
+        _rid_finish(rid)
 
 
 if __name__ == "__main__":

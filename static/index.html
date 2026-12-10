@@ -452,7 +452,7 @@
     .workspace-main {
       flex: 1;
       display: grid;
-      grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.15fr) minmax(0, 1.15fr);
+      grid-template-columns: minmax(420px, 1.3fr) minmax(0, 1fr) minmax(0, 0.95fr);
       gap: var(--space-md);
       padding: var(--space-md) var(--space-lg) var(--space-lg);
       align-items: stretch;
@@ -507,7 +507,7 @@
       user-select: none;
     }
     .mode-row input { accent-color: var(--mark); }
-    #ask-form { display: flex; gap: var(--space-sm); }
+    #ask-form { display: flex; gap: var(--space-sm); align-items: flex-end; }
     .passage-chip {
       display: none;
       align-items: flex-start;
@@ -538,6 +538,9 @@
     }
     #problem {
       flex: 1;
+      min-height: 44px;
+      max-height: 180px;
+      resize: vertical;
       border: 1px solid var(--line);
       background: #fff;
       color: var(--ink);
@@ -1253,7 +1256,7 @@
               </label>
             </div>
             <form id="ask-form">
-              <input id="problem" name="problem" placeholder="就这本书提一个问题；费曼模式可写主题如「情感精力」" autocomplete="off" />
+              <textarea id="problem" name="problem" rows="2" placeholder="就这本书提一个问题（Enter 发送，Shift+Enter 换行）" autocomplete="off"></textarea>
               <button class="btn" id="go" type="submit">提问</button>
             </form>
           </div>
@@ -1350,21 +1353,20 @@
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <div class="auth-gate" id="auth-gate" aria-hidden="true">
-    <form class="auth-card" id="auth-form">
-      <h1>读书助手 · 登录</h1>
-      <p class="auth-sub">登录后才能提问、看会话和原文。JWT 存在 HttpOnly Cookie 里，页面脚本读不到。</p>
-      <label class="auth-field">
-        用户名
-        <input id="auth-user" name="username" autocomplete="username" value="demo" required />
-      </label>
-      <label class="auth-field">
-        密码
-        <input id="auth-pass" name="password" type="password" autocomplete="current-password" required />
-      </label>
-      <p class="auth-error" id="auth-error" role="alert"></p>
-      <button class="btn block" id="auth-submit" type="submit">登录</button>
-      <p class="auth-hint">默认 <b>demo / demo123</b>；可用 <code>FINRAG_DEMO_PASSWORD</code> 改。生产请设 <code>FINRAG_JWT_SECRET</code>。</p>
-    </form>
+      <form class="auth-card" id="auth-form">
+        <h1>读书助手</h1>
+        <p class="auth-sub">登录后即可就当前这本书提问，并查看原文出处。</p>
+        <label class="auth-field">
+          用户名
+          <input id="auth-user" name="username" autocomplete="username" value="demo" required />
+        </label>
+        <label class="auth-field">
+          密码
+          <input id="auth-pass" name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <p class="auth-error" id="auth-error" role="alert"></p>
+        <button class="btn block" id="auth-submit" type="submit">登录</button>
+      </form>
   </div>
 
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
@@ -2024,7 +2026,12 @@
       });
       es.addEventListener("think", (message) => {
         if (run.done) return;
-        run.think += message.data || "";
+        // 服务端这条事件是 JSON 编码的字符串；不解析会显示成 \u6211 这样的转义串。
+        let piece = message.data || "";
+        try {
+          piece = JSON.parse(message.data);
+        } catch (_) {}
+        run.think += piece;
         if (isCurrent()) schedulePaint(run);
       });
       es.addEventListener("token", (message) => {
@@ -3748,10 +3755,33 @@
       // 不自动抢走中间阅读位置；仅在右侧列表就绪
     }
 
+    // 一次提问一个请求 id；连接重连沿用同一个，服务端据此去重，避免同一问题写两遍。
+    function newRequestId() {
+      try {
+        if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+      } catch (_) {}
+      return (
+        "r-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10)
+      );
+    }
+
+    // Enter 发送、Shift+Enter 换行：多行输入框的默认行为是换行，这里显式接管。
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      if (form.requestSubmit) form.requestSubmit();
+      else form.dispatchEvent(new Event("submit", { cancelable: true }));
+    });
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const problem = input.value.trim();
-      if (!problem || starting) return;
+      if (!problem) {
+        showToast("先写一个问题再发", "err");
+        input.focus();
+        return;
+      }
+      if (starting) return;
       if (bookSwitching) {
         showToast("正在切换书，稍等一下再问", "err");
         return;
@@ -3848,6 +3878,8 @@
         if (passageToSend) {
           url += "&passage=" + encodeURIComponent(passageToSend);
         }
+        // 幂等键：EventSource 断线会自动重连同一个 URL，服务端靠它认出重复请求。
+        url += "&rid=" + encodeURIComponent(newRequestId());
         refreshSessionTree();
         bindRun(run, url);
       } finally {

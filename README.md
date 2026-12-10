@@ -294,7 +294,7 @@ Compose 现在是 **api + worker + mysql + redis** 四件套（N3/P1）：
 - 登录：`POST /auth/login`，JSON `{"username":"demo","password":"demo123"}`；成功写 HttpOnly Cookie `finrag_token`。
 - 验证：`GET /auth/me`；退出：`POST /auth/logout`。
 - 密码用 `pwdlib` + Argon2 哈希，库里不存明文；`users.password_hash` 由启动时初始化，已有非空哈希不会被覆盖。
-- 关键环境变量：`FINRAG_JWT_SECRET`（生产必填）、`FINRAG_DEMO_PASSWORD`、`FINRAG_TOKEN_MINUTES`（默认 7 天）、`FINRAG_COOKIE_SECURE`（HTTPS 才设 1）。
+- 关键环境变量：`FINRAG_JWT_SECRET`（生产必填）、`FINRAG_DEMO_PASSWORD`、`FINRAG_TOKEN_MINUTES`（默认 7 天）、`FINRAG_COOKIE_SECURE`（HTTPS 才设 1）、`FINRAG_PUBLIC_DOCS`（默认 0，接口文档 `/docs`、`/redoc`、`/openapi.json` 不对外开放；本地调试设 1）。
 - 边界：JWT 无状态，退出只删 Cookie，不能立刻吊销已签发 token；demo 无注册/改密。
 
 ### 异步上传（P1）
