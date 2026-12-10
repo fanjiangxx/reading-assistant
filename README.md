@@ -65,7 +65,8 @@ graph LR
 - 主动笔记：`data/notes/*.md`（Obsidian 友好）；`GET/POST /notes`；网页「存成笔记」与侧栏列表；Tutor 也可落盘（工具写长期记忆；本版不用空挂 DB）
 - LangSmith 观测（P6 最小）：可选 env 打开 tracing；`/tutor` 根 run 名 `tutor`（含 tool calls），`/ask` 根 run 名 `ask`（`wrap_openai`）；无 key 时本地问答照常
 - MCP 检索（竖切 6）：`mcp_server.py` 暴露 `search_filings` / `list_docs`（stdio，供 Cursor 调用）；内部走同一套 `retrieve`，**不在 MCP 里调大模型**（Cursor 已验收）
-- 引用校验（切片 5）：`cite_check.py` 核对回答里的 `[id p.N]` 是否属于本轮命中；`/ask`、`run_once` 与 **Tutor（`/tutor`）** 收工共用同一套检查，假出处追加【引用校验】说明
+- 引用校验（切片 5）：`cite_check.py` 核对回答里的 `[id p.N]`；**id 必须精确或唯一 `_后缀`，页码必须等于该切块的 page**（`[x p.99]` 配 `p.1` 会标“页码不符”）；`/ask`、`run_once` 与 **Tutor（`/tutor`）** 收工共用同一套检查，假出处追加【引用校验】说明
+- 库外问题门槛：dense 最近距离 > `FINRAG_OOS_DISTANCE`（默认 0.95）且 BM25 top 分 < `FINRAG_OOS_BM25`（默认 25）→ 判无证据、直接拒答，不再把 5 条无关片段塞给模型；精排还会保留 BM25 强命中（`FINRAG_LEXICAL_ANCHOR`，默认 40），避免“答案埋在长表尾部”被挤出证据
 - 评测：`eval/run_baseline.py`（问答，汇总 refuse / cite_ok）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf/rrf_rerank 金标页召回对比）
 - **Badcase 册（5g）：** [`eval/badcases.md`](eval/badcases.md) — 检索/切块/生成等失败案例（症状 / 根因 / 状态 / 复现），面试可讲 2～3 条
 - 表格窄路径：对成本构成表若干行（原材料 / 人工工资 / 折旧 / 能源）的同比或金额问法，从 PDF 抽数后计算或直接回报
@@ -112,7 +113,7 @@ python -m pytest -q          # 本机 venv
 docker compose exec api pytest -q   # 容器里（镜像已装 pytest）
 ```
 
-覆盖：引用校验（精确/唯一后缀/歧义/假引用留痕）、RRF 排序与去重、表格窄路由（按 `doc_id` 收窄、规模题不抢答、年报缺失不路由）、切块缓存签名（环境变量必须改变签名）、同名文件备份/还原、坏 DOCX/PPTX 与未知后缀的拒绝。
+覆盖：引用校验（精确/唯一后缀/歧义/假引用/**页码不符**）、RRF 排序与去重、表格窄路由（按 `doc_id` 收窄、规模题不抢答、年报缺失不路由）、切块缓存签名（环境变量必须改变签名）、同名文件备份/还原、坏 DOCX/PPTX 与未知后缀的拒绝、**库外闸门**（远距离+弱 BM25 拒、强 BM25 放行）。
 
 CI：GitHub Actions 只装 `pytest + pymupdf + ebooklib + beautifulsoup4`，不拉 torch，push 即跑。
 

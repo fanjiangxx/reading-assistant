@@ -865,11 +865,14 @@ def ask_api(
                     yield ServerSentEvent(raw_data=extra, event="token")
             final_answer = clean_answer
             if not cite_report["ok"]:
+                cite_problems = list(cite_report["unknown_cites"]) + list(
+                    cite_report.get("page_mismatches") or []
+                )
                 yield ServerSentEvent(
                     event="cite_warning",
                     data={
-                        "count": len(cite_report["unknown_cites"]),
-                        "cites": cite_report["unknown_cites"][:10],
+                        "count": len(cite_problems),
+                        "cites": cite_problems[:10],
                     },
                 )
             if sid:
@@ -1062,22 +1065,21 @@ def tutor_api(
         # 与 /ask 同源：Tutor 本轮工具命中当作允许出处
         guarded, cite_report = apply_cite_guard(answer or "", hits)
         clean_answer = strip_cite_note(guarded)
-        if not cite_report.get("ok"):
-            logger.info(
-                "tutor cite_guard unknown=%s",
-                cite_report.get("unknown_cites") or [],
-            )
         if clean_answer != answer:
             extra = clean_answer[len(answer) :]
             if extra:
                 yield ServerSentEvent(raw_data=extra, event="token")
         answer = clean_answer
         if not cite_report.get("ok"):
+            cite_problems = list(cite_report.get("unknown_cites") or []) + list(
+                cite_report.get("page_mismatches") or []
+            )
+            logger.info("tutor cite_guard problems=%s", cite_problems)
             yield ServerSentEvent(
                 event="cite_warning",
                 data={
-                    "count": len(cite_report.get("unknown_cites") or []),
-                    "cites": (cite_report.get("unknown_cites") or [])[:10],
+                    "count": len(cite_problems),
+                    "cites": cite_problems[:10],
                 },
             )
         if notes:

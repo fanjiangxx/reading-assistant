@@ -6,6 +6,7 @@ import os
 
 from bm25_store import ensure_bm25, search_bm25
 from rerank import rerank_enabled, rerank_hits
+from retrieval_gate import looks_out_of_scope
 from rrf import rrf_fuse
 from store import load_chunks
 from vector_store import ensure_indexed, search
@@ -18,6 +19,16 @@ def _mode() -> str:
 def _rrf_k() -> int:
     raw = (os.environ.get("FINRAG_RRF_K") or "60").strip()
     return int(raw)
+
+
+def _lexical_anchor() -> float:
+    """精排“保底”线：BM25 top 分高于它，就保证这条精确命中进最终证据。
+
+    动机：q029 的答案埋在“担保表 + 委托理财”长块尾部，精排把这条 BM25 第 1
+    名排到 5 名外，模型只看到担保表就拒答。精确词/编号命中不该被精排全丢掉。
+    """
+    raw = (os.environ.get("FINRAG_LEXICAL_ANCHOR") or "40").strip()
+    return float(raw)
 
 
 def retrieve(
@@ -60,7 +71,20 @@ def retrieve(
     fuse_n = pool if do_rerank else k
     dense = search(problem, k=pool, doc_id=scope)
     sparse = search_bm25(problem, k=pool, doc_id=scope)
+    # 库外问题：dense 没有相近段落、BM25 也只是字面蹭到 → 直接判无证据，
+    # 不把 5 条无关片段塞给模型，也不让拒答分支永远走不到。
+    if looks_out_of_scope(dense, sparse):
+        return []
     fused = rrf_fuse([dense, sparse], k=_rrf_k(), top_n=fuse_n)
     if do_rerank:
-        return rerank_hits(problem, fused, top_n=k)
+        ranked = rerank_hits(problem, fused, top_n=k)
+        # 保底：BM25 很强的精确命中如果被精排挤出 top-k，用最后一名换回来。
+        if sparse:
+            best = max(sparse, key=lambda h: float(h.get("bm25_score") or 0.0))
+            best_score = float(best.get("bm25_score") or 0.0)
+            if best_score >= _lexical_anchor() and best["id"] not in {
+                h["id"] for h in ranked
+            }:
+                ranked = ranked[: max(1, k - 1)] + [dict(best)]
+        return ranked
     return fused

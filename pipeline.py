@@ -56,6 +56,7 @@ def _with_cite_guard(
         "cite_ok": bool(report["ok"]),
         "cite_count": int(report["cite_count"]),
         "unknown_cites": list(report["unknown_cites"]),
+        "page_mismatches": list(report.get("page_mismatches") or []),
         "retrieve_query": retrieve_query,
         "rewrite_method": rewrite_method,
     }

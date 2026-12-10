@@ -1,7 +1,10 @@
-"""回答出处校验：只允许本轮 hits 里出现过的 [id p.页]。
+"""回答出处校验：只允许本轮 hits 里出现过的 [id p.页]，且页码要对得上。
 
-与前端 CITE_RE 对齐：/\\[([^\\]\\n]+?)\\s+p\\.(\\d+)\\]/
-切片 5：程序核对，不只靠 prompt。
+规则（2026-12-10 收紧）：
+- id 必须精确相等，或命中 id 的 `_后缀`（模型常把长 id 缩成 `epub_161`）；
+  不再接受 `endswith(cid)`，避免 `[23]` 命中 `..._123`。
+- 页码必须等于该 chunk 的 page；`[id p.99]` 配 `p.1` 的证据算“页码不符”。
+- 正则容忍 `p. 45` 这种空格写法；与前端 CITE_RE 保持一致。
 """
 
 from __future__ import annotations
@@ -10,60 +13,69 @@ import re
 from typing import Any
 
 # 与 static/index.html 的 CITE_RE 同形
-CITE_RE = re.compile(r"\[([^\]\n]+?)\s+p\.(\d+)\]")
+CITE_RE = re.compile(r"\[([^\]\n]+?)\s+p\.\s*(\d+)\]")
 
 UNKNOWN_CITE_NOTE = (
-    "\n\n【引用校验】回答中出现了本轮检索未提供的出处标签"
-    "（{cites}），无法核实；请勿采信这些标签对应的断言。"
+    "\n\n【引用校验】回答中有 {n} 处出处无法核实：{items}。"
+    "请勿采信这些标签对应的断言。"
 )
 
 
-def _resolve_id(cid: str, allowed: set[str]) -> str:
-    """模型常把长 chunk_id 缩成 epub_161；唯一后缀能对上就算同一处。"""
-    if cid in allowed:
-        return cid
-    matches = [a for a in allowed if a.endswith("_" + cid) or a.endswith(cid)]
-    return matches[0] if len(matches) == 1 else ""
+def _find_hit(cid: str, hits: list[dict]) -> tuple[dict | None, str]:
+    """按 id 找证据：先精确，再唯一 `_后缀`。返回 (hit, 失败原因)。"""
+    for hit in hits:
+        if str(hit.get("id") or "").strip() == cid:
+            return hit, ""
+    candidates = [
+        h for h in hits if str(h.get("id") or "").endswith("_" + cid)
+    ]
+    if len(candidates) == 1:
+        return candidates[0], ""
+    if len(candidates) > 1:
+        return None, "ambiguous"
+    return None, "unknown"
 
 
 def check_cites(answer: str, hits: list[dict] | None) -> dict[str, Any]:
-    """解析回答中的出处，对照 hits。
+    """解析回答中的出处，对照 hits 的 (id, page)。
 
-    返回：ok、cite_count、unknown_cites（去重后的标签列表）。
-    无命中且回答无出处 → ok=True；有假出处 → ok=False。
+    返回：ok、cite_count、unknown_cites、page_mismatches。
+    无命中且回答无出处 → ok=True；假出处/页码不符 → ok=False。
     """
-    allowed = {
-        str(h.get("id") or "").strip()
-        for h in (hits or [])
-        if str(h.get("id") or "").strip()
-    }
+    pool = list(hits or [])
     found: list[dict[str, str]] = []
     unknown: list[str] = []
+    mismatched: list[str] = []
     for m in CITE_RE.finditer(answer or ""):
         cid = m.group(1).strip()
         page = m.group(2)
         tag = f"[{cid} p.{page}]"
-        resolved = _resolve_id(cid, allowed)
-        found.append({"id": resolved or cid, "page": page, "tag": tag})
-        if not resolved:
+        hit, reason = _find_hit(cid, pool)
+        if hit is None:
             unknown.append(tag)
+            continue
+        found.append({"id": str(hit.get("id") or ""), "page": page, "tag": tag})
+        actual = str(hit.get("page") or "").strip()
+        if actual and actual != page:
+            mismatched.append(f"{tag}（实际 p.{actual}）")
     # 保序去重
-    unknown = list(dict.fromkeys(unknown))
     return {
-        "ok": len(unknown) == 0,
+        "ok": not unknown and not mismatched,
         "cite_count": len(found),
-        "unknown_cites": unknown,
+        "unknown_cites": list(dict.fromkeys(unknown)),
+        "page_mismatches": list(dict.fromkeys(mismatched)),
     }
 
 
 def apply_cite_guard(
     answer: str, hits: list[dict] | None
 ) -> tuple[str, dict[str, Any]]:
-    """若有未知出处，在答案末尾追加纠正说明（不静默吞）。"""
+    """若有无法核实的出处，在答案末尾追加纠正说明（不静默吞）。"""
     report = check_cites(answer, hits)
-    if report["ok"] or not report["unknown_cites"]:
+    problems = list(report["unknown_cites"]) + list(report["page_mismatches"])
+    if report["ok"] or not problems:
         return answer or "", report
-    note = UNKNOWN_CITE_NOTE.format(cites="、".join(report["unknown_cites"]))
+    note = UNKNOWN_CITE_NOTE.format(n=len(problems), items="、".join(problems))
     return (answer or "") + note, report
 
 
@@ -76,16 +88,13 @@ if __name__ == "__main__":
     hits = [{"id": "doc_a_1", "page": 3, "text": "真证据"}]
     good = "根据书中说法 [doc_a_1 p.3] 成立。"
     bad = "瞎编 [fake_id p.99] 以及真的 [doc_a_1 p.3]。"
+    wrong_page = "真 id 假页码 [doc_a_1 p.99]。"
     r1 = check_cites(good, hits)
     r2 = check_cites(bad, hits)
-    out, r3 = apply_cite_guard(bad, hits)
+    r3 = check_cites(wrong_page, hits)
+    out, r4 = apply_cite_guard(bad, hits)
     assert r1["ok"] and r1["cite_count"] == 1
     assert not r2["ok"] and "fake_id" in r2["unknown_cites"][0]
-    assert "【引用校验】" in out and not r3["ok"]
-    # Tutor 与 /ask 共用同一函数：工具命中列表 = hits
-    tutor_out, tutor_r = apply_cite_guard(
-        "Tutor 瞎标 [no_such_chunk p.1]",
-        [{"id": "from_search_book", "page": 2}],
-    )
-    assert "【引用校验】" in tutor_out and not tutor_r["ok"]
+    assert not r3["ok"] and r3["page_mismatches"]
+    assert "【引用校验】" in out and not r4["ok"]
     print("cite_check self-check OK (ask + tutor same guard)")

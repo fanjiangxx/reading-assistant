@@ -37,3 +37,20 @@ def test_ambiguous_suffix_is_not_guessed():
 def test_strip_note_removes_only_tail_note():
     guarded, _ = apply_cite_guard("正文 [ghost p.1]", HITS)
     assert strip_cite_note(guarded).strip() == "正文 [ghost p.1]"
+
+
+def test_page_mismatch_is_flagged():
+    report = check_cites("真 id 假页码 [a.pdf_001 p.99]", HITS)
+    assert report["ok"] is False
+    assert report["page_mismatches"]
+    assert not report["unknown_cites"]
+
+
+def test_bare_tail_no_longer_matches():
+    hits = [{"id": "x_123", "page": 1}]
+    assert check_cites("见 [23 p.1]", hits)["ok"] is False
+
+
+def test_space_after_p_is_tolerated():
+    report = check_cites("见 [a.pdf_001 p. 3]", HITS)
+    assert report["ok"] is True
