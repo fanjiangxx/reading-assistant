@@ -16,6 +16,8 @@ import os
 import uuid
 from typing import TypedDict
 
+import pymysql
+
 import cache
 from db import cursor
 
@@ -79,14 +81,14 @@ def _fetch(sid: str, limit: int | None) -> list[Message] | None:
             if limit:
                 cur.execute(
                     "SELECT role, content, hits, meta FROM sessions "
-                    "WHERE session_id = %s ORDER BY seq DESC LIMIT %s",
+                    "WHERE session_id = %s ORDER BY id DESC LIMIT %s",
                     (sid, limit),
                 )
                 rows = list(reversed(cur.fetchall()))
             else:
                 cur.execute(
                     "SELECT role, content, hits, meta FROM sessions "
-                    "WHERE session_id = %s ORDER BY seq",
+                    "WHERE session_id = %s ORDER BY id",
                     (sid,),
                 )
                 rows = cur.fetchall()
@@ -208,21 +210,29 @@ def append(
             _drop_cache(sid)
             return
         try:
-            cur.execute(
-                "SELECT COALESCE(MAX(seq), 0) FROM sessions WHERE session_id = %s",
-                (sid,),
-            )
-            seq = int((cur.fetchone() or [0])[0] or 0) + 1
+            # 单条 INSERT，用自增 id 排序；不再 SELECT MAX(seq)+1。
+            # 之前同一会话两个并发写会撞 UNIQUE(session_id, seq)，异常被吞后
+            # 只写进内存列表，而 get() 读的是数据库 → 消息静默消失。
             cur.execute(
                 "INSERT INTO sessions "
-                "(session_id, seq, role, content, hits, meta) "
-                "VALUES (%s, %s, %s, %s, %s, %s)",
-                (sid, seq, role, text, hits_json, meta_json),
+                "(session_id, role, content, hits, meta) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (sid, role, text, hits_json, meta_json),
             )
-            _touch_meta(cur, sid, doc_id, title)
-        except Exception:  # noqa: BLE001
-            logger.exception("写 sessions 失败，本轮回退内存")
+        except (pymysql.err.OperationalError, pymysql.err.InterfaceError) as exc:
+            # 数据库真断了才退回内存（此时 get() 读库失败，也会读内存）。
+            logger.warning("写 sessions 时数据库不可用，本轮退回内存：%s", exc)
             _append_memory(sid, role, text, doc_id, hits, meta)
+        except Exception:
+            # 其它错误直接抛给调用方：宁可报错，也不要把消息写进没人读的地方。
+            logger.exception("写 sessions 失败（未降级）")
+            raise
+        else:
+            # 消息已落库；元数据（标题/所属书）失败不该把整轮判失败。
+            try:
+                _touch_meta(cur, sid, doc_id, title)
+            except Exception:  # noqa: BLE001
+                logger.exception("更新 session_meta 失败：%s", sid)
     _drop_cache(sid)
 
 
@@ -374,8 +384,10 @@ def session_exists(session_id: str) -> bool:
             )
             return cur.fetchone() is not None
         except Exception:  # noqa: BLE001
+            # 查不到就当作“不存在”：宁可少写一条收尾消息，
+            # 也不要把用户刚删掉的会话重新写回来。
             logger.exception("查询会话是否存在失败：%s", sid)
-            return True
+            return False
 
 
 def delete_session(session_id: str) -> bool:

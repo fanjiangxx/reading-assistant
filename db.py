@@ -43,13 +43,11 @@ _DDL = (
     CREATE TABLE IF NOT EXISTS sessions (
       id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
       session_id VARCHAR(64) NOT NULL,
-      seq        INT NOT NULL,
       role       ENUM('user','assistant') NOT NULL,
       content    TEXT NOT NULL,
       hits       JSON NULL,
       meta       JSON NULL,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE KEY uk_sess_seq (session_id, seq),
       KEY idx_sess (session_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
@@ -144,6 +142,17 @@ def ensure() -> bool:
                         cur.execute(alter)
                     except Exception as exc:  # noqa: BLE001
                         if "Duplicate column" not in str(exc):
+                            raise
+                # 2026-12-10：会话排序改自增 id，删掉 seq 与唯一键。
+                # 唯一键 + SELECT MAX(seq)+1 是并发丢消息的根因，见 session_store.append。
+                for alter in (
+                    "ALTER TABLE sessions DROP INDEX uk_sess_seq",
+                    "ALTER TABLE sessions DROP COLUMN seq",
+                ):
+                    try:
+                        cur.execute(alter)
+                    except Exception as exc:  # noqa: BLE001
+                        if "check that column/key exists" not in str(exc):
                             raise
                 cur.execute(
                     "INSERT IGNORE INTO users(id, username) VALUES (1, 'demo')"

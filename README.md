@@ -56,6 +56,7 @@ graph LR
 - 答案渲染：聊天/笔记里的 GFM 表格会渲染成 `<table>`，不再挤成一行
 - 网页导入：顶栏「导入书籍」→ `POST /upload`，单文件上限 **50MB**（超限 413）；文件先写 `.part` 再原子替换，同名旧书先挪成 `.bak`，**新文件索引成功才丢弃备份、失败自动还原**（坏 DOCX/PPTX 会被 zip 校验拦下，不会把好书顶掉）；落盘后**增量**写入向量库（只嵌该书；同名先删旧块）并内存重建 BM25；侧栏可 **删除**（`DELETE /library`）；强制全量见 `FINRAG_REBUILD_INDEX` / `reindex.rebuild_all`；**本版不支持 MOBI/AZW3**（行程后续）
 - 表格窄路由：成本构成表（原材料/人工工资/折旧/能源）的同比/金额题走程序抽表计算，不再让模型心算；**只在这本年报的 `doc_id` 下生效**，其它书里问「折旧金额」会正常走检索，不会串成美的的数字；抽表失败自动回退检索，不会把整轮打成 500
+- 会话存储：`sessions` 按自增 `id` 排序，消息单条 `INSERT` 落库；**同一会话并发提问不会因 `MAX(seq)+1` 撞唯一键而丢消息**（2026-12-10 修复）。MySQL 不可用时退回内存，其它写入错误直接报错，不再静默吞掉。
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
 - Web 演示：FastAPI + SSE（可选 `rewrite` → `sources` → `token` → `done`）；中栏/右栏同款全书（`GET /book/text`），点命中经 `GET /book/locate` 只动右侧高亮；**大书（约 >8 万字）分段显示 + 右侧点命中再加载**，避免年报双栏卡死；无命中统一拒答
 - Query Rewrite（5f）：多轮追问经 `query_rewrite.py` 改成独立检索问句再 RRF（`FINRAG_QUERY_REWRITE` 默认开；失败回退「上轮+本问」拼接）；生成仍用用户原文 + 会话
