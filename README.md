@@ -4,7 +4,7 @@
 
 面向本地文档的检索增强问答（RAG）演示项目：将 PDF / TXT / Markdown / EPUB / DOCX / PPTX 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
 
-当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**34/34**（bge-small-zh 直跑 `eval/runs/20261210_022448.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
+当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**34/34**（bge-small-zh 直跑 `eval/runs/20261210_023702.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
 <!-- TODO(收工补图)：项目整体收工时，由作者本人截 3 张真实界面图放到 docs/images/：
      ① 主界面（书库+对话+右侧证据，回答带 [文档 p.N]）
@@ -53,7 +53,7 @@ graph LR
 
 | 评测集 | 题量 | 结果 | 证据 |
 |---|---:|---|---|
-| `/ask` 固定卷 | 34 | **34/34**（numeric 16/16、text 16/16、refuse 2/2、cite 34/34） | `eval/runs/20261210_022448.jsonl` |
+| `/ask` 固定卷 | 34 | **34/34**（numeric 16/16、text 16/16、refuse 2/2、cite 34/34） | `eval/runs/20261210_023702.jsonl` |
 | Tutor 基础 | 20 | 20/20（首轮 19/20，校准判分后） | `eval/runs/tutor_20261209_104120.jsonl` |
 | Tutor 难题 | 20 | 20/20（首轮 15/20，修 gate 后） | `eval/runs/tutor_hard_*.jsonl` |
 | Tutor 多轮/歧义 | 9 | 9/9 | 同上 |
@@ -91,6 +91,7 @@ graph LR
 - **Badcase 册（5g）：** [`eval/badcases.md`](eval/badcases.md) — 检索/切块/生成等失败案例（症状 / 根因 / 状态 / 复现），面试可讲 2～3 条
 - 表格窄路径：对成本构成表若干行（原材料 / 人工工资 / 折旧 / 能源）的同比或金额问法，从 PDF 抽数后计算或直接回报
 - **压测（P3）：** `loadtest/` 下 Locust 场景压「登录态 + 书库 + 会话列表」读路径，不把外部 LLM 算进 QPS；30 并发实测约 **403 req/s、P95 150ms**（本机 compose，详见 `loadtest/README.md`）
+- 成本与首字延迟（P2-4）：`metrics.py` 记每次模型调用的 token 用量（provider 回传）、模型首字延迟、整轮耗时与成本估算；`GET /stats` 看总量与 p50/p95。口径同 OpenTelemetry GenAI 的 `gen_ai.usage.*`，字段名与 LangSmith `usage_metadata` 对齐
 
 ## Stack
 
@@ -318,6 +319,30 @@ uv pip install -r loadtest/requirements.txt
 
 面试前完整勾选清单（Docker + LangSmith + 口述三路径）：[`eval/demo_acceptance_B.md`](eval/demo_acceptance_B.md)。
 
+### 成本与首字延迟（`/stats`）
+
+需要登录（和其它数据接口一样）。调一次 `/ask` 或 `/tutor` 之后看：
+
+```powershell
+# 先登录拿 Cookie；浏览器里已登录的话，直接打开 http://127.0.0.1:8001/stats 也行
+curl -c cookie.txt -H "Content-Type: application/json" -d "{\"username\":\"demo\",\"password\":\"demo123\"}" http://127.0.0.1:8001/auth/login
+curl -b cookie.txt http://127.0.0.1:8001/stats
+```
+
+两套口径分开看，别混：
+
+| 字段 | 含义 |
+|---|---|
+| `llm.input_tokens` / `llm.output_tokens` | provider 回的用量（不是自己估的），`total_tokens` 是两者之和 |
+| `llm.ttft_ms.p50/p95` | **模型首字延迟**：发请求 → 第一个 token |
+| `requests.first_token_ms.p50/p95` | **用户视角首字**：点提问 → 屏幕出现第一个字（**含检索**） |
+| `requests.total_ms.p50/p95` | 整轮耗时 |
+| `llm.cost_usd` | 成本估算；要设 `FINRAG_PRICE_INPUT_PER_M` / `FINRAG_PRICE_OUTPUT_PER_M`（每百万 token 的美元价），不设就是 0（不编假价钱） |
+
+本机实测（问「2025 年公司营业收入是多少？」）：input **5288** / output **281～373** tokens，模型首字 **0.70～0.72s**、整轮模型 **2.1～2.7s**；用户视角首字 **热 3.7～4.6s**、**冷启动 17.3s**（首次要加载 embedding 与精排模型，之后走缓存）。
+
+边界：进程内环形窗口（200 条），**不落库、重启归零、多副本各记各的**；不记录问题原文；评测脚本另起进程，不会污染这份数字。
+
 ### CLI
 
 ```powershell
@@ -486,7 +511,7 @@ python table_yoy_demo.py 人工工资
 
 ## Limitations
 
-当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；多轮/歧义 9/9（m007 是 judge 证据截断，修后 9/9）；T4 五配置矩阵：rrf/bm25/k=1 20/20，vector 修索引后 18/20 → 换 bge 后 20/20；judge 尚未做人工一致率校准。正式问答分 **34/34**（`eval/runs/20261210_022448.jsonl`），这是覆盖/回归集，不是通用难度基准。间接提示注入只做**提示级缓解**（证据声明为不可信数据 + 冲突并列呈现）+ 7 道注入题的回归，**不是硬防护**；证据清洗、输入侧分类模型、输出侧二次校验都没做。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；多轮/歧义 9/9（m007 是 judge 证据截断，修后 9/9）；T4 五配置矩阵：rrf/bm25/k=1 20/20，vector 修索引后 18/20 → 换 bge 后 20/20；judge 尚未做人工一致率校准。正式问答分 **34/34**（`eval/runs/20261210_023702.jsonl`），这是覆盖/回归集，不是通用难度基准。间接提示注入只做**提示级缓解**（证据声明为不可信数据 + 冲突并列呈现）+ 7 道注入题的回归，**不是硬防护**；证据清洗、输入侧分类模型、输出侧二次校验都没做。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
 
 ## License
 

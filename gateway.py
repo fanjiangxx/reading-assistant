@@ -11,6 +11,8 @@ from typing import Any
 from langsmith.wrappers import wrap_openai
 from openai import OpenAI
 
+import metrics
+
 logger = logging.getLogger(__name__)
 
 _client: OpenAI | None = None
@@ -87,12 +89,29 @@ def chat(user: str, system: str) -> Iterator[Any]:
 
         def chunks() -> Iterator[Any]:
             usage = None
+            ttft_ms: float | None = None
             for chunk in response:
                 if chunk.usage:
                     usage = chunk.usage
+                if ttft_ms is None:
+                    try:
+                        delta = chunk.choices[0].delta
+                        if delta.content or getattr(delta, "reasoning_content", None):
+                            ttft_ms = (time.perf_counter() - started) * 1000
+                    except (AttributeError, IndexError):
+                        pass
                 yield chunk
             elapsed = time.perf_counter() - started
             logger.info("耗时 %.3f 秒 usage=%s", elapsed, usage)
+            # 指标只记不报错：token 用 provider 回的 usage，首字延迟在本进程量
+            parsed = metrics.usage_from_obj(usage)
+            if parsed:
+                metrics.record_llm_call(
+                    model=model,
+                    usage=parsed,
+                    ttft_ms=ttft_ms,
+                    total_ms=elapsed * 1000,
+                )
 
         return chunks()
     except Exception as err:

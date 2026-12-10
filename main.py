@@ -19,6 +19,7 @@ from langsmith import trace as ls_trace
 import cache
 import doc_store
 import job_queue
+import metrics
 import rate_limit
 import auth
 from book_view import (
@@ -81,6 +82,7 @@ _PROTECTED_PREFIXES = (
     "/book",
     "/notes",
     "/upload",
+    "/stats",
 )
 
 
@@ -152,6 +154,17 @@ def version():
             "auth": auth.status(),
         }
     )
+
+
+@app.get("/stats")
+def stats_api():
+    """P2-4：本进程的 token 用量、首字延迟、成本估算（需登录）。
+
+    口径：token 来自 provider 回的 usage；`llm.ttft_ms` 是模型首字，
+    `requests.first_token_ms` 是"用户从提问到看到第一个字"（含检索）。
+    进程内环形窗口，重启归零；不记录问题原文。
+    """
+    return JSONResponse(metrics.snapshot())
 
 
 @app.post("/session/clear")
@@ -736,6 +749,10 @@ def ask_api(
     sid = (session_id or "").strip()
     scope = (doc_id or "").strip() or None
     focus = (passage or "").strip() or None
+    # P2-4：请求级计时。首字 = 用户看到第一个字（含检索耗时），模型侧 TTFT 在 gateway 里另记。
+    _t0 = time.perf_counter()
+    _first_ms: float | None = None
+    _ok = False
     if not text:
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
@@ -832,6 +849,9 @@ def ask_api(
                     yield ServerSentEvent(raw_data="stopped", event="done")
                     return
                 if not hit_ok:
+                    if _first_ms is None:
+                        _first_ms = (time.perf_counter() - _t0) * 1000
+                    _ok = True
                     yield ServerSentEvent(raw_data=REFUSE_NO_HIT, event="token")
                     answer_parts.append(REFUSE_NO_HIT)
                     if sid:
@@ -848,6 +868,8 @@ def ask_api(
                 if think_piece:
                     yield ServerSentEvent(event="think", data=think_piece)
                 if answer_piece:
+                    if _first_ms is None:
+                        _first_ms = (time.perf_counter() - _t0) * 1000
                     if not answer_started:
                         yield ServerSentEvent(
                             event="phase", data={"phase": "answering"}
@@ -888,6 +910,7 @@ def ask_api(
                     },
                 )
                 saved = True
+            _ok = True
             yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("网页问答失败")
@@ -895,6 +918,12 @@ def ask_api(
         yield ServerSentEvent(raw_data="出错了，详见服务端日志。", event="token")
         yield ServerSentEvent(raw_data="error", event="done")
     finally:
+        metrics.record_request(
+            endpoint="ask",
+            first_token_ms=_first_ms,
+            total_ms=(time.perf_counter() - _t0) * 1000,
+            ok=_ok,
+        )
         # 前端切走/刷新会断开连接：给这一轮留一条可回看的收尾，别只剩半截。
         if sid and user_saved and not saved and session_exists(sid):
             try:
@@ -970,6 +999,9 @@ def tutor_api(
     sid = (session_id or "").strip()
     scope = (doc_id or "").strip() or None
     teach = (mode or "").strip() or None
+    _t0 = time.perf_counter()
+    _first_ms: float | None = None
+    _ok = False
     if not text:
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
@@ -1042,6 +1074,8 @@ def tutor_api(
                 hits = ev.get("hits") or []
                 yield ServerSentEvent(event="sources", data=list(hits))
             elif kind == "token":
+                if _first_ms is None:
+                    _first_ms = (time.perf_counter() - _t0) * 1000
                 if not answer_started:
                     answer_started = True
                     yield ServerSentEvent(
@@ -1097,12 +1131,19 @@ def tutor_api(
                 },
             )
             saved = True
+        _ok = True
         yield ServerSentEvent(raw_data="ok", event="done")
     except Exception:
         logger.exception("Tutor 问答失败")
         yield ServerSentEvent(raw_data="Tutor 出错了，详见服务端日志。", event="token")
         yield ServerSentEvent(raw_data="error", event="done")
     finally:
+        metrics.record_request(
+            endpoint="tutor",
+            first_token_ms=_first_ms,
+            total_ms=(time.perf_counter() - _t0) * 1000,
+            ok=_ok,
+        )
         if sid and user_saved and not saved and session_exists(sid):
             try:
                 partial = (answer or "").strip()
