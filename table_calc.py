@@ -126,9 +126,18 @@ def _wants_amount(problem: str) -> bool:
     return any(mark in problem for mark in _AMOUNT_MARKERS)
 
 
-def is_cost_table_question(problem: str) -> bool:
-    """临时路由：问句点名支持的成本行，且像在问同比或金额/成本。"""
+def is_cost_table_question(problem: str, doc_id: str | None = None) -> bool:
+    """临时路由：问句点名支持的成本行，且像在问同比或金额/成本。
+
+    doc_id 必须为空（全库）或正好是这本年报：否则「开题报告里的折旧金额」
+    会被劫持成美的年报的数字，答错还带着看似可信的出处。
+    """
     text = (problem or "").strip()
+    scope = (doc_id or "").strip()
+    if scope and scope != _PDF.name:
+        return False
+    if not _PDF.is_file():
+        return False
     if detect_cost_row(text) is None:
         return False
     # q010「合康新能…规模超过多少MW」含「能源」+「多少」，但不是成本表题；
@@ -173,7 +182,6 @@ def cost_table_answer(problem: str) -> tuple[list[dict], str]:
         raise ValueError("问句里没有识别到支持的成本行名")
 
     file_page, a2025, a2024 = find_cost_row(row_name)
-    gold = _ROW_GOLD_YOY[row_name]
     slug = {"原材料": "materials", "人工工资": "labor", "折旧": "depr", "能源": "energy"}[
         row_name
     ]
@@ -197,7 +205,7 @@ def cost_table_answer(problem: str) -> tuple[list[dict], str]:
         answer = (
             f"根据年报表格中{row_name}的两年金额计算，"
             f"同比增长率约为 {rounded}%"
-            f"（金标验收值 {gold}%；本结果由程序套公式得出，不是抄表内同比列）。"
+            f"（本结果由程序按两年金额套公式得出，不是抄表内同比列）。"
         )
         return hits, answer
 

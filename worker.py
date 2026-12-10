@@ -96,12 +96,10 @@ def process(item: dict) -> None:
             info.get("chunks"),
         )
     except Exception as exc:  # noqa: BLE001
+        # 文件的生命周期由 upsert_document 负责：失败时它会把同名旧书还原，
+        # 新书则删掉自己；这里再删会把刚还原的原件又删了。
         logger.exception("索引失败 %s", path.name)
         _fail(job_id, f"{type(exc).__name__}: {exc}")
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            logger.warning("失败后未能删除文件：%s", path)
     finally:
         job_queue.ack(raw)
 

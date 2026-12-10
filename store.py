@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 from ingest_pdf import Chunk, ingest_path, list_data_files
@@ -26,6 +27,20 @@ _chunks: list[Chunk] | None = None
 # data/ 文件集合（路径+大小+修改时间）签名：worker 在另一个进程里导入新书，
 # API 进程的缓存必须能自己发现“库变了”，否则新书只有 /book/text 能看到、检索查不到。
 _sig: tuple | None = None
+
+# 这些开关会改变切块文本，必须进签名；否则改了 CHUNK_SIZE / 打开 OCR、VLM、
+# PDF 表格后，重启仍从 chunks_cache.json 读到旧块，调参与消融都会静默失效。
+_ENV_KEYS = (
+    "FINRAG_CHUNK_MODE",
+    "FINRAG_CHUNK_SIZE",
+    "FINRAG_CHUNK_OVERLAP",
+    "FINRAG_PDF_TABLES",
+    "FINRAG_OCR",
+    "FINRAG_VLM_CAPTION",
+    "FINRAG_VLM_MAX_PAGES",
+    "FINRAG_VLM_MODEL",
+    "FINRAG_OFFICE_STRUCT",
+)
 
 
 def _data_signature() -> tuple:
@@ -56,12 +71,17 @@ def _code_signature() -> tuple:
     return tuple(sig)
 
 
+def _env_signature() -> tuple:
+    """影响切块文本的开关值；改了就让落盘缓存失效。"""
+    return tuple((name, (os.environ.get(name) or "").strip()) for name in _ENV_KEYS)
+
+
 def _signature() -> tuple:
-    return (_data_signature(), _code_signature())
+    return (_data_signature(), _code_signature(), _env_signature())
 
 
 def _sig_json(sig: tuple) -> list:
-    return [[list(x) for x in sig[0]], [list(x) for x in sig[1]]]
+    return [[list(x) for x in part] for part in sig]
 
 
 def _read_disk(sig_json: list) -> list[Chunk] | None:

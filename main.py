@@ -11,6 +11,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import EventSourceResponse, HTMLResponse, JSONResponse
 from fastapi.sse import ServerSentEvent
 from langsmith import trace as ls_trace
@@ -35,7 +36,7 @@ from notes_store import get_note, list_notes, save_note
 from cite_check import CITE_RE, apply_cite_guard, strip_cite_note
 from observability import langsmith_tracing_on, log_langsmith_status
 from pipeline import REFUSE_NO_HIT, begin_ask
-from reindex import remove_document, upsert_document
+from reindex import backup_existing, remove_document, restore_backup, upsert_document
 from session_store import (
     append,
     clear,
@@ -111,6 +112,8 @@ _HTML_PATH = _ROOT / "static" / "index.html"
 _UPLOAD_DIR = _ROOT / "data" / "uploads"
 _ALLOWED_UPLOAD = {".pdf", ".txt", ".md", ".markdown", ".epub", ".docx", ".pptx"}
 _DEFERRED_UPLOAD = {".mobi", ".azw", ".azw3"}
+# 单文件上限：整份文件会进内存一次，太大既撑爆容器也会把磁盘写满。
+_MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 _SAFE_NAME = re.compile(r"[^\w.\u4e00-\u9fff\-]+", re.UNICODE)
 
 
@@ -420,6 +423,30 @@ def book_page_api(doc_id: str = "", page: int = 1, dpi: int = 110):
     )
 
 
+@app.get("/book/structure")
+def book_structure_api(doc_id: str = "", page: int = 1):
+    """当前页的结构文本：DOCX 合并表 / PPTX 原生图表；没有就返回空。"""
+    name = (doc_id or "").strip()
+    if not name:
+        return JSONResponse(
+            {"ok": False, "error": "请提供 doc_id（书名）。"}, status_code=400
+        )
+    src = resolve_book_path(name)
+    if src is None:
+        return JSONResponse({"ok": False, "error": "书库中没有这本书。"}, status_code=404)
+    pdf = preview_pdf(name)
+    if pdf is None and src.suffix.lower() == ".pdf":
+        pdf = src
+    try:
+        from office_struct import structure_blocks
+
+        blocks = structure_blocks(src, pdf, page)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("读取页面结构失败")
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+    return JSONResponse({"ok": True, "page": page, "blocks": blocks})
+
+
 @app.get("/book/locate")
 def book_locate_api(doc_id: str = "", chunk_id: str = ""):
     """把检索切块落到全书连续正文的字符区间；供右侧跳转高亮。"""
@@ -603,13 +630,24 @@ async def upload_book(file: UploadFile = File(...)):
     if not dest_name.lower().endswith(suffix):
         dest_name = dest_name + suffix
     dest = _UPLOAD_DIR / dest_name
-    wrote = False
+    tmp = dest.with_name(dest.name + ".part")
     try:
-        data = await file.read()
+        # 多读 1 字节用于判断是否超限，避免把超大文件整个读进内存。
+        data = await file.read(_MAX_UPLOAD_BYTES + 1)
         if not data:
             return JSONResponse({"ok": False, "error": "文件是空的。"}, status_code=400)
-        dest.write_bytes(data)
-        wrote = True
+        if len(data) > _MAX_UPLOAD_BYTES:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": "文件超过 50MB 上限，请拆分或压缩后再传。",
+                },
+                status_code=413,
+            )
+        # 先写 .part，再原子替换：写到一半失败不会留下半个文件。
+        tmp.write_bytes(data)
+        backup_existing(dest)
+        tmp.replace(dest)
 
         # P1：先落盘 + 入队，立即返回 job_id；真正的切块/嵌入在 worker 里做。
         job_id = job_queue.new_job_id()
@@ -633,9 +671,10 @@ async def upload_book(file: UploadFile = File(...)):
             )
 
         # Redis 不可用：退回同步索引，保证上传仍能完成（会阻塞本次请求）。
+        # 必须丢线程池：在 async 路由里直接跑嵌入会冻结事件循环，整站 SSE 一起卡。
         logger.warning("上传队列不可用，退回同步索引：%s", dest.name)
         t0 = time.perf_counter()
-        info = upsert_document(dest)
+        info = await run_in_threadpool(upsert_document, dest)
         logger.info(
             "导入完成 doc_id=%s 用时=%.1fs 新增块=%s 全库块=%s",
             dest.name,
@@ -655,11 +694,11 @@ async def upload_book(file: UploadFile = File(...)):
             logger.exception("登记 documents 失败（不影响上传成功）")
     except Exception as exc:
         logger.exception("上传或增量索引失败")
-        if wrote:
-            try:
-                dest.unlink(missing_ok=True)
-            except OSError:
-                logger.warning("导入失败后未能删除残留文件：%s", dest)
+        try:
+            tmp.unlink(missing_ok=True)
+            restore_backup(dest)  # 索引失败时把同名旧书还原，别把好书顶掉
+        except OSError:
+            logger.warning("失败后清理/还原文件出错：%s", dest)
         return JSONResponse(
             {"ok": False, "error": f"导入失败：{exc}"},
             status_code=500,

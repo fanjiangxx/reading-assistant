@@ -4,6 +4,42 @@
 
 当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**34/34**（bge-small-zh 直跑 `eval/runs/20261209_065808.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
+## 一眼看懂
+
+| 问题 | 这个项目怎么答 |
+|---|---|
+| 文档怎么进来 | PDF / TXT / MD / EPUB / DOCX / PPTX 统一归一 → 切块（默认 600 字 / 80 重叠）→ 同一套 chunk 合同 |
+| 怎么找得准 | Chroma 向量 + BM25 稀疏 → **RRF 融合** → 同页/上一页扩窗；多轮先 Query Rewrite |
+| 怎么不乱答 | 证据入 prompt → 流式 SSE → 回答标 `[文档 p.N]` → **程序校验出处**，没证据就拒答 |
+| 怎么教 | Tutor Agent（搜书 / 开段 / 存笔记 / 费曼 / 小测）+ MCP 检索工具 |
+| 怎么像服务 | FastAPI + MySQL + Redis（缓存/限流）+ JWT + 独立 worker，`docker compose up -d` 一键起 |
+| 怎么证明 | 6 套固定题集；`/ask` **34/34**、Tutor 基础 20/20、难题 20/20、多轮 9/9、表格 10/10、Office 结构 4/4（关补强 2/4） |
+
+```mermaid
+graph LR
+  A[PDF / EPUB / Office] --> B[归一化 + 切块]
+  B --> C[Chroma 向量]
+  B --> D[BM25]
+  C --> E[RRF 融合]
+  D --> E
+  E --> F[扩窗 / 可选重排]
+  F --> G[LLM 流式生成 + 出处]
+  G --> H[引用校验 / 无证据拒答]
+  B --> I[(切块缓存)]
+  F --> J[Tutor Agent]
+```
+
+| 评测集 | 题量 | 结果 | 证据 |
+|---|---:|---|---|
+| `/ask` 固定卷 | 34 | **34/34**（numeric 16/16、text 16/16、refuse 2/2、cite 34/34） | `eval/runs/20261209_065808.jsonl` |
+| Tutor 基础 | 20 | 20/20（首轮 19/20，校准判分后） | `eval/runs/tutor_20261209_104120.jsonl` |
+| Tutor 难题 | 20 | 20/20（首轮 15/20，修 gate 后） | `eval/runs/tutor_hard_*.jsonl` |
+| Tutor 多轮/歧义 | 9 | 9/9 | 同上 |
+| 表格（单书） | 10 | 10/10 | `eval/runs/tutor_table_*.jsonl` |
+| Office 结构 | 4 | 4/4（`FINRAG_OFFICE_STRUCT=0` 时 2/4） | `eval/runs/office_struct_*.jsonl` |
+
+> 口径说明：这些是**覆盖/回归集**，不是难度基准；Tutor 难题集依赖外部 LLM judge，端点为第三方服务，偶发波动时结果会进 `review` 桶而不是判错。数字都能在 `eval/runs/` 找到对应文件。
+
 ## Features
 
 - 多格式入库：`data/`（含 `data/uploads/`）下 PDF / TXT / MD / EPUB / DOCX / PPTX 共用同一套切块合同（`id` / `doc_id` / `page` / `text`）；EPUB 的 `page` 为章节序号；**DOCX/PPTX 先用 LibreOffice 归一成 PDF**（缓存 `data/previews/`，见 `pdf_preview.py`），`page` 为 PDF 页/slide 号，正文、表格、页号与原件一致；切块可配 `FINRAG_CHUNK_MODE=fixed|recursive`、`FINRAG_CHUNK_SIZE`、`FINRAG_CHUNK_OVERLAP`（默认 **fixed/600/80**；5b 消融见下）
@@ -12,11 +48,12 @@
 - 结构样例与评测：`eval/fixtures/` 下有可直接导入的 `office_merged_table.docx`（合并表头）和 `office_chart.pptx`（原生柱图）；`python eval/run_office_struct.py` 跑 4 题（开/关补强结果 4/4 vs 2/4）
 - 看结构：`GET /book/structure?doc_id=&page=` 返回该页表格/图表结构；「看原件」弹层点「结构」展开核对
 - 缓存刷新：`store.load_chunks()` 按 `data/` 文件签名（路径+大小+mtime）自动失效；worker 后台导入的新书**不用重启 API** 就能被检索到（多副本部署仍需共享版本通知）
-- 启动缓存：切块结果落盘到 `data/previews/chunks_cache.json`，签名含解析器代码；重启后首访 `/library` 约 0.2 秒，上传/删除/改 parser 自动失效
+- 启动缓存：切块结果落盘到 `data/previews/chunks_cache.json`，签名含解析器代码**与影响切块的环境变量**（`FINRAG_CHUNK_*`、OCR/VLM/PDF 表格/Office 结构开关）；重启后首访 `/library` 约 0.2 秒，上传/删除/改 parser/改开关自动失效。**不会出现“改了 CHUNK_SIZE 却还是旧块”** 的静默命中
 - 扫描件 OCR：仅当页面 `get_text()` 极少（<20 字）时，用 Tesseract（`chi_sim+eng`）200dpi 渲染识别；结果按文件签名缓存在 `data/previews/ocr/`，`FINRAG_OCR=0` 可关闭；阅读区与入库共用缓存
 - PDF 图表说明：图表页（大图或图注+矢量绘制）用多模态模型 `qwen3-vl-plus` 生成“标题/坐标/系列/数值/趋势”，以 `【图表说明】` 并入该页 chunk；结果按页缓存、单本上限 `FINRAG_VLM_MAX_PAGES=20`，`FINRAG_VLM_CAPTION=0` 可关闭；Office 转出的 PDF 不重复生成
 - 答案渲染：聊天/笔记里的 GFM 表格会渲染成 `<table>`，不再挤成一行
-- 网页导入：顶栏「导入书籍」→ `POST /upload`，文件落到 `data/uploads/` 后**增量**写入向量库（只嵌该书；同名先删旧块）并内存重建 BM25；导入失败会回滚删除刚写入文件，并给出可读 EPUB/ZIP 错误；侧栏可 **删除**（`DELETE /library`）；强制全量见 `FINRAG_REBUILD_INDEX` / `reindex.rebuild_all`；**本版不支持 MOBI/AZW3**（行程后续）
+- 网页导入：顶栏「导入书籍」→ `POST /upload`，单文件上限 **50MB**（超限 413）；文件先写 `.part` 再原子替换，同名旧书先挪成 `.bak`，**新文件索引成功才丢弃备份、失败自动还原**（坏 DOCX/PPTX 会被 zip 校验拦下，不会把好书顶掉）；落盘后**增量**写入向量库（只嵌该书；同名先删旧块）并内存重建 BM25；侧栏可 **删除**（`DELETE /library`）；强制全量见 `FINRAG_REBUILD_INDEX` / `reindex.rebuild_all`；**本版不支持 MOBI/AZW3**（行程后续）
+- 表格窄路由：成本构成表（原材料/人工工资/折旧/能源）的同比/金额题走程序抽表计算，不再让模型心算；**只在这本年报的 `doc_id` 下生效**，其它书里问「折旧金额」会正常走检索，不会串成美的的数字；抽表失败自动回退检索，不会把整轮打成 500
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
 - Web 演示：FastAPI + SSE（可选 `rewrite` → `sources` → `token` → `done`）；中栏/右栏同款全书（`GET /book/text`），点命中经 `GET /book/locate` 只动右侧高亮；**大书（约 >8 万字）分段显示 + 右侧点命中再加载**，避免年报双栏卡死；无命中统一拒答
 - Query Rewrite（5f）：多轮追问经 `query_rewrite.py` 改成独立检索问句再 RRF（`FINRAG_QUERY_REWRITE` 默认开；失败回退「上轮+本问」拼接）；生成仍用用户原文 + 会话

@@ -130,7 +130,12 @@ def _pdf_tables_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
-def ingest_pdf(pdf_path: str | Path | None = None, doc_id: str | None = None) -> list[Chunk]:
+def ingest_pdf(
+    pdf_path: str | Path | None = None,
+    doc_id: str | None = None,
+    *,
+    captions: bool = True,
+) -> list[Chunk]:
     """打开一份 PDF，按页切块。默认读项目 data/ 下的美的年报。"""
     path = Path(pdf_path) if pdf_path else _DEFAULT_PDF
     if not path.exists():
@@ -158,6 +163,15 @@ def ingest_pdf(pdf_path: str | Path | None = None, doc_id: str | None = None) ->
                         used_ocr = True
                 except Exception:  # noqa: BLE001
                     logger.exception("OCR 失败，保留空页：%s p.%s", path, page_idx + 1)
+            if captions:
+                try:
+                    from vlm_caption import page_caption
+
+                    cap = page_caption(path, page_idx + 1, page_obj=page, text=page_text)
+                    if cap:
+                        page_text += "\n【图表说明】" + cap
+                except Exception:  # noqa: BLE001
+                    logger.exception("图表说明失败：%s p.%s", path, page_idx + 1)
             if use_tables:
                 table_mds: list[str] = []
                 try:
@@ -462,11 +476,18 @@ def ingest_path(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
     if suffix == ".epub":
         return ingest_epub(file_path, doc_id=doc_id)
     if suffix in (".docx", ".pptx"):
+        # OOXML 一定是 zip。坏文件（下载中断、改后缀）会被 LibreOffice 当纯文本
+        # 转成一页 PDF，于是“成功”入库成二十几个字的垃圾书，必须先拦下来。
+        if not zipfile.is_zipfile(file_path):
+            raise ValueError(
+                f"{file_path.name} 不是有效的 {suffix[1:].upper()} 文件"
+                "（可能已损坏或后缀名不对）"
+            )
         name = doc_id or file_path.name
         preview = ensure_preview(file_path, name)
         if preview is not None:
             try:
-                chunks = ingest_pdf(preview, doc_id=name)
+                chunks = ingest_pdf(preview, doc_id=name, captions=False)
                 try:
                     from office_struct import attach_office_structure
 

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 
 from cite_check import apply_cite_guard
@@ -17,6 +18,25 @@ from table_calc import is_cost_table_question, cost_table_answer
 
 # 检索无命中（或全被距离门槛丢掉）时的统一拒答文案；网页/CLI/评测同源。
 REFUSE_NO_HIT = "知识库中没有足够证据，拒绝回答。"
+
+logger = logging.getLogger(__name__)
+
+
+def _try_table_answer(
+    problem: str, doc_id: str | None
+) -> tuple[list[dict], str] | None:
+    """成本表硬路由：只在范围匹配且真能抽到数时接管；任何失败都回退正常检索。
+
+    之前是「问句里有折旧/能源 + 金额」就直接读美的年报，既不看 doc_id，
+    抽表失败还会把整轮请求打成 500。现在失败只是更慢的正常检索。
+    """
+    try:
+        if not is_cost_table_question(problem, doc_id=doc_id):
+            return None
+        return cost_table_answer(problem)
+    except Exception:  # noqa: BLE001
+        logger.warning("成本表路由失败，回退检索：%s", problem, exc_info=True)
+        return None
 
 
 def _with_cite_guard(
@@ -99,8 +119,9 @@ def run_once(
     返回键：hit_ok、answer、hits、cite_ok、cite_count、unknown_cites、
     retrieve_query、rewrite_method。
     """
-    if is_cost_table_question(problem):
-        hits, answer = cost_table_answer(problem)
+    table = _try_table_answer(problem, doc_id)
+    if table is not None:
+        hits, answer = table
         return _with_cite_guard(
             answer, hits, hit_ok=True, retrieve_query=problem, rewrite_method="table"
         )
@@ -150,8 +171,9 @@ def begin_ask(
     其它问题：Query Rewrite（或回退）后 retrieve 一次，再 generate 流式。
     第三项 meta：retrieve_query / rewrite_method。
     """
-    if is_cost_table_question(problem):
-        hits, answer = cost_table_answer(problem)
+    table = _try_table_answer(problem, doc_id)
+    if table is not None:
+        hits, answer = table
         meta = {"retrieve_query": problem, "rewrite_method": "table"}
         return hits, _stream_fixed_answer(answer), meta
 
