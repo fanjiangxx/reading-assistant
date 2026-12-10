@@ -13,7 +13,7 @@ from cite_check import apply_cite_guard
 from expand_hits import expand_hits_prev_page, expand_hits_same_page
 from generate import generate
 from query_rewrite import rewrite_for_retrieve
-from retrieve import retrieve
+from retrieve import near_miss_hits, retrieve
 from table_calc import is_cost_table_question, cost_table_answer
 
 # 检索无命中（或全被距离门槛丢掉）时的统一拒答文案；网页/CLI/评测同源。
@@ -186,6 +186,9 @@ def begin_ask(
         expand_hits_same_page(retrieve(retrieve_query, doc_id=doc_id)),
         retrieve_query,
     )
+    if not hits:
+        # 拒答时附带"书里最接近的段落"，让用户有个换词/换书的抓手。
+        meta["near_miss"] = near_miss_hits(retrieve_query, doc_id=doc_id)
     return hits, _stream(hits, problem, history=history, passage=passage), meta
 
 

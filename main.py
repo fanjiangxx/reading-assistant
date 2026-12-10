@@ -884,6 +884,20 @@ def ask_api(
                     for hit in hits
                 ],
             )
+            near_miss = ask_meta.get("near_miss") or []
+            if near_miss:
+                yield ServerSentEvent(
+                    event="near_miss",
+                    data=[
+                        {
+                            "id": hit.get("id"),
+                            "doc_id": hit.get("doc_id"),
+                            "page": hit.get("page"),
+                            "text": (hit.get("text") or "")[:400],
+                        }
+                        for hit in near_miss
+                    ],
+                )
             yield ServerSentEvent(event="phase", data={"phase": "thinking"})
             answer_started = False
             for hit_ok, think_piece, answer_piece in stream:

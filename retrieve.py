@@ -31,6 +31,31 @@ def _lexical_anchor() -> float:
     return float(raw)
 
 
+def near_miss_hits(problem: str, doc_id: str | None = None, n: int = 2) -> list[dict]:
+    """拒答时给用户看的"书里最接近的段落"：不过库外闸门，只取向量最近几条。
+
+    场景：用户用的词和书里的说法对不上（问"哈希表"、书里叫"散列表"），
+    闸门会判库外、直接拒答，用户连"书里到底有没有"都看不到。
+    这里只作为**参考**返回，不参与生成、不计入引用、不改变拒答结论。
+    """
+    scope = (doc_id or "").strip() or None
+    chunks = load_chunks()
+    if scope and not any(c.get("doc_id") == scope for c in chunks):
+        return []
+    ensure_indexed(chunks)
+    ensure_bm25(chunks)
+    dense = search(problem, k=max(n, 3), doc_id=scope)
+    return [
+        {
+            "id": hit.get("id"),
+            "doc_id": hit.get("doc_id"),
+            "page": hit.get("page"),
+            "text": hit.get("text") or "",
+        }
+        for hit in dense[:n]
+    ]
+
+
 def retrieve(
     problem: str,
     k: int = 5,

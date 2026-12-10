@@ -508,6 +508,32 @@
     }
     .mode-row input { accent-color: var(--mark); }
     #ask-form { display: flex; gap: var(--space-sm); align-items: flex-end; }
+    .near-miss { display: flex; flex-direction: column; gap: var(--space-sm); }
+    .near-miss-head {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--muted);
+      font-family: var(--sans);
+    }
+    .near-miss-item {
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      padding: 8px 10px;
+      background: var(--card);
+    }
+    .near-miss-text {
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--ink);
+      font-family: var(--sans);
+    }
+    .near-miss-meta {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--sans);
+    }
     .passage-chip {
       display: none;
       align-items: flex-start;
@@ -1925,6 +1951,9 @@
       if (!run || !run.hits || !run.hits.length) {
         lastHits = [];
         sourcesList.innerHTML = defaultSourcesHtml();
+        if (run && run.nearMiss && run.nearMiss.length) {
+          sourcesList.appendChild(nearMissBlock(run.nearMiss));
+        }
       } else {
         renderHits(run.hits);
         sourcesList.scrollTop = 0;
@@ -1935,6 +1964,30 @@
         note.textContent = run.rewriteNote;
         sourcesList.insertBefore(note, sourcesList.firstChild);
       }
+    }
+
+    // 拒答时给"书里最接近的段落"：用户至少知道书里有没有相关说法，而不是只收到一句没有证据。
+    function nearMissBlock(items) {
+      const wrap = document.createElement("div");
+      wrap.className = "near-miss";
+      const head = document.createElement("p");
+      head.className = "near-miss-head";
+      head.textContent = "没找到直接答案。下面是书里最接近的段落，可能和你要问的有关：";
+      wrap.appendChild(head);
+      items.forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "near-miss-item";
+        const text = document.createElement("div");
+        text.className = "near-miss-text";
+        text.textContent = String(item.text || "").slice(0, 160);
+        const meta = document.createElement("div");
+        meta.className = "near-miss-meta";
+        meta.textContent = item.page ? "第 " + item.page + " 页" : "";
+        card.appendChild(text);
+        card.appendChild(meta);
+        wrap.appendChild(card);
+      });
+      return wrap;
     }
 
     function syncLastAnswer(run) {
@@ -1962,7 +2015,8 @@
     function stopRun(run) {
       if (!run || run.done) return;
       run.stopped = true;
-      run.answer += (run.answer ? "\n\n" : "") + "（已停止）";
+      // 有内容就保留半成品并标记；一个字都没生成就不留空壳（finalizeRun 会把问题放回输入框）。
+      run.answer = run.answer.trim() ? run.answer + "\n\n（已停止）" : "";
       // 先给服务端一个合作式停止信号；先别断 SSE，让它把「已停止」落库。
       fetch("/sessions/stop?session_id=" + encodeURIComponent(run.sid), {
         method: "POST",
@@ -1984,6 +2038,13 @@
       run.done = true;
       run.endedAt = Date.now();
       run.phase = status;
+      if (status === "stopped" && !run.answer) {
+        run.answer = "（已停止：这一轮还没有生成内容）";
+        if (!input.value.trim()) {
+          input.value = run.question || "";
+          showToast("已停止，问题已放回输入框，可以直接重发");
+        }
+      }
       if (status === "error" && !run.answer) {
         run.answer = "（连接中断，请重试）";
       } else if (status === "error") {
@@ -2128,6 +2189,14 @@
         if (isCurrent()) renderSourcesFor(run);
       });
       es.addEventListener("notes", () => refreshNotes());
+      es.addEventListener("near_miss", (message) => {
+        try {
+          run.nearMiss = JSON.parse(message.data) || [];
+        } catch (_) {
+          run.nearMiss = [];
+        }
+        if (isCurrent()) renderSourcesFor(run);
+      });
       es.addEventListener("done", () => finalizeRun(run, "done"));
       es.addEventListener("error", () => {
         if (!run.done) finalizeRun(run, "error");
@@ -3839,6 +3908,7 @@
           steps: [],
           traceDirty: false,
           hits: [],
+          nearMiss: [],
           rewriteNote: "",
           phase: "starting",
           done: false,
