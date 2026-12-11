@@ -9,7 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pymupdf
-from ebooklib import ITEM_DOCUMENT, epub
+from ebooklib import epub
+from epub_order import ordered_documents
 
 from ingest_pdf import (
     _DATA_DIR,
@@ -61,7 +62,7 @@ def _epub_unit_texts(path: Path) -> list[tuple[int, str]]:
     book = epub.read_epub(str(path))
     units: list[tuple[int, str]] = []
     n = 0
-    for item in book.get_items_of_type(ITEM_DOCUMENT):
+    for item in ordered_documents(book):
         raw = item.get_content()
         if isinstance(raw, bytes):
             html = raw.decode("utf-8", errors="ignore")
@@ -75,7 +76,7 @@ def _epub_unit_texts(path: Path) -> list[tuple[int, str]]:
     return units
 
 
-def _pdf_unit_texts(path: Path) -> list[tuple[int, str]]:
+def _pdf_unit_texts(path: Path, captions: bool = True) -> list[tuple[int, str]]:
     doc = pymupdf.open(path)
     units: list[tuple[int, str]] = []
     try:
@@ -87,6 +88,15 @@ def _pdf_unit_texts(path: Path) -> list[tuple[int, str]]:
                     from ocr import page_text as ocr_page_text
 
                     text = ocr_page_text(path, i + 1) or text
+                except Exception:  # noqa: BLE001
+                    pass
+            if captions:
+                try:
+                    from vlm_caption import page_caption
+
+                    cap = page_caption(path, i + 1, page_obj=page, text=text)
+                    if cap:
+                        text = (text or "") + "\n【图表说明】" + cap
                 except Exception:  # noqa: BLE001
                     pass
             units.append((i + 1, text))
@@ -119,7 +129,7 @@ def _load_units(doc_id: str) -> list[tuple[int, str]]:
     elif suffix in (".docx", ".pptx"):
         preview = preview_pdf(doc_id)
         if preview is not None:
-            units = _pdf_unit_texts(preview)
+            units = _pdf_unit_texts(preview, captions=False)
         elif suffix == ".docx":
             units = _docx_unit_texts(path)
         else:

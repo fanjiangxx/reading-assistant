@@ -12,14 +12,14 @@ from xml.etree import ElementTree as ET
 
 import pymupdf
 from bs4 import BeautifulSoup
-from ebooklib import ITEM_DOCUMENT, epub
+from ebooklib import epub
+from epub_order import ordered_documents
 
 from pdf_preview import ensure_preview
 
 _ROOT = Path(__file__).resolve().parent
 logger = logging.getLogger(__name__)
 _DATA_DIR = _ROOT / "data"
-_DEFAULT_PDF = _DATA_DIR / "2025年美的财务报告.pdf"
 _TEXT_SUFFIXES = {".txt", ".md", ".markdown"}
 _SUPPORTED_SUFFIXES = {".pdf", ".epub", ".docx", ".pptx"} | _TEXT_SUFFIXES
 _DEFAULT_CHUNK_MODE = "fixed"
@@ -136,8 +136,10 @@ def ingest_pdf(
     *,
     captions: bool = True,
 ) -> list[Chunk]:
-    """打开一份 PDF，按页切块。默认读项目 data/ 下的美的年报。"""
-    path = Path(pdf_path) if pdf_path else _DEFAULT_PDF
+    """打开一份 PDF，按页切块。路径必须由调用方给出（不内置任何示例书）。"""
+    if not pdf_path:
+        raise ValueError("必须提供 PDF 路径：这里不预设任何示例书")
+    path = Path(pdf_path)
     if not path.exists():
         raise FileNotFoundError(f"PDF 不存在: {path}")
     if path.suffix.lower() != ".pdf":
@@ -267,7 +269,7 @@ def ingest_epub(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
     result: list[Chunk] = []
     n = 0
     chapter = 0
-    for item in book.get_items_of_type(ITEM_DOCUMENT):
+    for item in ordered_documents(book):
         raw = item.get_content()
         if isinstance(raw, bytes):
             html = raw.decode("utf-8", errors="ignore")

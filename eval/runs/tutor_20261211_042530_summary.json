@@ -1,0 +1,26 @@
+{
+  "total": 20,
+  "answer_ok": 20,
+  "evidence_ok": 20,
+  "strict_ok": 20,
+  "tool_ok": 20,
+  "by_category": {
+    "拒答": {
+      "strict_ok": 2,
+      "total": 2
+    },
+    "精力管理": {
+      "strict_ok": 7,
+      "total": 7
+    },
+    "阅读方法": {
+      "strict_ok": 7,
+      "total": 7
+    },
+    "面试准备": {
+      "strict_ok": 4,
+      "total": 4
+    }
+  },
+  "jsonl": "/app/eval/runs/tutor_20261211_042530.jsonl"
+}
