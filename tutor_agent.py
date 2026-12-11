@@ -15,6 +15,39 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from langchain.agents import create_agent
+
+try:  # 官方限流中间件（langchain>=1.3）。缺失时降级为"不设上限但记日志"。
+    from langchain.agents.middleware import (
+        ModelCallLimitMiddleware,
+        ToolCallLimitMiddleware,
+    )
+except Exception:  # noqa: BLE001
+    ModelCallLimitMiddleware = None  # type: ignore[assignment]
+    ToolCallLimitMiddleware = None  # type: ignore[assignment]
+
+
+logger = __import__("logging").getLogger(__name__)
+
+
+def _step_limits() -> tuple[int, int]:
+    """一轮问答的预算：模型调用次数、工具调用次数。
+
+    依据实测分布：20 题工具调用 p50=14、p75=16、max=36；跑飞的一次是 144 步。
+    默认 12 轮 / 32 次工具（= 常模 2 倍），既能拦住跑飞，又不误杀 36 这种长尾。
+    环境变量 FINRAG_TUTOR_MAX_ROUNDS 可覆盖轮数；<=0 或非数字时用默认并告警。
+    """
+    raw = (os.getenv("FINRAG_TUTOR_MAX_ROUNDS") or "").strip()
+    rounds = 12
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                rounds = value
+            else:
+                logger.warning("FINRAG_TUTOR_MAX_ROUNDS=%s 无效，用默认 12", raw)
+        except ValueError:
+            logger.warning("FINRAG_TUTOR_MAX_ROUNDS=%s 不是数字，用默认 12", raw)
+    return rounds, max(rounds * 2, 32)
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
@@ -31,48 +64,32 @@ from vector_store import ensure_indexed
 # Chroma PersistentClient 不宜在工具线程里并发二次初始化
 _RETRIEVE_LOCK = threading.Lock()
 
-# 口语 → 书内用语（轻量映射，避免首轮检索脱节）
-_QUERY_ALIASES: list[tuple[str, str]] = [
-    ("情绪管理", "情感精力 正面情感 情感肌肉"),
-    ("情绪调节", "情感精力 情感恢复 正面情感"),
-    ("管理情绪", "管控情感 正面积极的精力"),
-    ("负面情绪", "负面情感 恐惧 愤怒 戒备"),
-    ("积极情绪", "正面情感 喜悦 挑战"),
-    ("认知重评", "威胁转化为挑战 现实乐观主义"),
-    ("情绪日记", "日记 潜在的威胁 重新解读为机遇"),
-]
-
-
 def _expand_query(query: str) -> str:
-    q = (query or "").strip()
-    if not q:
-        return q
-    extras: list[str] = []
-    for spoken, book_terms in _QUERY_ALIASES:
-        if spoken in q and book_terms not in q:
-            extras.append(book_terms)
-    if not extras:
-        return q
-    return q + " " + " ".join(extras)
+    """保留入口：现在不做任何"某本书专属"的同义词扩展。
+
+    之前这里有一张手写的口语→书内用语映射表，对手上那本书有效，换一本书就变成噪声，
+    还会把别的书的词带进检索。通用做法是让模型从命中段落里取书内术语再搜一次（见 _SYSTEM 第 1 条）。
+    """
+    return (query or "").strip()
 
 
 _SYSTEM = """你是读书助手里的 Tutor。只能依据工具返回的原文作答，禁止臆造书中没有的内容。
 
+书名与范围：
+- 书名只能来自用户输入或检索到的原文；**不要根据检索结果猜测这是哪本书**，不要提及与本轮无关的书。
+- 检索无结果时，先用一句话明确拒答，照写「无法从书中确认这个问题，这本书里没有找到相关内容」，再列出你搜过的词；不要只写"没找到"或"查不到"。
+
 工作方式：
-1. 先用 search_book 检索；用户口语若与书中术语不同，请改用书内用语再搜（例：「情绪管理」→「情感精力」「正面情感」「情感肌肉」「把威胁转化为挑战」）。
+1. 先按用户原词用 search_book 检索；若命中不理想，再从命中段落的措辞里取「书内术语」改写后再搜一次（不要凭空换词）。
 2. 需要看前后文时，用 open_passage 打开命中 chunk_id；优先打开章标题/要点段，避免只停在故事边角。
-3. 问「有哪些方法 / 怎么做」类题时，尽量覆盖书中多类做法后再总结，至少检索并尝试纳入：
-   - 正面情感的获取与恢复活动（变换频道、高质量恢复，勿把看电视当优质恢复）；
-   - 情感肌肉的「突破极限 + 间歇恢复」；
-   - 仪式习惯个案（如压力当下的即时技巧、人际关系投入）；
-   - 「威胁→挑战 / 现实乐观主义」类思维重写（若书中有日记/重评仪式，必须写进方法，不可漏）；
-   - 接纳对立情感、扩大情绪广度（若命中）。
+3. 问「有哪些方法 / 怎么做」类题时，先把书里列出的分类、清单或步骤找全，再逐条覆盖；不要只答其中一类。
 4. 不要连续发几乎相同的 search_book；每轮换一个有信息增量的 query，通常 3～6 次检索足够。
 5. 用户明确要求「记下来 / 存笔记」时再调用 save_note；可用 list_notes 查看已有笔记。
 6. 用户要求「费曼 / 考考我 / 小测 / 让我讲一遍」时，先调用 quiz_or_feynman 拿书内要点，再按模式互动；批改必须对照该工具返回的要点与出处，禁止空口打分。
 7. 综合证据用中文回答；证据不足就明确说无法从书中确认；把用户词映射到书中词时要说清「书中称作…」。
 8. 调用工具时保持沉默：不要在工具调用前后输出「我先检索」「再查一处」这类过程话，工具调用之间不要输出正文；所有解释只放在最后一轮回答里。
 9. Top K 是候选，不是必答清单；只引用真正支持结论的证据，不要为了展示检索结果罗列无关段落。
+10. 术语用书里的原词：原文怎么写就怎么写（例如原文说「快慢两个指针」就照这个说法，不要改写成别的叫法）。
 回答末尾用 [chunk_id p.页码] 标出处。"""
 
 _TEACH_SUFFIX = {
@@ -160,17 +177,23 @@ def _remember_hits(bucket: list[dict], hits: list[dict]) -> None:
             )
 
 
-def _make_tools(doc_id: str | None, bucket: list[dict], saved: list[dict]):
+def _make_tools(
+    doc_id: str | None,
+    bucket: list[dict],
+    saved: list[dict],
+    doc_ids: list[str] | None = None,
+):
     scope = (doc_id or "").strip() or None
+    scopes = [d for d in (doc_ids or []) if d] or ([scope] if scope else [])
 
     @tool
     def search_book(query: str) -> str:
-        """在书库中检索与 query 相关的原文段落。优先用于回答事实题。"""
+        """在检索范围内搜索原文段落。优先用于回答事实题。"""
         q = _expand_query(query)
         if not q:
             return "query 不能为空。"
         with _RETRIEVE_LOCK:
-            hits = retrieve(q, k=_search_k(), doc_id=scope)
+            hits = retrieve(q, k=_search_k(), doc_ids=scopes or None)
         _remember_hits(bucket, hits)
         return _format_hits(hits)
 
@@ -253,7 +276,7 @@ def _make_tools(doc_id: str | None, bucket: list[dict], saved: list[dict]):
             kind = "feynman"
         q = _expand_query(theme)
         with _RETRIEVE_LOCK:
-            hits = retrieve(q, k=6, doc_id=scope)
+            hits = retrieve(q, k=6, doc_ids=scopes or None)
         _remember_hits(bucket, hits)
         if not hits:
             return (
@@ -349,6 +372,7 @@ def stream_tutor(
     doc_id: str | None = None,
     history: list[dict] | None = None,
     mode: str | None = None,
+    doc_ids: list[str] | None = None,
 ) -> Iterator[dict]:
     """流式跑一轮 Tutor：工具步骤、来源、答案 token 边跑边出。
 
@@ -376,15 +400,26 @@ def stream_tutor(
     bucket: list[dict] = []
     steps: list[dict] = []
     saved: list[dict] = []
-    tools = _make_tools(doc_id, bucket, saved)
+    tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids)
     # 主线程先把索引暖起来，避免首个 tool 在线程池里撞 Chroma 初始化。
     chunks = load_chunks()
     ensure_indexed(chunks)
     ensure_bm25(chunks)
+    max_rounds, max_tools = _step_limits()
+    middleware = []
+    if ModelCallLimitMiddleware is not None:
+        middleware.append(ModelCallLimitMiddleware(run_limit=max_rounds))
+    if ToolCallLimitMiddleware is not None:
+        middleware.append(
+            ToolCallLimitMiddleware(run_limit=max_tools, exit_behavior="continue")
+        )
+    else:
+        logger.warning("未安装限流中间件，Tutor 本轮无步数上限")
     graph = create_agent(
         _llm(),
         tools,
         system_prompt=system_prompt,
+        middleware=middleware or None,
     )
 
     messages: list[Any] = []
