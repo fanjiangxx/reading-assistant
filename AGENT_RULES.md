@@ -28,6 +28,7 @@
 | R10 | 本表自身不得出现空执行者（R1–R9 的元规则） | `tests/test_doc_contract.py::test_every_rule_has_enforcer` | CI 红 |
 | R11 | 成本构成表只处理"文档存在 + 是 PDF + 问句点名支持行"，不许当通用表格引擎 | `tests/test_table_calc.py` | CI 红 |
 | R12 | EPUB 正文顺序按 `spine`，不按 `manifest`；入库与阅读区必须同源 | `tests/test_epub_order.py` | CI 红 |
+| R13 | 遇到"该用哪种做法"的纠结，先查行业主流做法，结论写进 `DECISIONS.md`（含来源与日期） | `tests/test_decisions.py` | CI 红 |
 
 ## 无法机械化的（留在 AGENTS.md，靠判断）
 

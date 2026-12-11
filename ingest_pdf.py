@@ -11,7 +11,7 @@ import logging
 from xml.etree import ElementTree as ET
 
 import pymupdf
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment, Declaration, Doctype, NavigableString, ProcessingInstruction
 from ebooklib import epub
 from epub_order import ordered_documents
 
@@ -232,13 +232,52 @@ def ingest_text(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
     return result
 
 
+_BLOCK_TAGS = frozenset(
+    {
+        "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt",
+        "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6",
+        "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",
+        "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
+    }
+)
+
+
 def _html_to_text(html: str) -> str:
-    """EPUB 章节 HTML → 纯文本。"""
+    """EPUB 章节 HTML → 纯文本。
+
+    只有**块级元素**产生换行；行内元素（i/b/span/em…）必须粘在一起。
+    早期用 `soup.get_text("\\n")` 给每个元素都加换行，会把
+    `<i>无</i><i>职</i><i>转</i><i>生</i>` 拆成一字一行——
+    既读不了，也把切块与 BM25 词频切碎。
+    """
     soup = BeautifulSoup(html or "", "html.parser")
     for tag in soup(["script", "style"]):
         tag.decompose()
-    text = soup.get_text("\n")
-    lines = [ln.strip() for ln in text.splitlines()]
+
+    def walk(node) -> str:
+        out: list[str] = []
+        for child in getattr(node, "children", []):
+            # 注释、DOCTYPE、XML 声明都不是正文（xml 声明是 NavigableString 子类，容易漏进正文）
+            if isinstance(child, (Comment, Declaration, Doctype, ProcessingInstruction)):
+                continue
+            if isinstance(child, NavigableString):
+                # 文本节点内部的换行/多空格只是排版，折叠成一个空格
+                out.append(re.sub(r"\s+", " ", str(child)))
+                continue
+            name = getattr(child, "name", None)
+            if name == "br":
+                out.append("\n")
+            elif name in _BLOCK_TAGS:
+                out.append("\n")
+                out.append(walk(child))
+                out.append("\n")
+            else:
+                out.append(walk(child))
+        return "".join(out)
+
+    text = walk(soup)
+    # 行内空白折叠（HTML 里多余的空格/换行不构成段落），块间保留一行
+    lines = [" ".join(ln.split()) for ln in text.splitlines()]
     return "\n".join(ln for ln in lines if ln)
 
 
