@@ -1,0 +1,262 @@
+/* Import drawer */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--veil);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+  z-index: 40;
+}
+.drawer-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: min(420px, 100vw);
+  height: var(--height);
+  background: var(--card);
+  border-left: 1px solid var(--line);
+  z-index: 50;
+  transform: translateX(100%);
+  transition: transform 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--sans);
+}
+
+  .drawer.open { transform: translateX(0); }
+  .confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--veil);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-lg);
+    z-index: 80;
+  }
+  .confirm-backdrop.open {
+    display: flex;
+  }
+  .confirm-dialog {
+    width: min(400px, 100%);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: var(--space-lg);
+    box-shadow:var(--shadow);
+    font-family: var(--sans);
+  }
+  .confirm-dialog h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 18px;
+    font-weight: 650;
+  }
+  .confirm-dialog .confirm-msg {
+    margin: 12px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .confirm-dialog .confirm-status {
+    margin: 10px 0 0;
+    min-height: 1.2em;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .confirm-dialog .confirm-status.err { color: var(--err); }
+  .confirm-dialog .confirm-status.busy { color: var(--mark); }
+  .confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: var(--space-md);
+  }
+  .btn.danger {
+    background: var(--err);
+    color: var(--card);
+    border-color: var(--err);
+  }
+  .btn.danger:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-md) var(--space-lg);
+    border-bottom: 1px solid var(--line);
+  }
+  .drawer-head h2 {
+    margin: 0;
+    font-size: 16px;
+    font-family: var(--serif);
+  }
+  .drawer-body {
+    flex: 1;
+    overflow: auto;
+    padding: var(--space-lg);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+  }
+  /* 右下角轻提示：删除/导入结果不打断当前操作 */
+  .toast-stack { position: fixed; left: 50%; transform:translateX(-50%); top: 64px; display: flex; flex-direction: column; gap: 8px; z-index: 9999; pointer-events: none; }
+  .toast { pointer-events: none; background: var(--deep); color: var(--card); padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.4; box-shadow:var(--shadow); opacity: 0; transform: translateY(8px); transition: opacity .18s ease, transform .18s ease; max-width: 340px; }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.ok { background: var(--ok); }
+  .toast.err { background: var(--err); }
+
+  .dropzone {
+    border: 1px dashed var(--line);
+    border-radius: 12px;
+    padding: var(--space-lg);
+    text-align: center;
+    background: var(--paper);
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .dropzone.dragover {
+    border-color: var(--mark);
+    background: var(--mark-soft);
+  }
+  .dropzone strong {
+    display: block;
+    font-size: 14px;
+    margin-bottom: 6px;
+  }
+  .dropzone span {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.45;
+    margin-bottom: var(--space-md);
+  }
+  #book-file { display: none; }
+  .queue-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--muted);
+  }
+  #import-queue {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+  }
+  #import-queue li {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px;
+    background: var(--card);
+  }
+  .q-name {
+    font-size: 13px;
+    font-weight: 650;
+    word-break: break-all;
+  }
+  .q-status {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .q-status.ok { color: var(--ok); }
+  .q-status.err { color: var(--err); }
+  .progress {
+    margin-top: 8px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--mark-soft);
+    overflow: hidden;
+  }
+  .progress > i {
+    display: block;
+    height: 100%;
+    width: 0%;
+    background: var(--mark);
+    border-radius: inherit;
+    transition: width 0.12s linear;
+  }
+  .progress.indeterminate > i {
+    width: 35%;
+    animation: slide 1s ease-in-out infinite;
+  }
+  @keyframes slide {
+    0% { transform: translateX(-120%); }
+    100% { transform: translateX(320%); }
+  }
+  .q-actions { margin-top: 8px; }
+  .auth-gate {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    display: none;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 20px;
+    overflow-y: auto;
+    background:var(--sidebar);
+  }
+  .auth-gate.open { display: flex; }
+  .auth-card {
+    width: min(400px, 100%);
+    margin: auto;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 28px;
+    box-shadow:var(--shadow);
+    font-family: var(--sans);
+  }
+  .auth-card .brand {margin-bottom:14px}
+  .auth-sub {
+    margin: 0 0 20px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .auth-field {
+    display: block;
+    margin: 12px 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .auth-field input {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--paper);
+    color: var(--ink);
+    font: 14px/1.3 var(--sans);
+  }
+  .auth-field input:focus {
+    outline: 2px solid var(--mark-soft);
+    border-color: var(--mark);
+  }
+  .auth-error {
+    min-height: 18px;
+    margin: 10px 0;
+    color: var(--err);
+    font-size: 12px;
+  }
+
+.dropzone .glyph {height:36px;width:36px;color:var(--mark);margin:8px auto}
+.dropzone label {cursor:pointer}
+.auth-card .landscape {width:150px;display:block;margin:0 auto 24px}
+.auth-card .brand,.auth-sub {text-align:center;justify-content:center}
+.auth-error {overflow-wrap:anywhere}
+@media(max-width:1023px) {
+  .toast-stack {top:52px;width:max-content;max-width:calc(100vw - 32px)}
+  .auth-field input {font-size:16px}
+}

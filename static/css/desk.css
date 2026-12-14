@@ -1,0 +1,96 @@
+* {box-sizing:border-box; scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--muted) 30%,transparent) transparent}
+[hidden] { display:none !important }
+html,body {height:100%; margin:0; overflow:hidden}
+body {background:var(--paper); color:var(--ink); font:14px/1.6 var(--sans); -webkit-font-smoothing:antialiased}
+button,input,select,textarea {color:inherit; font:inherit; accent-color:var(--mark)}
+button,summary {cursor:pointer; background:none; border:0; padding:0}
+button {display:inline-flex; justify-content:center; align-items:center; gap:6px; border-radius:7px; line-height:1.4}
+button:hover, summary:hover {color:var(--mark)}
+button:disabled {cursor:default; opacity:.48}
+button:focus-visible, summary:focus-visible, :focus-visible {outline:2px solid var(--mark); outline-offset:2px}
+button, input, select, summary, textarea {touch-action:manipulation}
+input,select,textarea {min-width:0; border:1px solid var(--line); border-radius:8px; padding:9px; background:var(--card)}
+input[type=range],input[type=checkbox] {padding:0; cursor:pointer}
+h1,h2,h3,p,ul {margin:0}
+h2 {font-size:16px}
+::selection {background:var(--glow);color:var(--ink)}
+.empty {padding:16px; color:var(--muted); font:13px/1.8 var(--sans); overflow-wrap:anywhere}
+.btn {background:var(--mark); border:1px solid var(--mark); color:var(--card); font-weight:600; font-size:14px; padding:9px 15px}
+.btn:not(:disabled):hover {background:var(--deep); color:var(--card)}
+.btn.secondary,.btn.ghost {color:var(--mark);background:transparent;border-color:var(--line)}
+.btn.ghost {border-color:transparent}
+.btn.secondary:not(:disabled):hover,.btn.ghost:not(:disabled):hover {background:var(--mark-soft);color:var(--deep)}
+.btn.block {width:100%}
+.icon-btn,.tools button {min-width:34px;height:34px;color:var(--muted)}
+.icon-btn:hover,.tools button:hover {background:var(--sidebar);color:var(--mark)}
+i[data-icon] {display:inline-flex;flex:none}
+.glyph {display:block; width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round}
+.app {display:flex;flex-direction:column;height:var(--height);min-height:0}
+.masthead,.tools,.desk-tools,.bar,.brand,.primary,#account summary,.mobile-tabs {display:flex;align-items:center}
+.masthead {height:64px;flex:none;padding:0 24px;gap:42px;border-bottom:1px solid var(--line);background:var(--card);position:relative;z-index:9}
+.brand {font:700 21px/1.3 var(--display);letter-spacing:.06em;gap:10px;white-space:nowrap}
+.brand [data-icon] {padding:5px;background:var(--mark);border-radius:10px;color:var(--card)}
+.brand .glyph {width:24px;height:24px;stroke-width:1.45}
+.primary {gap:26px;align-self:stretch}
+.primary button,.bar [data-go] {height:100%;position:relative;font-weight:500;color:var(--muted);gap:8px}
+.primary button[aria-pressed=true],.bar [data-go][aria-pressed=true],.mobile-tabs button[aria-pressed=true] {font-weight:650;color:var(--mark)}
+.primary button[aria-pressed=true]::after,.bar [data-go][aria-pressed=true]::after {
+  content:"";position:absolute;background:var(--mark);height:2px;border-radius:1px;bottom:-1px;inset-inline:0
+}
+.tools {margin-left:auto;gap:16px;font-size:13px}
+.desk-tools {gap:3px;border-right:1px solid var(--line);padding-right:15px}
+.desk-tools [aria-pressed=true]:not(#focus-mode) {color:var(--mark)}
+#focus-mode[aria-pressed=true] {background:var(--mark-soft);color:var(--mark)}
+#account {position:relative}
+#account summary {gap:8px;list-style:none}
+summary::-webkit-details-marker {display:none}
+#account [data-icon=user] {color:var(--mark);background:var(--mark-soft);border-radius:50%;padding:7px}
+#account [data-icon=down] svg {width:14px}
+#current-user {overflow:hidden;text-overflow:ellipsis;max-width:9em;white-space:nowrap}
+#logout-btn {position:absolute;right:0;top:calc(100% + 12px);width:128px;height:42px;background:var(--card);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow)}
+#logout-btn:hover {color:var(--err)}
+.workspace-main {flex:1;display:grid;min-height:0;grid-template-columns:var(--left) 0 minmax(0,1fr) 0 var(--right); grid-template-rows:minmax(0,1fr)}
+.workspace-main > * {min-width:0;min-height:0}
+#shelf {grid-column:1}
+#reader {grid-column:3}
+#assistant {grid-column:5}
+#split-left {grid-column:2}
+#split-right {grid-column:4}
+.divider {position:relative;z-index:4;cursor:col-resize;touch-action:none;user-select:none;width:12px;margin-left:-6px;outline:none}
+.divider::before,.divider::after {content:"";position:absolute;left:50%;transform:translateX(-50%);transition:background .15s}
+.divider::before {height:100%;background:var(--line);width:1px}
+.divider::after {top:calc(50% - 19px);border-radius:3px;width:4px;height:38px;background:color-mix(in srgb,var(--muted) 38%,var(--card))}
+.divider:is(:hover,:focus-visible,:active)::before {background:var(--mark);width:2px}
+.divider:is(:hover,:focus-visible,:active)::after {background:var(--mark);height:52px}
+.bar {height:56px;padding:0 20px;border-bottom:1px solid var(--line);gap:16px;flex:none}
+.bar button {flex:none}
+.mobile-tabs {display:none}
+[data-panel=library] .desk-tools {display:none}
+:root:not([data-panel=all]) .workspace-main {display:flex}
+:root:not([data-panel=all]) .workspace-main > * {flex:1}
+@media(max-width:1023px) {
+  .masthead {height:54px;gap:10px;padding:0 16px}
+  .primary,.desk-tools,#current-user {display:none}
+  .brand {font-size:18px}
+  .brand .glyph {width:20px;height:20px}
+  .tools {gap:12px}
+  .mobile-tabs {display:flex;flex:none;justify-content:space-between;border-top:1px solid var(--line);background:var(--card);padding-bottom:env(safe-area-inset-bottom)}
+  .mobile-tabs button {font-size:12px;flex:1;min-height:58px;color:var(--muted);flex-direction:column;gap:3px}
+  .mobile-tabs .glyph {height:20px;width:20px}
+  .bar {height:48px;padding:0 16px;gap:12px}
+  input,textarea,select {font-size:16px}
+}
+@media(max-height:540px) and (max-width:1023px) {
+  .masthead {height:42px}
+  .mobile-tabs button {min-height:40px;flex-direction:row}
+}
+@media(max-height:400px) {
+  [data-panel=chat] .masthead {display:none}
+}
+@media(max-width:360px) {
+  #open-settings span {display:none}
+  .bar {padding:0 10px;gap:8px}
+}
+@media(prefers-reduced-motion:reduce) {
+  * {transition:none!important;animation:none!important;scroll-behavior:auto!important}
+}

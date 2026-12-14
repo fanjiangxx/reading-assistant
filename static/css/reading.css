@@ -1,0 +1,53 @@
+#reader {display:flex;flex-direction:column;background:var(--paper)}
+#reader .bar {color:var(--muted);gap:12px;padding-inline:clamp(14px,2vw,32px)}
+#reader .bar h2 {color:var(--ink);font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+#reader .bar button {font-size:13px;padding:7px 4px}
+#reader .bar .glyph {width:16px;height:16px}
+#reader .bar #type-settings {font:600 18px Georgia,serif;padding-left:12px;border-left:1px solid var(--line);border-radius:0}
+.book-stream {overflow:auto;overscroll-behavior:contain;word-break:normal;overflow-wrap:anywhere;white-space:pre-wrap;text-align:justify;min-height:0}
+#reader-body {flex:1;padding:clamp(24px,4vw,64px) max(clamp(28px,calc(14vw - 123px),4.4vw),calc((100% - 36em)/2)) 64px;
+  font:var(--reading-size)/var(--leading) var(--reading-font);letter-spacing:.024em;scrollbar-gutter:stable both-edges;overflow-anchor:none}
+#reader-body:focus-visible {outline-offset:-3px}
+#reader-body .opening {display:block;margin:0 0 -.45em;font-size:1.48em;line-height:1.5;font-weight:700;letter-spacing:.04em;text-align:left}
+#reader-body .opening.spaced {margin-bottom:-1.3em}
+.opening::before {content:"";width:30px;height:3px;display:block;margin-bottom:22px;background:var(--mark)}
+#reader-body.empty {text-align:center;font:15px/2 var(--sans);color:var(--muted);padding-top:18%}
+#reader-body.empty button {margin:16px auto;display:flex}
+.progress-bar {border-top:1px solid var(--line);display:flex;align-items:center;padding:0 28px;gap:18px;font-size:12px;color:var(--muted);height:48px;flex:none;font-variant-numeric:tabular-nums}
+#reader-meta {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%;padding:0}
+#progress {flex:1;appearance:none;background:transparent;border:0;height:26px}
+#progress::-webkit-slider-runnable-track {height:3px;border-radius:3px;background:linear-gradient(90deg,var(--mark) var(--filled,0%),var(--line) 0)}
+#progress::-webkit-slider-thumb {appearance:none;width:11px;height:11px;background:var(--mark);border-radius:50%;margin-top:-4px}
+#progress::-moz-range-track {height:3px;background:var(--line)}
+.progress-bar output {min-width:30px;text-align:right}
+#sources {display:flex;flex-direction:column;min-height:0;flex:1}
+#sources-list {padding:10px 18px;overflow:auto;max-height:42%;min-height:68px}
+.hit {padding:12px;cursor:pointer;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+.hit:last-child {border:0}
+.hit:hover {background:var(--paper)}
+.hit.active {background:color-mix(in srgb,var(--glow) 38%,var(--card));border-radius:8px}
+.hit button {color:var(--amber);font-size:13px;font-weight:600;text-align:left}
+.hit .preview,.near-miss-text {font-size:13px;line-height:1.6;margin-top:4px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.near-miss {padding:12px;font-size:12px;color:var(--muted)}
+.near-miss-item {margin:12px 0}
+.evidence-toolbar {padding:10px 20px;display:flex;align-items:center;gap:10px;border-block:1px solid var(--line);background:var(--paper);font-size:12px;color:var(--muted)}
+#evidence-meta {flex:1;min-width:0;padding:0;overflow-wrap:anywhere;max-height:60px;overflow:auto}
+#sync-to-mid {padding:6px 8px;color:var(--mark);background:var(--mark-soft);flex:none}
+#sync-to-mid.attention {outline:1px solid var(--mark)}
+#evidence-body {flex:1;overflow-anchor:none;padding:20px 24px;font:16px/1.85 var(--reading-font)}
+#evidence-body.empty {font:13px/1.9 var(--sans);color:var(--muted)}
+.hit-mark,.md-body .cite {background:var(--glow);color:var(--ink);border-radius:3px}
+.md-body .cite {color:var(--amber);padding:1px 6px;font:600 12px/1.45 var(--sans);vertical-align:2px;max-width:100%;overflow-wrap:anywhere}
+.md-body .cite:hover {outline:1px solid var(--amber)}
+.md-body .cite-invalid {color:var(--amber);overflow-wrap:anywhere;cursor:text;text-decoration:underline dotted;text-underline-offset:3px}
+.md-body .cite-invalid::after {content:"未核实";margin-inline-start:.35em;font:600 12px/1.5 var(--sans);white-space:nowrap}
+@media(max-width:1023px) {
+  #reader-body {padding:28px max(20px,calc((100% - 34em)/2)) 42px;scrollbar-gutter:auto}
+  #reader .bar {padding:0 16px;gap:10px}
+  #reader .bar button .glyph {display:none}
+  #reader .bar #type-settings {padding-left:10px}
+  .progress-bar {height:38px;padding:0 18px;gap:12px}
+}
+
+#reader-body,#evidence-body {font-weight:400;font-synthesis:none}
+#reader-body .opening {font-family:var(--display)}

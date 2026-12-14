@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light;
+  --ink: #242e2b;
+  --muted: #626c66;
+  --paper: #fcfaf4;
+  --card: #fffefb;
+  --sidebar: #f3f2eb;
+  --line: #dedfd5;
+  --mark: #166359;
+  --deep: #104b44;
+  --mark-soft: #dcebe4;
+  --ok: #246049;
+  --err: #a13428;
+  --amber: #935b10;
+  --glow: #fae6b2;
+  --sun: #dfa752;
+  --white: #fff;
+  --cover-ink: #fff2d5;
+  --cover-0: #286258;
+  --cover-1: #a45f41;
+  --cover-2: #455e72;
+  --cover-3: #757548;
+  --cover-4: #774657;
+  --cover-5: #a0783c;
+  --cover-6: #3e4f50;
+  --soft-shadow: 0 2px 5px #2c2c2010;
+  --shadow: 0 15px 55px #14262424;
+  --veil: #1a312d5c;
+  --space-xs: 6px;
+  --space-sm: 10px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --sans: "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --serif: "Songti SC","STSong","SimSun","Noto Serif CJK SC",serif;
+  --display:"Source Han Serif SC","Noto Serif SC",var(--serif);
+  --left:264px;
+  --right:372px;
+  --height:100dvh;
+  --reading-font:var(--serif);
+  --reading-size:18px;
+  --leading:1.9;
+}
+:root[data-theme=white] {
+  --paper: #fff;
+  --card: #fff;
+  --sidebar: #f4f7f7;
+  --line: #dce3e2;
+}
+:root[data-theme=night] {
+  color-scheme: dark;
+  --ink: #e2e6db;
+  --muted: #adbdb6;
+  --paper: #192320;
+  --card: #202d2a;
+  --sidebar: #16201d;
+  --line: #3b4b45;
+  --mark: #91d9c3;
+  --mark-soft: #294840;
+  --deep: #b3e7d9;
+  --ok: #a4d7ac;
+  --err: #ffb5aa;
+  --amber: #f1c577;
+  --glow: #604b26;
+  --veil: #01080799;
+}

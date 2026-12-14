@@ -1,66 +1,136 @@
-"""前端契约断言：把"用户看得见的规矩"钉成测试，防止下一次改动又改回去。
-
-这些不是样式测试，而是**产品行为约定**——每一条都对应一次真实踩坑：
-- 右栏是"看出处但不打断阅读"，点引用不能动中间阅读区（2026-12-10 回退事故）；
-- 登录页不能出现环境变量、默认口令这类开发者话术；
-- 提问框必须是多行，长问题才看得全。
-"""
+"""Behavior and asset contracts for the native JavaScript modules."""
 
 from __future__ import annotations
 
 import re
+import subprocess
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
-INDEX = Path(__file__).resolve().parent.parent / "static" / "index.html"
+import pytest
+from pygments.lexers import JavascriptLexer
+from pygments.token import Comment, Punctuation, Text
 
-
-def _html() -> str:
-    return INDEX.read_text(encoding="utf-8")
-
-
-def _function_body(name: str) -> str:
-    """截出某个函数体（到下一个顶层 function 定义为止），够用来做"里面有没有调用X"的断言。"""
-    text = _html()
-    start = text.find("function " + name)
-    assert start >= 0, f"找不到函数 {name}"
-    rest = text[start + len(name) :]
-    nxt = re.search(r"\n    function ", rest)
-    return rest[: nxt.start()] if nxt else rest
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / "static"
+INDEX = STATIC / "index.html"
+JS = STATIC / "js"
+MODULES = sorted(JS.glob("*.js"))
 
 
-def test_evidence_click_does_not_move_reader():
-    """点引用只画右栏；中间阅读区的位置必须由用户点「同步到我正在读」决定。"""
-    body = _function_body("jumpEvidenceToLocate")
-    assert "applyLocateToMid(" not in body, (
-        "jumpEvidenceToLocate 里不能调用 applyLocateToMid："
-        "右栏的职责是不打断中间阅读区"
-    )
-    assert "syncToMidBtn.classList.add(\"attention\")" in body, (
-        "点引用后应让「同步到我正在读」按钮提示可用，而不是自动跳转"
-    )
+class _Page(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.elements = {}
+        self.assets = []
+        self.feed(INDEX.read_text(encoding="utf-8"))
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if "id" in attrs:
+            assert attrs["id"] not in self.elements, f"重复 DOM id {attrs['id']}"
+            self.elements[attrs["id"]] = (tag, attrs)
+        for attribute in ("href", "src"):
+            url = attrs.get(attribute)
+            if url and url.startswith("/static/"):
+                self.assets.append((tag, attrs, url))
 
 
-def test_hits_list_does_not_steal_reader():
-    """渲染右栏列表时不许顺手改中间栏。"""
-    assert "不自动抢走中间阅读位置" in _html()
+def _tokens(module):
+    return [
+        (kind, value)
+        for kind, value in JavascriptLexer().get_tokens((JS / module).read_text(encoding="utf-8"))
+        if kind not in Comment and kind not in Text
+    ]
+
+
+def _function_tokens(module, name):
+    tokens = _tokens(module)
+    values = [value for _, value in tokens]
+    for index in range(len(tokens) - 2):
+        if values[index:index + 3] == ["function", name, "("]:
+            break
+    else:
+        pytest.fail(f"{module} 缺少函数 {name}")
+    start = values.index("{", index + 3)
+    depth = 1
+    for end in range(start + 1, len(tokens)):
+        kind, value = tokens[end]
+        if kind in Punctuation:
+            depth += (value == "{") - (value == "}")
+        if depth == 0:
+            return values[start + 1:end]
+    pytest.fail(f"{module} 中的 {name} 缺少函数体结束符")
+
+
+def test_all_javascript_modules_pass_node_check():
+    assert MODULES, "缺少前端模块"
+    failures = []
+    for module in MODULES:
+        result = subprocess.run(
+            ["node", "--input-type=module", "--check"],
+            input=module.read_text(encoding="utf-8"),
+            capture_output=True, encoding="utf-8", errors="replace", timeout=15, check=False,
+        )
+        if result.returncode:
+            failures.append(f"{module.name}\n{result.stderr}")
+    assert not failures, "\n".join(failures)
+
+
+@pytest.mark.parametrize("name", ["jumpEvidenceToLocate", "renderHits", "openEvidence"])
+def test_evidence_does_not_move_reader(name):
+    tokens = _function_tokens("evidence.js", name)
+    assert {"applyLocateToMid", "paintMidPane"}.isdisjoint(tokens)
+    if name == "jumpEvidenceToLocate":
+        assert "syncToMidBtn" in tokens
+        assert '"attention"' in tokens
+
+
+def test_hash_input_opens_the_book_picker():
+    query = _function_tokens("scope.js", "mentionQueryAtCursor")
+    assert r"/#([^\s#]{0,30})$/" in query
+    assert "selectionStart" in query
+    assert "paintMentionPicker" in _function_tokens("scope.js", "bindScopePicker")
+    picker = _function_tokens("scope.js", "pickMention")
+    assert "scopeBooks" in picker
+    assert "push" in picker
+
+
+def test_hidden_attribute_hides_sheet_backdrops():
+    page = _Page()
+    for name in ("page-sheet-backdrop", "note-sheet-backdrop"):
+        assert "hidden" in page.elements[name][1]
+    css = "\n".join(path.read_text(encoding="utf-8") for path in STATIC.rglob("*.css"))
+    assert re.search(r"\[hidden\]\s*{\s*display:\s*none\s*!important", css)
 
 
 def test_login_page_has_no_developer_notes():
-    """登录页只写给用户看的话：不出现环境变量名、JWT 细节、默认口令。"""
-    text = _html()
-    start = text.find('id="auth-form"')
-    assert start >= 0
-    card = text[start : text.find("</form>", start)]
+    text = INDEX.read_text(encoding="utf-8")
+    start = text.index('id="auth-form"')
+    card = text[start:text.index("</form>", start)]
     for forbidden in ("FINRAG_", "HttpOnly", "demo123", "JWT"):
-        assert forbidden not in card, f"登录卡片里不应出现 {forbidden}"
+        assert forbidden not in card
 
 
 def test_ask_input_is_multiline():
-    """提问框必须是 textarea：单行输入框看不全长问题。"""
-    assert re.search(r'<textarea[^>]*id="problem"', _html()), "提问框应为 textarea"
+    assert _Page().elements["problem"][0] == "textarea"
 
 
 def test_citation_label_uses_hit_order():
-    """引用角标用命中序号（而不是页码），否则 EPUB 里会全是同一个编号。"""
-    body = _function_body("citeChipLabel")
-    assert "findIndex" in body and "idx + 1" in body
+    tokens = _function_tokens("evidence.js", "citeChipLabel")
+    assert "findIndex" in tokens
+    assert ["idx", "+", "1"] in [tokens[i:i + 3] for i in range(len(tokens) - 2)]
+
+
+def test_index_assets_exist_and_use_native_modules():
+    assets = _Page().assets
+    assert assets
+    for _, _, url in assets:
+        relative = urlsplit(url).path.removeprefix("/static/")
+        assert (STATIC / relative).is_file(), url
+    assert any(
+        tag == "script" and attrs.get("type") == "module" and urlsplit(url).query
+        and urlsplit(url).path == "/static/js/app.js"
+        for tag, attrs, url in assets
+    )
