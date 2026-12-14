@@ -15,3 +15,7 @@
 | 2026-12-11 | 多轮循环该用哪种"预算原语" | 迭代次数为主 + token/墙钟为副；默认取历史轮数的 **P75** | <https://github.com/agentpatterns-ai/website/blob/main/loop-engineering/loop-budgeting.md> | 只数步数不看时间会拖；只看时间又管不住成本 |
 | 2026-12-11 | 固定轮数上限会不会掉质量 | 会掉一点但很小：SWE-bench 实测降本 **>68%**、解决率 **+3.17%**；P75 是稳健取值 | <https://dlnext.acm.org/doi/10.1145/3744916.3773250> | 无上限 = 把成本交给意外；上限过低会砍掉正常长尾 |
 | 2026-12-11 | 用什么在外部兜住跑飞的 Agent | Worker 之外加**外部 Watchdog**（进程外看门狗），而不是只在模型里加提示 | <https://github.com/deepseek-ai/dsh-superagent-prototype> | 自己监督自己最不可靠；模型内的中间件拦不住进程级卡死 |
+| 2026-12-14 | 知页如何让读者质疑回答 | 设计采用同屏选段，保留阅读位置，允许带多份来源追问 | [NotebookLM 来源与练习](https://blog.google/innovation-and-ai/models-and-research/google-labs/notebooklm-app-quizzes-flashcards/) | 只跳到单页会打断跨书比较，选段范围交给读者决定 |
+| 2026-12-14 | 引文关系说明什么 | 分开记录候选、实际提供和引用，逐字定位后另核语义支持 | [Wallat 等的引文忠实性研究](https://arxiv.org/abs/2412.18004) | 引用正确也无法证明模型生成时依赖了这段话 |
+| 2026-12-14 | 读后如何练习 | 自愿闭卷解释一题，核对原句、纠错再试，隔日再提取 | [Roediger 与 Karpicke 的篇章回忆实验](https://pubmed.ncbi.nlm.nih.gov/16507066/) | 当场重读熟悉不代表延迟保持，具体间隔和迁移效果待测 |
+| 2026-12-14 | 阅读设置放在哪里 | 在书内调整主题与间距，优先使用系统字体 | [Apple Books 阅读设置](https://support.apple.com/guide/iphone/read-books-iphc1af7c57/ios) | 减少离开正文的次数，避免首屏加载大字库 |
