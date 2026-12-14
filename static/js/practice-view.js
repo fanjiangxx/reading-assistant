@@ -1,16 +1,18 @@
 import { uniqueQuote } from "./state.js";
 
-const labels = {
-  conflict: "核对这一处",
-  omission: "再想一个条件",
-  aligned: "对照这句原文"
+const prompts = {
+  conflict: "你的讲解和标出的原文有出入吗？如果有，试着换个说法。",
+  omission: "对照标出的原文，看看还有没有漏掉的条件。",
+  aligned: "标出的原文能支持你的讲解吗？再看看两边的适用范围。"
 };
 
 export function comparison(card) {
   const note = card.feedback;
-  if (!card.disputed && !card.retry && !card.self_check_only && Object.hasOwn(labels, note?.kind)
+  if (!card.disputed && !card.retry && !card.self_check_only && Object.hasOwn(prompts, note?.kind)
       && typeof note.message === "string" && note.message.trim() && uniqueQuote(card.source?.text, note.quote)) {
-    return {label: labels[note.kind], message: note.message, quote: note.quote};
+    // 旧版会把摘录的半句话写成“你说…”，只沿用核对方向。
+    const message = /^你说的?「/.test(note.message.trim()) ? prompts[note.kind] : note.message;
+    return {label: "模型提示 · 请结合完整讲解判断", message, quote: note.quote};
   }
   return {
     label: "自己核对",
@@ -153,7 +155,9 @@ function feedback(page, card) {
   const note = comparison(card);
   page.append(node("p","eyebrow","回看这次讲解"));
   heading(page, card.question);
-  page.append(node("h3","caption","我的讲解"), node("p","written",card.answer));
+  const written = node("p","written",card.answer);
+  written.tabIndex = 0;
+  page.append(node("h3","caption","我的讲解"), written);
   const focus = node("section","focus");
   focus.append(node("h3","caption",note.label), node("p","observation",note.message));
   page.append(focus);

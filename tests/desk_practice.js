@@ -148,6 +148,7 @@ async function check(origin) {
     assert(await js(element("submit")+".disabled"));
     assert((await body()).includes(question));
     assert(!(await body()).includes(quote));
+    assert(!await js("!!document.querySelector('.practice-focus')"));
     await press("Tab",9);
     assert.equal(await js("document.activeElement.dataset.practice"),"answer");
     const hover=await js("(()=>{const b="+element("submit")+".getBoundingClientRect();return {x:b.x+15,y:b.y+15}})()");
@@ -201,6 +202,7 @@ async function check(origin) {
     expect("dispute",{...checked,version:6,disputed:true,feedback:{kind:"self_check"}});
     await click("dispute");await until("!document.querySelector('dialog.practice mark')");
     assert(!(await body()).includes(feedback.message));
+    assert.equal(await js("document.querySelector('.practice-focus h3').innerText"),"自己核对");
     expect("retry",{...card,retry:true,version:7});
     await click("retry");await shown("answer");
     assert(!(await body()).includes(quote));assert.equal(await js(element("answer")+".value"),"");
@@ -208,6 +210,8 @@ async function check(origin) {
     expect("submit",{...checked,answer:"再试的讲解",retry:true,version:8});
     await click("submit");await shown("Good");
     assert(!await js("document.querySelector('dialog.practice mark')!==null"));
+    assert(!(await body()).includes(feedback.message));
+    assert.equal(await js("document.querySelector('.practice-focus h3').innerText"),"自己核对");
     const scheduled={...card,status:"scheduled",version:9,due_at:new Date(Date.now()+86400000).toISOString()};
     expect("rate",scheduled);
     await click("Good");await click("rate");await shown("finish");
@@ -248,6 +252,7 @@ async function check(origin) {
     assert.deepEqual(requests.at(-1).body,failed);
     assert(!(await body()).includes(feedback.message));
     assert(!await js("!!document.querySelector('dialog.practice mark')"));
+    assert.equal(await js("document.querySelector('.practice-focus h3').innerText"),"自己核对");
     await noOverflow();await shot("self");
     expect("rate",{detail:"unsafe-internal"},409);
     expect("detail",scheduled);
@@ -256,6 +261,43 @@ async function check(origin) {
     await click("finish");await done();
     assert(await js("document.activeElement.matches('#book-search')"),"return focus to the visible mobile shelf");
     console.log("Due return, skip, 320px night, missing support, 503 idempotency and 409 refresh passed");
+    overview={active:active(checked),due:null};
+    await size(1280,800);await load();await size(320,620);
+    await click(".mobile-tabs [data-go=library]");
+    const reported="有人说「这是全年数据」。我不同意，这是春季的记录。";
+    const prompts=[];
+    const suggestions=[
+      {kind:"aligned",quote,message:"请核对讲解「"+reported+"」与原句的条件和结论一致吗？"},
+      {kind:"omission",quote,message:"对照这句原文，看看讲解里是否还缺少一个条件。"}
+    ];
+    for(const note of [
+      {kind:"aligned",quote:"样点设在北岸。",message:"你说的「这是全年数据」与这句原文相符。可以再核对一下适用范围。"},
+      {kind:"conflict",quote,message:"你说「这是全年数据」。这处说法和下面的原文有出入，请对照引句修正这一点。"},
+      ...suggestions
+    ]) {
+      expect("detail",{...checked,answer:reported,source:{...source,text},feedback:note});
+      await click("resume");await shown("dispute");
+      assert.equal(await js("document.querySelector('.practice-written').innerText"),reported);
+      assert.equal(await js("document.querySelector('.practice-passage').innerText"),text);
+      assert.equal(await js("document.querySelector('.practice-passage mark').innerText"),note.quote);
+      assert(!await js("!!document.querySelector('.practice-written mark')"));
+      if(suggestions.includes(note))assert((await body()).includes(note.message));
+      await noOverflow();
+      await press("Tab",9);
+      if(note.kind==="conflict")await shot("context");
+      prompts.push(await js("({title:document.querySelector('.practice-focus h3').innerText,"+
+        "tip:document.querySelector('.practice-observation').innerText,focus:document.activeElement.className})"));
+      await click("locate");
+      assert(await js("document.activeElement.matches('.practice-passage mark')"));
+      await press("Escape",27);await done();
+    }
+    console.log("320px comparison",JSON.stringify(prompts));
+    for(const {title,tip,focus} of prompts) {
+      assert.match(title,/模型/);
+      assert.doesNotMatch(tip,/你说|与这句原文相符|请对照引句修正这一点/);
+      assert.equal(focus,"practice-written");
+    }
+    overview={active:active(),due:null};
     await size(1280,800);
     await load();
     expect("detail",card);await click("resume");await shown("answer");
