@@ -5,7 +5,8 @@ from threading import Lock
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import ToolMessage
 
-from answer_evidence import key, source_window
+from answer_evidence import source_window
+from source_identity import identity
 
 
 def excerpt(hit: dict, limit: int) -> str:
@@ -14,16 +15,29 @@ def excerpt(hit: dict, limit: int) -> str:
 
 
 def remember(bucket: list[dict], hits: list[dict]) -> None:
+    existing = {identity(h): h for h in bucket}
     for h in hits:
-        if not any(key(x) == key(h) for x in bucket):
-            bucket.append(dict(id=h.get("id"), doc_id=h.get("doc_id"), page=h.get("page"), text=h.get("text") or ""))
+        row = existing.get(identity(h))
+        if row is None:
+            row = dict(id=h.get("id"), doc_id=h.get("doc_id"), page=h.get("page"), text=h.get("text") or "")
+            bucket.append(row)
+            existing[identity(h)] = row
+        if h.get("ambiguous"):
+            row["ambiguous"] = True
 
 
 class TutorEvidence(BaseCallbackHandler):
-    def __init__(self):
+    def __init__(self, candidate_hits: list[dict] | None = None):
+        self._candidate_hits = candidate_hits
         self._pending = {}
         self._shown = {}
         self._lock = Lock()
+
+    def record(self, bucket: list[dict], hits: list[dict], *, raw: list[dict] | None = None) -> None:
+        with self._lock:
+            remember(bucket, hits)
+            if self._candidate_hits is not None:
+                remember(self._candidate_hits, hits if raw is None else raw)
 
     def track(self, name: str, result: str, hits: list[dict], limit: int | None = None,
               *, context_range: tuple[int, int] | None = None) -> str:
@@ -42,7 +56,7 @@ class TutorEvidence(BaseCallbackHandler):
                 source["context_range"] = list(context_range)
             windows.append(source)
         with self._lock:
-            self._pending[name, result] = windows
+            self._pending.setdefault((name, result), []).extend(windows)
         return result
 
     def on_chat_model_start(self, serialized, messages, **kwargs):
@@ -52,12 +66,21 @@ class TutorEvidence(BaseCallbackHandler):
                     if not isinstance(msg, ToolMessage) or not isinstance(msg.content, str):
                         continue
                     for source in self._pending.get((msg.name, msg.content), []):
-                        old = self._shown.get(key(source))
-                        if not old:
-                            self._shown[key(source)] = source
-                            continue
-                        window = max((old, source), key=lambda w: len(w["text"]))
-                        self._shown[key(source)] = dict(window, retrieved=old["retrieved"] or source["retrieved"])
+                        self._merge(source)
+
+    def _merge(self, source: dict) -> None:
+        locator = identity(source)
+        old = self._shown.get(locator)
+        if not old:
+            self._shown[locator] = source
+            return
+        priority = {"quiz_or_feynman": 0, "search_book": 1, "open_passage": 2}
+        window = max((old, source), key=lambda s: priority.get(s["origin"], 0))
+        merged = dict(window, retrieved=old["retrieved"] or source["retrieved"])
+        if old.get("ambiguous") or source.get("ambiguous"):
+            merged["ambiguous"] = True
+        self._shown[locator] = merged
 
     def windows(self) -> list[dict]:
-        return list(self._shown.values())
+        with self._lock:
+            return list(self._shown.values())

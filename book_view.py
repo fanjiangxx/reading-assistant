@@ -23,6 +23,7 @@ from ingest_pdf import (
     split_spans,
 )
 from pdf_preview import preview_pdf
+from source_identity import unique_start
 from store import load_chunks
 
 _SECTION_SEP = "\n\n"
@@ -138,6 +139,7 @@ def build_book_stream(doc_id: str) -> dict:
     units = _load_units(name)
     parts: list[str] = []
     loc_by_id: dict[str, dict] = {}
+    page_ranges = []
     n = 0
     base = 0
     mode, size, overlap = chunk_settings()
@@ -146,6 +148,7 @@ def build_book_stream(doc_id: str) -> dict:
             parts.append(_SECTION_SEP)
             base += len(_SECTION_SEP)
         parts.append(unit_text)
+        page_ranges.append((page, base, base + len(unit_text)))
         for local_start, local_end, piece in _split_spans(unit_text, mode, size, overlap):
             n += 1
             cid = f"{name}_{n:03d}"
@@ -164,6 +167,7 @@ def build_book_stream(doc_id: str) -> dict:
         "char_count": len(text),
         "chunk_count": n,
         "locations": loc_by_id,
+        "page_ranges": page_ranges,
     }
 
 
@@ -186,15 +190,21 @@ def book_locate(doc_id: str, chunk_id: str) -> dict:
     stream = build_book_stream(name)
     loc = stream["locations"].get(cid)
     if loc is None:
-        # 回退：用库存切块正文在全书里找第一次出现（兼容旧索引 id）
-        chunks = [c for c in load_chunks() if c.get("doc_id") == name]
-        hit = next((c for c in chunks if c.get("id") == cid), None)
-        if hit is None:
-            raise KeyError(f"未找到切块 {cid}")
+        # 旧索引没有原生偏移，库存记录和正文落点都必须唯一。
+        matches = [c for c in load_chunks() if c.get("doc_id") == name and c.get("id") == cid]
+        if len(matches) != 1:
+            raise KeyError(f"无法唯一定位切块 {cid}")
+        hit, = matches
         needle = hit.get("text") or ""
-        start = stream["text"].find(needle) if needle else -1
-        if start < 0:
+        spans = [(a, b) for page, a, b in stream["page_ranges"]
+                 if page == hit.get("page") and needle in stream["text"][a:b]]
+        if len(spans) != 1:
+            raise KeyError(f"切块 {cid} 无法唯一定位到原页")
+        left, right = spans[0]
+        offset = unique_start(stream["text"][left:right], needle)
+        if offset is None:
             raise KeyError(f"切块 {cid} 无法落到全书正文")
+        start = left + offset
         loc = {
             "chunk_id": cid,
             "page": hit.get("page"),

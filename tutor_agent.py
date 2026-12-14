@@ -28,9 +28,11 @@ from model_transport import RequestModel, project_http
 from notes_store import list_notes as list_saved_notes
 from notes_store import save_note as persist_note
 from retrieve import retrieve
+from source_identity import passage_hit as _passage_hit
+from source_identity import scoped_hits
 from store import load_chunks
 from tutor_budget import CallLog, TutorBudget
-from tutor_evidence import TutorEvidence, excerpt, remember
+from tutor_evidence import TutorEvidence, excerpt
 from vector_store import ensure_indexed
 
 logger = logging.getLogger(__name__)
@@ -157,11 +159,6 @@ def _search_k() -> int:
     return max(1, min(10, k))
 
 
-def _passage_hit(chunks: list[dict], chunk_id: str, scopes: list[str]) -> dict | None:
-    return next((hit for hit in chunks
-                 if hit.get("id") == chunk_id and (not scopes or hit.get("doc_id") in scopes)), None)
-
-
 def _make_tools(
     doc_id: str | None,
     bucket: list[dict],
@@ -173,15 +170,20 @@ def _make_tools(
     scope = (doc_id or "").strip() or None
     scopes = [d for d in (doc_ids or []) if d] or ([scope] if scope else [])
 
+    def search(query, k):
+        with _RETRIEVE_LOCK:
+            results = retrieve(query, k=k, doc_ids=scopes or None)
+            hits = scoped_hits(results, load_chunks(), scopes)
+            trace.record(bucket, hits, raw=results)
+            return hits
+
     @tool
     def search_book(query: str) -> str:
         """在检索范围内搜索原文段落。优先用于回答事实题。"""
         q = (query or "").strip()
         if not q:
             return "query 不能为空。"
-        with _RETRIEVE_LOCK:
-            hits = retrieve(q, k=_search_k(), doc_ids=scopes or None)
-        remember(bucket, hits)
+        hits = search(q, _search_k())
         limit = 360
         return trace.track("search_book", _format_hits(hits, limit), hits, limit)
 
@@ -191,29 +193,36 @@ def _make_tools(
         cid = (chunk_id or "").strip()
         if not cid:
             return "chunk_id 不能为空。"
-        hit = _passage_hit(load_chunks(), cid, scopes)
+        prior = trace.windows() if evidence is not None else bucket
+        hit = _passage_hit(load_chunks(), cid, scopes, prior)
         if hit is None:
-            return f"未找到切块 {cid}。"
+            return "未找到切块或无法唯一定位，未打开正文。请缩小检索范围。"
         name = str(hit.get("doc_id") or "")
         try:
             loc = book_locate(name, cid)
-            full = book_text(name)["text"]
+            book = book_text(name)
+            full = book["text"]
+            left, right = int(loc["start"]), int(loc["end"])
+        except (KeyError, TypeError, ValueError):
+            return "无法唯一定位这段原文，未打开正文。"
         except Exception:
             logger.exception("打开段落失败")
             return "暂时无法打开这段正文。"
-        start = max(0, int(loc["start"]) - 280)
-        end = min(len(full), int(loc["end"]) + 280)
+        if (loc.get("doc_id", name) != name or book.get("doc_id", name) != name
+                or loc.get("char_count", len(full)) != len(full)
+                or loc.get("chunk_id", cid) != cid or loc.get("page") != hit.get("page")
+                or not 0 <= left < right <= len(full) or full[left:right] != hit.get("text")):
+            return "定位与原文不一致，未打开正文。请重新检索。"
+        start = max(0, left - 280)
+        end = min(len(full), right + 280)
         window = full[start:end]
-        page = loc.get("page") or hit.get("page")
-        remember(bucket, [dict(hit, page=page)])
+        trace.record(bucket, [hit])
         result = (
             f"chunk_id={cid} doc={name} page={loc.get('page')} "
             f"offset={loc['start']}-{loc['end']}\n"
             f"—— 全书窗口 ——\n{window}"
         )
-        if page and page == hit.get("page") and hit.get("text") and hit["text"] in window:
-            return trace.track("open_passage", result, [hit], context_range=(start, end))
-        return result
+        return trace.track("open_passage", result, [hit], context_range=(start, end))
 
     @tool(response_format="content_and_artifact")
     def save_note(title: str, body: str) -> tuple[str, dict]:
@@ -251,9 +260,7 @@ def _make_tools(
         if kind not in ("feynman", "quiz"):
             kind = "feynman"
         q = (theme or "").strip()
-        with _RETRIEVE_LOCK:
-            hits = retrieve(q, k=6, doc_ids=scopes or None)
-        remember(bucket, hits)
+        hits = search(q, 6)
         if not hits:
             return (
                 f"mode={kind} topic={theme}\n"
@@ -328,7 +335,7 @@ def _tool_result_label(name: str, content: Any) -> str:
         return f"找到 {n} 个片段" if n else "没有找到片段"
     if name == "open_passage":
         m = re.search(r"page=([^\s]+)", text)
-        return f"打开第 {m.group(1)} 页" if m else "打开原文"
+        return f"打开第 {m.group(1)} 页" if m else "未打开原文"
     if name == "save_note":
         return "已保存笔记"
     if name == "list_notes":
@@ -346,6 +353,7 @@ def stream_tutor(
     mode: str | None = None,
     doc_ids: list[str] | None = None,
     connection: RequestModel | None = None,
+    candidate_hits: list[dict] | None = None,
 ) -> Iterator[dict]:
     """流式跑一轮 Tutor：工具步骤、来源、答案 token 边跑边出。
 
@@ -369,7 +377,7 @@ def stream_tutor(
     bucket: list[dict] = []
     saved: list[dict] = []
     budget = TutorBudget(text, *_step_limits())
-    evidence = TutorEvidence()
+    evidence = TutorEvidence(candidate_hits)
     tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids, evidence=evidence)
     # 主线程先把索引暖起来，避免首个 tool 在线程池里撞 Chroma 初始化。
     chunks = load_chunks()
@@ -498,7 +506,7 @@ def run_tutor(
     finish_reason = None
     steps: list[dict] = []
     for ev in stream_tutor(
-        problem, doc_id=doc_id, history=history, mode=mode
+        problem, doc_id=doc_id, history=history, mode=mode, candidate_hits=hits
     ):
         kind = ev.get("type")
         if kind == "step":
@@ -510,7 +518,7 @@ def run_tutor(
             steps.append(item)
         elif kind == "end":
             answer = ev.get("answer") or ""
-            hits = ev.get("hits") or []
+            hits = hits or ev.get("hits") or []
             notes = ev.get("notes_saved") or []
             calls = ev.get("calls")
             finish_reason = ev.get("finish_reason")

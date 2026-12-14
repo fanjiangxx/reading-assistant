@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from source_identity import identity, key, scoped_hits
 from store import load_chunks
 
 # 单条命中扩窗后正文上限；多命中合计仍受 generate 列表长度约束
@@ -61,15 +62,10 @@ def _expand_one(hit: dict, all_chunks: list[dict], *, max_chars: int, neighbors:
     if not siblings:
         return dict(hit)
 
-    idx = next((i for i, c in enumerate(siblings) if str(c.get("id") or "") == cid), None)
-    if idx is None:
-        # 命中不在同页列表（罕见）：仍用本页全部截断
-        pieces = [str(c.get("text") or "") for c in siblings]
-        merged = "\n".join(p for p in pieces if p.strip())
-        out = dict(hit)
-        out["text"] = merged[:max_chars]
-        out["expanded"] = True
-        return out
+    centers = [i for i, c in enumerate(siblings) if str(c.get("id") or "") == cid]
+    if len(centers) != 1 or siblings[centers[0]].get("text") != hit.get("text"):
+        return dict(hit, ambiguous=True)
+    idx = centers[0]
 
     lo = max(0, idx - neighbors)
     hi = min(len(siblings), idx + neighbors + 1)
@@ -124,7 +120,8 @@ def expand_hits_prev_page(hits: list[dict] | None, problem: str, max_extra: int 
     if not hits or not page_expand_enabled() or not wants_prev_page(problem):
         return list(hits or [])
     all_chunks: list[dict[str, Any]] = list(load_chunks())
-    seen = {str(h.get("id") or "") for h in hits}
+    retrieved = {key(h) for h in hits}
+    seen = set()
     extras: list[dict] = []
     for hit in hits:
         doc_id = str(hit.get("doc_id") or "")
@@ -133,10 +130,9 @@ def expand_hits_prev_page(hits: list[dict] | None, problem: str, max_extra: int 
         except (TypeError, ValueError):
             continue
         for c in _page_chunks(doc_id, page - 1, all_chunks):
-            cid = str(c.get("id") or "")
-            if not cid or cid in seen:
+            if not c.get("id") or key(c) in retrieved or identity(c) in seen:
                 continue
-            seen.add(cid)
+            seen.add(identity(c))
             extras.append(c)
             if len(extras) >= max_extra:
                 return list(hits) + extras
@@ -144,12 +140,13 @@ def expand_hits_prev_page(hits: list[dict] | None, problem: str, max_extra: int 
 
 
 def expand_hits_same_page(hits: list[dict] | None, *, chunks: list[dict] | None = None) -> list[dict]:
-    """对检索命中做同页扩窗；关闭开关或空命中则原样返回。"""
+    """只在实际命中的书内检查来源，关闭扩窗时仍标记同号冲突。"""
     if not hits:
         return []
+    all_chunks = load_chunks() if chunks is None else chunks
+    hits = scoped_hits(hits, all_chunks, [h.get("doc_id") for h in hits])
     if not page_expand_enabled():
-        return list(hits)
-    all_chunks = list(load_chunks()) if chunks is None else chunks
+        return hits
     max_chars = _max_chars()
     neighbors = _neighbor_n()
     return [

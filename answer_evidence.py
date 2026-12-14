@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from hashlib import sha256
 from uuid import uuid4
 
 from cite_check import CITE_RE, find_cite_hit
+from source_identity import digest, identity, key, unique_start
 
 MAX_EXCERPT = 6000
 _BREAK = re.compile(
@@ -15,21 +15,6 @@ _BREAK = re.compile(
     + r"[ \t]*)*|(?<=\])[，,](?![ \t]*\[)|\n+"
 )
 _PHRASE = re.compile(r"""[，,。！？；;：:、\n“”'"《》]+""")
-
-
-def digest(text: str) -> str:
-    return sha256(text.encode("utf-8")).hexdigest()
-
-
-def unique_start(text: str, quote: str) -> int | None:
-    start = text.find(quote)
-    if not quote or start < 0 or text.find(quote, start + 1) >= 0:
-        return None
-    return start
-
-
-def key(hit: dict) -> tuple:
-    return hit.get("doc_id"), hit.get("page"), hit.get("id")
 
 
 def source_window(
@@ -46,6 +31,8 @@ def source_window(
         "boundary": "page_window" if raw and raw["text"] != text else "chunk",
         "version": digest(text), "chunk_version": digest((raw or hit)["text"]),
     }
+    if hit.get("ambiguous"):
+        result["ambiguous"] = True
     if result["boundary"] == "page_window":
         result["retrieved_text"] = raw["text"][:MAX_EXCERPT]
     return result
@@ -54,12 +41,15 @@ def source_window(
 def ask_windows(hits: list[dict], meta: dict) -> list[dict]:
     if "retrieved" not in meta:
         return []  # Calculated table summaries and legacy producers are not verbatim chunks.
-    candidates = {key(hit): hit for hit in meta["retrieved"]}
+    candidates = {}
+    for row in meta["retrieved"]:
+        candidates.setdefault(key(row), {})[row["text"]] = row
     windows = []
     for hit in hits:
         if not hit.get("text"):
             continue
-        raw = candidates.get(key(hit))
+        versions = candidates.get(key(hit), {})
+        raw = next(iter(versions.values())) if len(versions) == 1 else versions.get(hit["text"])
         windows.append(source_window(
             hit, origin="search" if raw else "previous_page", raw=raw,
             retrieved=raw is not None, provided=True,
@@ -110,19 +100,15 @@ def build_evidence(lease, windows: list[dict], *, parent: dict | None = None) ->
             continue
         if lease.scopes and doc not in lease.scopes:
             continue
-        identity = key(source)
-        if identity in pool and pool[identity] != source:
-            pool[identity] = None
-        else:
-            pool[identity] = source
-    sources = [s for s in pool.values() if s]
+        pool.setdefault(identity(source), source)
+    sources = list(pool.values())
     if not sources:
         return None
     answer = lease.answer.strip()
     claims = _claims(answer, sources)
     labels = Counter(s["id"] for s in sources)
     for source in sources:
-        if labels[source["id"]] > 1:
+        if labels[source["id"]] > 1 or source.get("ambiguous"):
             source["id"] = uuid4().hex
     return {
         "version": 1, "turn_id": uuid4().hex, "answer_version": digest(answer),

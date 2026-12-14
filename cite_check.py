@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from source_identity import identity
+
 # 与 static/index.html 的 CITE_RE 同形
 CITE_RE = re.compile(r"\[([^\]\n]+?)\s+p\.\s*(\d+)\]")
 
@@ -27,11 +29,11 @@ def find_cite_hit(cid: str, hits: list[dict]) -> tuple[dict | None, str]:
     candidates = exact or [
         h for h in hits if str(h.get("id") or "").endswith("_" + cid)
     ]
-    if len(candidates) == 1:
-        return candidates[0], ""
-    if len(candidates) > 1:
+    if not candidates:
+        return None, "unknown"
+    if any(h.get("ambiguous") for h in candidates) or len({identity(h) for h in candidates}) != 1:
         return None, "ambiguous"
-    return None, "unknown"
+    return candidates[0], ""
 
 
 def check_cites(answer: str, hits: list[dict] | None) -> dict[str, Any]:
