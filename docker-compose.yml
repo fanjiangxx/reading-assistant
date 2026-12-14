@@ -5,8 +5,10 @@
 services:
   api:
     build: .
+    # 宿主机端口可用 API_PORT 覆盖：Windows 重启后 Hyper-V 保留范围会变，
+    # 8001 可能落进保留区（bind: 权限不足）。遇到就设 API_PORT 换个空闲端口。
     ports:
-      - "8001:8001"
+      - "${API_PORT:-8001}:8001"
     env_file:
       - .env
     environment:
@@ -70,7 +72,7 @@ services:
       MYSQL_DATABASE: ${DB_NAME:-finrag}
     ports:
       # 宿主机 3308：本机已装的 MySQL 占了 3307，避让
-      - "3308:3306"
+      - "${MYSQL_PORT:-3308}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -94,7 +96,7 @@ services:
       - allkeys-lru
     ports:
       # 宿主机 6380：避开本机可能已占的 6379
-      - "6380:6379"
+      - "${REDIS_PORT:-6380}:6379"
     volumes:
       - redis_data:/data
     healthcheck:

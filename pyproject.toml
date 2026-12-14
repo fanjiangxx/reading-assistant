@@ -7,7 +7,7 @@ dependencies = [
     "dbutils>=3.1",
     "ebooklib>=0.18",
     "fastapi[standard]>=0.142.2",
-    "langchain>=1.0",
+    "langchain>=1.5.2",
     "langchain-chroma>=1.1.0",
     "langchain-core>=1.6.7",
     "langchain-huggingface>=1.2.2",
@@ -31,9 +31,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# 单测只依赖标准库 + 解析器；镜像里也装了 pytest，方便 `docker compose exec api pytest`。
-dev = ["pytest>=8"]
+# 镜像里也装了 pytest，方便 `docker compose exec api pytest`。
+dev = ["pytest>=8", "ruff==0.17.7", "pygments>=2.18"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["F", "E9", "B", "UP", "I", "FAST", "PT", "ERA"]

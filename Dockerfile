@@ -9,6 +9,7 @@ RUN apt-get update \
         libreoffice-writer \
         libreoffice-impress \
         fonts-noto-cjk \
+        nodejs \
         tesseract-ocr \
         tesseract-ocr-chi-sim \
     && rm -rf /var/lib/apt/lists/*
