@@ -1,12 +1,22 @@
-# Reading Assistant（读书助手）
+# 知页 · Reading Assistant（FinRAG）
 
 [![unit tests](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml)
 
-面向本地文档的检索增强问答（RAG）演示项目：将 PDF / TXT / Markdown / EPUB / DOCX / PPTX 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
+面向本地文档的检索增强问答（RAG）阅读工具：将 PDF / TXT / Markdown / EPUB / DOCX / PPTX 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
 
-当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**34/34**（bge-small-zh 直跑 `eval/runs/20261210_025746.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
+当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。历史固定评测集得分：**34/34**（bge-small-zh 直跑 `eval/runs/20261210_025746.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
 **已有账号且确认环境独享？** 登录后点「设置」→「模型服务」，跳过「测试当前连接」，选服务地址、填模型名、最后填新密钥，直接点「测试并保存」。共享账号只看状态，不填私人密钥。[首次启动前先看这里](#首次部署与启动)。
+
+## 第一次用知页
+
+先按[首次部署与启动](#首次部署与启动)准备完整应用和独立登录，确认[模型服务](#设置模型服务)可用。在线提问和练习可能把问题、讲解和相关原文发给所选服务，请只用获准处理的资料。下方旧版截图和固定三问仅供内部回归，体验时请用自己的问题。
+
+1. **选书提问。** 在「书库」打开一本书，或点「导入书籍」→「选择文件」，等处理完成。点「新建会话」，输入问题按 Enter。跨书时点「添加资料」或输入 `#`，按书名核对或移除。附书只参加本轮检索，下轮仍可能有对话历史。想让助手多次查找，输入问题后直接点「深入查证」，需模型支持工具调用。
+2. **核对出处。** 点回答中的有效引文，就地看「原文对照」。也可点「查看依据与追问」，在「关系图」里用「看列表」或「看图」切换，点出处看高亮。核对书名、页码和上下文。能定位原句仍需判断它是否支持结论。
+3. **带着反例追问。** 在高亮内划选后点「加选文」，或点「加整段」。切到同一回答的另一处引文继续加，点已选项的移除按钮可撤选。点「追问」自己写，或点「质疑」修改建议问题，再点「发送」。已选时仅用这些选段与原回答复核。暂不发送可收起输入区，用「关闭原文对照」返回阅读。
+4. **合书讲一遍。** 在有可用引文的回答点「练一题」，多处可选时挑一处。也可在原文对照点「试着讲一遍」，划选后点「练这句话」。先凭记忆写，再点「核对讲解」。有出处时点「定位原句」，有疑问点「我有异议」。若显示「对照原文」，请自己判断。点「再讲一次」收起原文，自评后点「安排复习」。
+5. **接着读。** 等「草稿已保存」再离开，可点「稍后再练」，回来选「继续练习」，到期选「复习一题」。若出处已变，先「重新读取」，仍不可用可回到阅读，从新回答另练。放弃会丢弃草稿。阅读区「Aa」调整主题、字体与间距，顶栏「设置」管理账号与模型连接。
 
 ## 界面预览
 
@@ -113,8 +123,8 @@ graph LR
 - 多源检索：稠密向量（Chroma）+ 稀疏 BM25；默认 **RRF** 融合（`FINRAG_RETRIEVE_MODE=rrf|vector|bm25`）；可选 **Rerank**（`FINRAG_RERANK=1`，CrossEncoder 精排）
 - Web 演示：FastAPI + SSE（可选 `rewrite` → `sources` → `token` → `done`）；中栏/右栏同款全书（`GET /book/text`），点命中经 `GET /book/locate` 只动右侧高亮；**大书（约 >8 万字）分段显示 + 右侧点命中再加载**，避免年报双栏卡死；无命中统一拒答
 - Query Rewrite（5f）：多轮追问经 `query_rewrite.py` 改成独立检索问句再 RRF（`FINRAG_QUERY_REWRITE` 默认开；失败回退「上轮+本问」拼接）；生成仍用用户原文 + 会话
-- Tutor Agent（可选）：勾选「Tutor 模式」走 `GET /tutor`（Agentic RAG：`langchain.agents.create_agent` + `search_book` / `open_passage` / `save_note` / `list_notes` / `quiz_or_feynman`）；可用 `FINRAG_TUTOR_MODEL` 指定支持 tool-calling 的模型
-- 费曼/小测（P5）：勾选「费曼/小测」自动开 Tutor，并带 `mode=feynman|quiz`；Agent 先调 `quiz_or_feynman` 拿书内要点再请你讲解或出简答题，批改带出处
+- Tutor Agent（可选）：点「深入查证」走 `GET /tutor`（Agentic RAG：`langchain.agents.create_agent` + `search_book` / `open_passage` / `save_note` / `list_notes` / `quiz_or_feynman`）；可用 `FINRAG_TUTOR_MODEL` 指定支持 tool-calling 的模型
+- 费曼/小测（P5）：以「让我讲一遍」或「考考我」开头，点「深入查证」进入相应 Tutor 模式，接口可带 `mode=feynman|quiz`；Agent 先调 `quiz_or_feynman` 拿书内要点再请你讲解或出简答题，批改带出处
 - 主动笔记：`data/notes/*.md`（Obsidian 友好）；`GET/POST /notes`；网页「存成笔记」与侧栏列表；Tutor 也可落盘（工具写长期记忆；本版不用空挂 DB）
 - LangSmith 观测（P6 最小）：可选 env 打开 tracing；`/tutor` 根 run 名 `tutor`（含 tool calls），`/ask` 根 run 名 `ask`（`wrap_openai`）；无 key 时本地问答照常
 - MCP 检索（竖切 6）：`mcp_server.py` 暴露 `search_filings` / `list_docs`（stdio，供 Cursor 调用）；内部走同一套 `retrieve`，**不在 MCP 里调大模型**（Cursor 已验收）
@@ -134,7 +144,7 @@ Python 3.13+ · FastAPI · LangChain · Chroma · PyMuPDF · MySQL/Redis · MCP�
 ## Requirements
 
 - **完整应用**：按本文在宿主机预检需 Python 3.13+、项目 `.venv` 和项目依赖，使用 Compose 另需 Docker Desktop。按首次部署要求备好配置文件和 MySQL 后，可先不填默认模型密钥，登录后进入设置。调用真实模型时需有效连接。
-- **离线三问**：需本机 Python 3.13+、项目静态资源、回放数据和浏览器。使用预设回答，无需 Docker、登录或模型密钥。
+- **离线三问（仅内部回归）**：需本机 Python 3.13+、项目静态资源、回放数据和浏览器。使用预设回答，无需 Docker、登录或模型密钥。
 - 可选：将年报 PDF 放到 `data/2025年美的财务报告.pdf`（该路径已加入 `.gitignore`）
 
 ## Setup
@@ -224,7 +234,7 @@ LANGSMITH_PROJECT=finrag-tutor
 验收（逐步勾选见 [`eval/demo_acceptance_B.md`](eval/demo_acceptance_B.md) **B2**）：
 
 1. 填好上述变量后重启 `python main.py`（日志应出现 `LangSmith tracing on`；`GET /version` 里 `langsmith_tracing: true`）
-2. 网页勾选 **Tutor 模式**，就当前书问一题
+2. 网页就当前书输入问题，点 **深入查证**
 3. 打开 [smith.langchain.com](https://smith.langchain.com) → 项目 `finrag-tutor`（或你设的名字）→ 看到名为 **`tutor`** 的 run，可展开 `search_book` / `open_passage` / `quiz_or_feynman` 等工具步
 4. 普通提问（不勾 Tutor）应出现名为 **`ask`** 的 run
 5. 删掉 key 或设 `LANGSMITH_TRACING=false` 后重启：问答仍可用，只是不上报
@@ -290,11 +300,11 @@ python main.py
 
 打开 <http://127.0.0.1:8001/> 。首次提问会加载本地 embedding 模型并可能写入 `chroma_db/`。
 
-**N4 起先登录**：默认 `demo / demo123`（`FINRAG_DEMO_USER` / `FINRAG_DEMO_PASSWORD` 可改）。JWT 放在 HttpOnly Cookie 里，EventSource 同源自动带；也支持 `Authorization: Bearer` 给 curl。没登录访问 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都会 401。生产必须设 `FINRAG_JWT_SECRET`，本地默认开发密钥只适合 demo。
+**N4 起先登录**：使用首次部署时预设的账号（`FINRAG_DEMO_USER` / `FINRAG_DEMO_PASSWORD` 可改）。JWT 放在 HttpOnly Cookie 里，EventSource 同源自动带；也支持 `Authorization: Bearer` 给 curl。没登录访问 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都会 401。生产必须设 `FINRAG_JWT_SECRET`，本地默认开发密钥只适合 demo。
 
 顶栏可「导入书籍」（PDF / TXT / MD / EPUB / DOCX / PPTX）。上传成功后返回 **202 + `job_id`**，由独立 worker 后台做增量索引；页面导入队列轮询 `GET /upload/status`，到 `ready` 后刷新书库。索引期间可以关抽屉继续读别的书。DOCX/PPTX 在上传后自动转 PDF（5 页约 1.6 秒），阅读区按 PDF 页打开，可点「看原件」核对版面。大文件在 `data/uploads/`（已 gitignore）。**导入的书只留在本机 `data/uploads/`：不进 Git，也不打进 Docker 镜像**（`.gitignore` / `.dockerignore` 均已排除），删书即删文件。损坏的 EPUB（非合法 ZIP）会提示换源/Calibre，失败文件不留在书单。侧栏每本书可「删除」。若选 MOBI/AZW3，页面会明确提示本版暂不支持。
 
-同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。追问默认走 **Query Rewrite**（命中栏顶可见「检索改写」）；`FINRAG_QUERY_REWRITE=0` 则回退字符串拼接。点「新会话」清空上下文。会话正文已落 MySQL（N2），Redis 只做热点缓存与限流（N3），重启进程不会丢会话。
+同一浏览器会话支持追问（左侧保留多轮；服务端按 `session_id` 记最近约 3 轮）。追问默认走 **Query Rewrite**（命中栏顶可见「检索改写」）；`FINRAG_QUERY_REWRITE=0` 则回退字符串拼接。点「新建会话」另起对话。会话正文已落 MySQL（N2），Redis 只做热点缓存与限流（N3），重启进程不会丢会话。
 
 自检改写（需 API key）：
 
@@ -324,7 +334,7 @@ Compose 现在是 **api + worker + mysql + redis** 四件套（N3/P1）：
 
 ### 认证（N4）
 
-- 登录：`POST /auth/login`，JSON `{"username":"demo","password":"demo123"}`；成功写 HttpOnly Cookie `finrag_token`。
+- 登录：`POST /auth/login`，JSON `{"username":"YOUR_USERNAME","password":"YOUR_PASSWORD"}`；成功写 HttpOnly Cookie `finrag_token`。
 - 验证：`GET /auth/me`；退出：`POST /auth/logout`。
 - 密码用 `pwdlib` + Argon2 哈希，库里不存明文；`users.password_hash` 由启动时初始化，已有非空哈希不会被覆盖。
 - 关键环境变量：`FINRAG_JWT_SECRET`（生产必填）、`FINRAG_DEMO_PASSWORD`、`FINRAG_TOKEN_MINUTES`（默认 7 天）、`FINRAG_COOKIE_SECURE`（HTTPS 才设 1）、`FINRAG_PUBLIC_DOCS`（默认 0，接口文档 `/docs`、`/redoc`、`/openapi.json` 不对外开放；本地调试设 1）。
@@ -358,7 +368,7 @@ uv pip install -r loadtest/requirements.txt
 
 ```powershell
 # 先登录拿 Cookie；浏览器里已登录的话，直接打开 http://127.0.0.1:8001/stats 也行
-curl -c cookie.txt -H "Content-Type: application/json" -d "{\"username\":\"demo\",\"password\":\"demo123\"}" http://127.0.0.1:8001/auth/login
+curl -c cookie.txt -H "Content-Type: application/json" -d "{\"username\":\"YOUR_USERNAME\",\"password\":\"YOUR_PASSWORD\"}" http://127.0.0.1:8001/auth/login
 curl -b cookie.txt http://127.0.0.1:8001/stats
 ```
 
