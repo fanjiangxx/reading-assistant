@@ -1,15 +1,9 @@
-"""检索消融：同一题集上对比 vector / bm25 / rrf / rrf_rerank 的「金标页是否进 top-k」。
-
-不调大模型，只比召回，用来快速证明融合/精排有没有用。
-
-从 finrag_min_hand 目录运行：
-  python eval/run_retrieval_ablation.py
-  python eval/run_retrieval_ablation.py --k 5
-"""
+"""比较各检索路径原始前 k 条中的文档和页码，不使用扩窗或生成结果。"""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from datetime import datetime
@@ -19,104 +13,92 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from dotenv import load_dotenv
-
-from retrieve import retrieve
-
-load_dotenv(_ROOT / ".env", override=True)
+from eval.scoring import (
+    case_metadata,
+    counts,
+    document_hits,
+    evidence_hit,
+    settlement,
+    status,
+    target_error,
+)
+from project_env import ProjectEnvError, check_project_env, config_errors
 
 MODES = ("vector", "bm25", "rrf", "rrf_rerank")
 
 
-def gold_page_hit(hits: list[dict], source_page: int | None) -> bool:
-    if source_page is None:
-        return False
-    return any(int(h.get("page") or -1) == int(source_page) for h in hits)
+def ranked_result(case: dict, mode: str, k: int) -> dict:
+    if k < 1:
+        raise ValueError("k 必须为正整数")
+    error = target_error(case)
+    if error:
+        return {"hit": None, "reason": error[1], "hits": None}
+    try:
+        from retrieve import retrieve
+
+        ranked = retrieve(
+            case["question"], k=k, mode=mode, doc_id=case["doc_id"], doc_ids=case["doc_ids"]
+        )
+    except ProjectEnvError:
+        raise
+    except Exception:
+        return {"hit": None, "reason": "backend_error", "hits": None}
+    if not isinstance(ranked, list):
+        return {"hit": None, "reason": "invalid_ranking", "hits": None}
+    hits = document_hits(ranked[:k])
+    hit, reason = evidence_hit(case, hits)
+    return {"hit": hit, "reason": reason, "hits": hits}
+
+
+def run_case(item: dict, *, k: int, dataset_version: str = "unknown", types=None) -> dict:
+    row = case_metadata(item, dataset_version, types=types)
+    for mode in MODES:
+        result = ranked_result(row, mode, k)
+        row[mode] = result["hit"]
+        row[f"{mode}_reason"] = result["reason"]
+        row[f"{mode}_hits"] = result["hits"]
+        row[f"{mode}_status"] = status((result["hit"], result["reason"]))
+    return row
+
+
+def recall(rows: list[dict], key: str) -> dict:
+    values = counts(rows, key)
+    hits, total = values["passed"], values["scored"]
+    return {
+        "hit": hits, "total": total, "unscored": values["unscored"],
+        "recall_pct": round(100 * hits / total, 1) if total else None,
+    }
+
+
+def rank_summary(rows: list[dict], key: str) -> dict:
+    field = "status" if key == "hit" else f"{key}_status"
+    return {**recall(rows, key), "settlement": settlement(row[field] for row in rows)}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="检索消融：vector vs bm25 vs rrf")
-    parser.add_argument("--k", type=int, default=5, help="每路最终保留条数")
-    parser.add_argument(
-        "--types",
-        default="numeric,text",
-        help="题型；refuse 通常无稳定 source_page，默认不含",
-    )
+    parser = argparse.ArgumentParser(description="检索消融，原始文档页 recall@k")
+    parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--types", default="numeric,text")
+    parser.add_argument("--dataset", type=Path, default=Path(__file__).with_name("baseline_questions.json"))
     args = parser.parse_args()
-    want_types = {x.strip() for x in args.types.split(",") if x.strip()}
-
-    path = Path(__file__).with_name("baseline_questions.json")
-    items = json.loads(path.read_text(encoding="utf-8"))
-
-    stats = {m: {"hit": 0, "total": 0} for m in MODES}
-    rows: list[dict] = []
-
-    for item in items:
-        if item.get("type") not in want_types:
-            continue
-        sp = item.get("source_page")
-        if sp is None:
-            continue
-        q = item["question"]
-        row = {"id": item["id"], "source_page": sp}
-        for mode in MODES:
-            hits = retrieve(q, k=args.k, mode=mode)
-            ok = gold_page_hit(hits, sp)
-            stats[mode]["total"] += 1
-            if ok:
-                stats[mode]["hit"] += 1
-            row[mode] = ok
-            row[f"{mode}_pages"] = [h.get("page") for h in hits]
-        rows.append(row)
-
-    print("=" * 60)
-    print(f"检索消融 recall@{args.k}（金标 source_page 是否出现在命中里）")
-    print("=" * 60)
-    summary = {}
-    for mode in MODES:
-        t = stats[mode]["total"]
-        h = stats[mode]["hit"]
-        pct = (100.0 * h / t) if t else 0.0
-        summary[mode] = {"hit": h, "total": t, "recall_pct": round(pct, 1)}
-        print(f"  {mode:12s}  {h}/{t}  = {pct:.1f}%")
-
-    # 相对更优单路
-    best_single = max(summary["vector"]["recall_pct"], summary["bm25"]["recall_pct"])
-    rrf_pct = summary["rrf"]["recall_pct"]
-    rr_pct = summary["rrf_rerank"]["recall_pct"]
-    print("-" * 60)
-    if rrf_pct >= best_single:
-        print(f"RRF ({rrf_pct}%) ≥ 更优单路 ({best_single}%) → 融合未拖后腿，可写进简历。")
-    else:
-        print(
-            f"RRF ({rrf_pct}%) < 更优单路 ({best_single}%) → 如实记录；"
-            "检查切块/k/题型后再调，负结果也可讲。"
-        )
-    if rr_pct > rrf_pct:
-        print(
-            f"RRF+Rerank ({rr_pct}%) > RRF ({rrf_pct}%) → 精排有增益，可考虑 FINRAG_RERANK=1。"
-        )
-    elif rr_pct == rrf_pct:
-        print(
-            f"RRF+Rerank ({rr_pct}%) = RRF ({rrf_pct}%) → 本集无增益；默认保持精排关闭。"
-        )
-    else:
-        print(
-            f"RRF+Rerank ({rr_pct}%) < RRF ({rrf_pct}%) → 诚实记负结果；默认保持精排关闭。"
-        )
-
-    runs_dir = Path(__file__).with_name("runs")
-    runs_dir.mkdir(exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    out = {
-        "k": args.k,
-        "summary": summary,
-        "rows": rows,
-    }
-    out_path = runs_dir / f"retrieval_ablation_{stamp}.json"
-    out_path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"写入 {out_path}")
+    check_project_env()
+    types = {t.strip() for t in args.types.split(",")}
+    payload = args.dataset.read_bytes()
+    version = hashlib.sha256(payload).hexdigest()
+    rows = [
+        dict(run_case(item, k=args.k, dataset_version=version, types=types), input_index=index)
+        for index, item in enumerate(json.loads(payload), 1)
+    ]
+    summary = {mode: rank_summary(rows, mode) for mode in MODES}
+    print(f"原始文档页 recall@{args.k}", json.dumps(summary))
+    directory = Path(__file__).with_name("runs")
+    directory.mkdir(exist_ok=True)
+    out = {"k": args.k, "dataset_version": version, "summary": summary, "rows": rows}
+    path = directory / f"retrieval_ablation_{datetime.now():%Y%m%d_%H%M%S_%f}.json"
+    path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"写入 {path}")
 
 
 if __name__ == "__main__":
-    main()
+    with config_errors(__name__):
+        main()

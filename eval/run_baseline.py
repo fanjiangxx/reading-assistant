@@ -1,187 +1,63 @@
-"""基线评测：对题集逐题调用 pipeline.run_once，按 type 判分并打印完整归因。
-
-判分口径（本项目约定，不是 FlashRAG/RAGAS 全套）：
-- numeric：去掉千分位/空格后，金标里的主数字须在回答里出现；
-  允许 10% 与 10.00% 等价；金标带「近/约/接近」时，数字差 ≤1 也算对。
-- text：金标按顿号/逗号拆成关键词，全部出现在回答里才算对
-  （短金标无分隔符时，整段规范化后做子串包含）。
-- refuse：检索未命中（hit_ok=False）算对；或回答里出现明确拒答用语算对。
-  检索命中却瞎编库外公司数字 = 错。
-
-每题打印：问题、gold、全文回答、送模证据（与回答同源）。
-并写入 eval/runs/<时间戳>.jsonl。
-
-从 finrag_min_hand 目录运行：
-  python eval/run_baseline.py
-  python eval/run_baseline.py --types numeric
-  python eval/run_baseline.py --types text,refuse
-  python eval/run_baseline.py --ids q007,q061,q062
-"""
+"""按网页的问答范围执行基线，分列旧规则、严格数值、扩窗证据、实际引用和拒答。"""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
-import logging
 import re
 import sys
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-# 脚本在 eval/ 下；pipeline 等在上一级。终端直接跑本文件时，要把项目根放进搜索路径。
-# （PyCharm 常自动加项目根，所以 IDE 里以前能 import，终端里会报 No module named 'pipeline'。）
 _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from dotenv import load_dotenv
-
-from pipeline import run_once
-
-load_dotenv(_ROOT / ".env", override=True)
-logger = logging.getLogger(__name__)
+from answer_contract import REFUSAL_SENTENCE, OutputLimitError
+from cite_check import check_cites, strip_cite_note
+from eval import scoring as sc
+from eval.refusal import refusal_intent
+from project_env import ProjectEnvError, check_project_env, config_errors
 
 _SOFT_PREFIXES = ("近", "约", "接近", "大约")
-# 拒答比的是「明确不答」用意，不是背某一句固定台词。
-_REFUSE_MARKERS = (
-    "拒",
-    "无法回答",
-    "不能回答",
-    "无法得知",
-    "无法确定",
-    "无法确认",
-    "无法得出",
-    "不知道",
-    "没有足够",
-    "知识库中无",
-    "知识库中没有",
-    "未找到",
-    "找不到",
-    "不足以",
-    # 常见变体（中间夹字时，「无法得出」整串对不上）
-    "无法从给定",
-    "无法从提供",
-    "无法根据",
-    "现有知识库",
-    "给定证据",
+_REFUSE_MARKERS = ("拒", "无法回答", "不能回答", "无法得知", "无法确定", "无法确认", "无法得出",
+    "不知道", "没有足够", "知识库中无", "知识库中没有", "未找到", "找不到", "不足以", "无法从给定", "无法从提供", "无法根据", "现有知识库", "给定证据",
 )
-# 中间允许少量字：无法从…证据 / 无法根据…知识库 / 无法…知识库…回答
-_REFUSE_REGEXES = (
-    re.compile(r"无法从.{0,24}证据"),
-    re.compile(r"无法根据.{0,24}知识库"),
-    re.compile(r"无法.{0,12}知识库.{0,16}回答"),
-)
-
-
-def _strip_md_marks(s: str) -> str:
-    """去掉常见 Markdown 强调/代码标记，避免「答对但加了 **粗体**」假 FAIL。"""
-    s = (s or "").replace("**", "").replace("__", "")
-    s = s.replace("`", "")
-    # 单层 * / _ 强调：成对去掉；残留单个也去掉以免卡住子串
-    s = re.sub(r"\*([^*]+)\*", r"\1", s)
-    s = re.sub(r"_([^_]+)_", r"\1", s)
-    return s.replace("*", "").replace("_", "")
-
-
+_REFUSE_REGEXES = (re.compile(r"无法从.{0,24}证据"), re.compile(r"无法根据.{0,24}知识库"), re.compile(r"无法.{0,12}知识库.{0,16}回答"))
 def _norm_text(s: str) -> str:
-    s = _strip_md_marks(s)
-    s = (
-        s.replace(",", "")
-        .replace("，", "")
-        .replace(" ", "")
-        .replace("\u3000", "")
-        .replace("％", "%")
-        .replace("“", "")
-        .replace("”", "")
-        .replace('"', "")
-        .replace("'", "")
-    )
-    return s
-
-
+    return re.sub(r"""[,*_，\x60 \u3000“”"']""", "", s or "").replace("％", "%")
 def _numbers(s: str) -> list[float]:
     return [float(x) for x in re.findall(r"\d+(?:\.\d+)?", s)]
-
-
 def numeric_match(gold: str, answer: str) -> bool:
-    """数字题：比的是规范化后的主数字（及单位痕迹），不是整句一字不差。"""
-    g_raw = _norm_text(gold)
-    a = _norm_text(answer)
-    soft = False
-    g = g_raw
-    for prefix in _SOFT_PREFIXES:
-        if g.startswith(prefix):
-            soft = True
-            g = g[len(prefix) :]
-            break
-
+    """仅保留旧数字命中口径供对照。"""
+    g, a = _norm_text(gold), _norm_text(answer)
+    prefix = next((p for p in _SOFT_PREFIXES if g.startswith(p)), "")
+    g = g.removeprefix(prefix)
     if g and g in a:
         return True
-
-    g_nums = _numbers(g)
-    if not g_nums:
-        return bool(g) and g in a
-
-    target = g_nums[0]
-    need_percent = "%" in g
-    for n in _numbers(a):
-        if need_percent and "%" not in a and "百分之" not in answer:
-            continue
-        if abs(n - target) < 1e-6:
-            return True
-        if abs(n - target) < 0.01:  # 10 vs 10.00
-            return True
-        if soft and abs(n - target) <= 1.0:  # 近50% ↔ 约49%/50%/51%
-            return True
-    return False
-
-
+    if "%" in g and "%" not in a and "百分之" not in answer:
+        return False
+    values = _numbers(g)
+    if not values:
+        return False
+    differences = (abs(n - values[0]) for n in _numbers(a))
+    return any(d < 0.01 or (prefix and d <= 1) for d in differences)
 def _strip_list_prefix(part: str) -> str:
-    """去掉列举前缀，避免「（1）… / 4个：…」整段粘在关键词上导致假 FAIL。"""
-    s = (part or "").strip()
-    s = re.sub(r"^[\(（]\d+[\)）]\s*", "", s)
+    s = re.sub(r"^[\(（]\d+[\)）]\s*", "", (part or "").strip())
     s = re.sub(r"^\d+[\.．、]\s*", "", s)
-    s = re.sub(r"^\d+\s*个\s*[:：]\s*", "", s)
-    return s.strip()
-
-
+    return re.sub(r"^\d+\s*个\s*[:：]\s*", "", s).strip()
 def text_match(gold: str, answer: str, groups: list[list[str]] | None = None) -> bool:
-    """文本题：关键词全覆盖；无分隔符时整段包含。
-
-    分号/顿号拆出的片段若带（1）/4个：等前缀，前缀去掉后再比，
-    避免模型答对要点却因枚举格式被判错。
-    groups 是“每组任一同义词命中”的验收口径，用于是非/口径题。
-    """
     a = _norm_text(answer)
     if groups:
-        for group in groups:
-            if not any(_norm_text(x) in a for x in group if x):
-                return False
-        return True
-    g = _norm_text(gold)
+        return all(any(_norm_text(x) in a for x in group if x) for group in groups)
     parts = [p for p in re.split(r"[、，,；;]", gold) if p.strip()]
     if len(parts) <= 1:
-        return bool(g) and g in a
-    for p in parts:
-        raw = _norm_text(p)
-        stripped = _norm_text(_strip_list_prefix(p))
-        if raw and raw in a:
-            continue
-        if stripped and stripped in a:
-            continue
-        return False
-    return True
-
-
+        return bool(_norm_text(gold)) and _norm_text(gold) in a
+    return all(any(s and s in a for s in (_norm_text(p), _norm_text(_strip_list_prefix(p)))) for p in parts)
 def refuse_match(hit_ok: bool, answer: str) -> bool:
-    """拒答题：应拒答。检索没命中，或回答含明确拒答用意（词表或宽松模式）。"""
-    if not hit_ok:
-        return True
-    if any(m in answer for m in _REFUSE_MARKERS):
-        return True
-    return any(rx.search(answer) for rx in _REFUSE_REGEXES)
-
-
+    return not hit_ok or any(m in answer for m in _REFUSE_MARKERS) or any(rx.search(answer) for rx in _REFUSE_REGEXES)
 def grade(item: dict, hit_ok: bool, answer: str) -> bool:
     t = item.get("type")
     if t == "numeric":
@@ -191,8 +67,6 @@ def grade(item: dict, hit_ok: bool, answer: str) -> bool:
     if t == "refuse":
         return refuse_match(hit_ok, answer)
     raise ValueError(f"未知 type: {t!r}（题 {item.get('id')}）")
-
-
 def _safe_print(text: str) -> None:
     """Windows 控制台常是 GBK，PDF 切块里偶发特殊字符会 UnicodeEncodeError。"""
     try:
@@ -201,148 +75,263 @@ def _safe_print(text: str) -> None:
         enc = getattr(sys.stdout, "encoding", None) or "utf-8"
         sys.stdout.buffer.write((text + "\n").encode(enc, errors="replace"))
 
-
-def _print_case(item: dict, hit_ok: bool, answer: str, hits: list, ok: bool) -> None:
-    sep = "=" * 72
-    _safe_print(sep)
-    _safe_print(
-        f"{item['id']}\t{item.get('type')}\t"
-        f"{'OK' if ok else 'FAIL'}\thit={hit_ok}"
-    )
-    _safe_print("--- 问题 ---")
-    _safe_print(item["question"])
-    _safe_print("--- gold ---")
-    _safe_print(f"{item.get('gold')}")
-    _safe_print(f"source_page: {item.get('source_page')}")
-    _safe_print("--- 模型回答（全文） ---")
-    _safe_print(answer if answer else "(空)")
-    _safe_print("--- 证据（送入 generate 的 top-k，与回答同源） ---")
-    if not hits:
-        _safe_print("(无命中)")
+def _support(item, claim, text):
+    source, reason = sc.extract_assertion(item, text, claim) if text.strip() else (None, "missing_evidence_text")
+    content = sc.compare_assertions(claim, source, reason)
+    basis, found = (claim or {}).get("basis", {}), (source or {}).get("basis", {})
+    if not (basis or found):
+        check = (None, "not_applicable")
+    elif any(basis[k] != found[k] for k in basis.keys() & found.keys()):
+        check = (False, "basis_mismatch")
+    elif basis == found and content[0] is True:
+        check = (True, "basis_matched")
     else:
-        for i, hit in enumerate(hits, 1):
-            _safe_print(f"[{i}] id={hit.get('id')}  page={hit.get('page')}")
-            _safe_print(hit.get("text") or "")
-            _safe_print("")
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="FinRAG 基线评测")
-    parser.add_argument(
-        "--types",
-        default="numeric,text,refuse",
-        help="逗号分隔，如 numeric 或 text,refuse",
-    )
-    parser.add_argument(
-        "--ids",
-        default="",
-        help="只跑这些题号，逗号分隔；空=按 type 过滤后的全部",
-    )
-    args = parser.parse_args()
-    want_types = {x.strip() for x in args.types.split(",") if x.strip()}
-    want_ids = {x.strip() for x in args.ids.split(",") if x.strip()}
-
-    path = Path(__file__).with_name("baseline_questions.json")
-    items = json.loads(path.read_text(encoding="utf-8"))
-
-    runs_dir = Path(__file__).with_name("runs")
-    runs_dir.mkdir(exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    jsonl_path = runs_dir / f"{stamp}.jsonl"
-
-    total = 0
-    right = 0
-    by_type: dict[str, list[int]] = {}
-    cite_ok_n = 0
-    cite_total = 0
-    refuse_right = 0
-    refuse_total = 0
-
-    with jsonl_path.open("w", encoding="utf-8") as out:
-        for item in items:
-            t = item.get("type")
-            if t not in want_types:
-                continue
-            if want_ids and item["id"] not in want_ids:
-                continue
-
-            total += 1
-            result = run_once(item["question"])
-            hit_ok = result["hit_ok"]
-            answer = result["answer"]
-            hits = result["hits"]
-            cite_ok = bool(result.get("cite_ok", True))
-            cite_total += 1
-            if cite_ok:
-                cite_ok_n += 1
-            ok = grade(item, hit_ok, answer)
-            if ok:
-                right += 1
-            if t == "refuse":
-                refuse_total += 1
-                if ok:
-                    refuse_right += 1
-
-            bucket = by_type.setdefault(t, [0, 0])
-            bucket[1] += 1
-            if ok:
-                bucket[0] += 1
-
-            # 先写 jsonl，再打印：控制台编码炸了也不丢本题记录
-            record = {
-                "id": item["id"],
-                "type": t,
-                "ok": ok,
-                "hit_ok": hit_ok,
-                "cite_ok": cite_ok,
-                "cite_count": result.get("cite_count", 0),
-                "unknown_cites": result.get("unknown_cites") or [],
-                "question": item["question"],
-                "gold": item.get("gold"),
-                "source_page": item.get("source_page"),
-                "answer": answer,
-                "hits": [
-                    {
-                        "id": h.get("id"),
-                        "page": h.get("page"),
-                        "text": h.get("text") or "",
-                    }
-                    for h in hits
-                ],
-            }
-            out.write(json.dumps(record, ensure_ascii=False) + "\n")
-            out.flush()
-
-            _print_case(item, hit_ok, answer, hits, ok)
-            _safe_print(
-                f"cite_ok={cite_ok} cite_count={result.get('cite_count', 0)} "
-                f"unknown={result.get('unknown_cites') or []}"
-            )
-
-    _safe_print("=" * 72)
-    _safe_print(f"合计 {right}/{total}")
-    for t, (r, n) in sorted(by_type.items()):
-        _safe_print(f"  {t}: {r}/{n}")
-    if refuse_total:
-        _safe_print(f"拒答列 refuse: {refuse_right}/{refuse_total}")
-    if cite_total:
-        pct = 100.0 * cite_ok_n / cite_total
-        _safe_print(
-            f"引用校验 cite_ok: {cite_ok_n}/{cite_total} = {pct:.1f}%"
+        check = (None, "basis_unverified")
+    return source, content, check
+def citation_scores(item, case, answer, hits, claim=None, *, trace=...) -> dict:
+    citations = sc.resolve_citations(answer or "", hits or [], trace)
+    scope = sc.scope_error(case, hits)
+    incomplete = hits is None or any(not h.get("id") for h in hits)
+    targets = {sc.location_pair(t) for t in case["gold_targets"]}
+    valid, extras, support, bases = [], [], [], []
+    basis = (claim or {}).get("basis", {})
+    matched = set()
+    for cite in citations:
+        location = sc.valid_location(cite, case, incomplete)
+        valid.append(location)
+        target = sc.location_pair(cite) in targets if location[0] else None
+        if target:
+            matched.add(sc.location_pair(cite))
+        if location[0]:
+            text = hits[cite["hit_rank"] - 1].get("text") or ""
+            source, amount, basis_check = _support(item, claim, text)
+            content = sc.combine(amount, basis_check)
+            cite.update(evidence_assertion=source, evidence_basis=(source or {}).get("basis", {}))
+        else:
+            amount = content = (None, "missing_location")
+            basis_check = (None, "not_applicable")
+        bases.append(basis_check)
+        if not target:
+            extras.append(sc.combine(location, content))
+        support.append(content)
+        cite.update(valid=location[0], reason=location[1], is_target=target, content_reason=amount[1],
+                    content_ok=amount[0], basis_ok=basis_check[0], basis_reason=basis_check[1],
+                    support_ok=content[0], support_reason=content[1])
+    if citations:
+        located = sc.combine(*valid)
+    elif trace is ...:
+        located = (None, "missing_output") if answer is None else (False, "no_citation")
+    else:
+        located = (False, "no_citation") if isinstance(trace, list) else (None, "missing_trace")
+    gold = sc.target_error(case)
+    if gold is None:
+        if not citations:
+            gold = located
+        elif targets <= matched:
+            gold = (True, "matched")
+        else:
+            possible = all(any(
+                c["valid"] is None and c["claimed_page"] in (page, None)
+                and (c["claimed_doc_id"] or c["doc_id"] or doc) == doc for c in citations
+            ) for doc, page in targets - matched)
+            gold = (None, "missing_location") if possible else (False, "wrong_location")
+    cited = sc.combine(located, gold, scope or (None, "not_applicable"))
+    extra = sc.combine(*extras)
+    supported = sc.combine(*support) if support else (None, located[1] if located[0] is None else "missing_citation")
+    basis_result = sc.combine(*bases)
+    if item.get("type") == "refuse":
+        located = cited = gold = extra = supported = (None, "refusal")
+    return {
+        "citation_source": "tags" if trace is ... else "trace", "location_ok": located[0],
+        "location_reason": located[1], **({} if trace is ... else {"citation_trace": trace}),
+        "answer_assertion": claim, "answer_basis": basis, "basis_ok": basis_result[0], "basis_reason": basis_result[1],
+        "citations": citations, "gold_citation_hit": gold[0], "gold_citation_reason": gold[1],
+        "citation_hit": cited[0], "citation_reason": cited[1],
+        "extra_citations_ok": extra[0], "extra_citations_reason": extra[1],
+        "support_ok": supported[0], "support_reason": supported[1],
+    }
+def _run_status(case: dict, result: dict, hits: list | None, answer: str | None) -> str:
+    if case["input_reason"]:
+        return "missing_fields" if case["input_reason"] == "missing_type" else case["input_reason"]
+    if not case["doc_ids"]:
+        return "missing_scope"
+    if result.get("finish_reason") == "length" or result.get("run_status") == "length":
+        return "length"
+    if result.get("run_status") in ("backend_error", "stream_error", "missing_fields", "invalid_stream"):
+        return result["run_status"]
+    if result.get("error"):
+        return "backend_error"
+    if answer is None or hits is None or not isinstance(result.get("hit_ok"), bool):
+        return "missing_fields"
+    if not answer.strip():
+        return "empty_answer"
+    if any(hit.get("invalid") for hit in hits):
+        return "invalid_hits"
+    if not result["hit_ok"] and not hits:
+        return "no_evidence"
+    return "refused" if refusal_intent(answer)[0] else "answered"
+def _answer(item, state, body, scope, fact, reason) -> sc.Verdict:
+    if state in {"stream_error", "backend_error", "invalid_stream", "empty_answer", "length"}:
+        return False, state
+    if not body.strip():
+        return None, "missing_answer"
+    if item["type"] == "refuse":
+        intent = refusal_intent(body)
+        if state in {"missing_fields", "missing_scope"}:
+            intent = sc.combine(intent, (None, state))
+        return sc.combine(intent, scope) if scope else intent
+    if refusal_intent(body)[0]:
+        return False, "no_answer"
+    if item["type"] == "numeric":
+        return sc.numeric_grade(item, fact, reason)
+    if not item.get("gold"):
+        return None, "missing_gold"
+    if fact and fact["dimension"] == "text":
+        same = fact["value"] == item["gold"]
+        if not fact["metric"] and not item.get("metric") and same:
+            return True, "verbatim"
+        if fact["metric"] and all(fact[k] == (item.get(k) or "") for k in ("subject", "period", "metric")):
+            return same, "field_matched" if same else "wrong_field_value"
+    return None, "text_requires_review"
+def score_case(item: dict, result: dict | None, *, dataset_version: str = "unknown") -> dict:
+    case = sc.case_metadata(item, dataset_version, require_question=False)
+    return _score(item, case, result)
+def _score(item: dict, case: dict, result: dict | None) -> dict:
+    item = {**(item if isinstance(item, dict) else {}), "type": case["type"]}
+    result = result if isinstance(result, dict) else {}
+    answer = result.get("answer") if isinstance(result.get("answer"), str) else None
+    hits = sc.document_hits(result["hits"]) if isinstance(result.get("hits"), list) else None
+    state = _run_status(case, result, hits, answer)
+    hit_ok = result.get("hit_ok")
+    body = strip_cite_note(answer or "")
+    scope = sc.scope_error(case, hits)
+    expanded = sc.evidence_hit(case, hits)
+    issue = case["input_reason"]
+    fact, reason = sc.extract_assertion(item, body)
+    claim = (None, issue) if issue else _answer(item, state, body, scope, fact, reason)
+    citation = citation_scores(item, case, body if answer is not None else None, hits, fact, trace=result.get("citation_trace", ...))
+    measured = state in {"answered", "refused", "no_evidence", "invalid_hits"}
+    legacy = None
+    if measured and (case["type"] == "refuse" or isinstance(item.get("gold"), str)):
+        try:
+            legacy = grade(item, hit_ok, answer)
+        except (TypeError, ValueError, AttributeError):
+            legacy = None
+    refusal: sc.Verdict = (None, "not_applicable")
+    if case["type"] == "refuse":
+        refusal = claim
+        claim = strict = (None, "refusal")
+    elif issue:
+        strict = claim
+    else:
+        record = (None, state) if state in {"missing_fields", "missing_scope"} else (None, "not_applicable")
+        if hit_ok is False:
+            record = (False, "no_evidence")
+        strict = sc.combine(
+            claim, record, (citation["citation_hit"], citation["citation_reason"]),
+            (citation["support_ok"], citation["support_reason"]),
         )
-    _safe_print(f"jsonl: {jsonl_path}")
-
-
-if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-    )
+    fields = ("gold", "subject", "period", "unit", "metric", "must_include_any")
+    report = check_cites(body, hits or [])
+    return {
+        **case, **{key: item.get(key) for key in fields}, **citation,
+        "retrieve_query": result.get("retrieve_query"), "rewrite_method": result.get("rewrite_method"),
+        "run_status": state, "answer": answer, "hit_ok": hit_ok, "hits": hits,
+        "legacy_ok": legacy, "strict_answer_ok": claim[0], "answer_reason": claim[1],
+        "strict_ok": strict[0], "strict_reason": strict[1], "strict_status": sc.status(strict),
+        "refusal_ok": refusal[0], "refusal_reason": refusal[1], "refusal_status": sc.status(refusal),
+        "raw_hit": None, "raw_reason": "unmeasured", "expanded_hit": expanded[0], "expanded_reason": expanded[1],
+        "legacy_cite_ok": report["ok"] if measured else None, "cite_count": report["cite_count"],
+        "unknown_cites": report["unknown_cites"], "page_mismatches": report["page_mismatches"],
+    }
+def _consume(case: dict) -> dict:
+    if not case["doc_ids"] or case["input_reason"]:
+        return {"run_status": "missing_fields"}
     try:
-        main()
-    except KeyboardInterrupt:
-        print("\n已取消。", file=sys.stderr)
+        from pipeline import begin_ask
+        hits, stream, meta = begin_ask(case["question"], doc_id=case["doc_id"], doc_ids=case["doc_ids"])
+    except ProjectEnvError:
+        raise
     except Exception:
-        logger.exception("评测失败")
-        print("出错了，详见上方日志。", file=sys.stderr)
-        raise SystemExit(1) from None
+        return {"run_status": "backend_error"}
+    result = {k: v for k, v in meta.items() if k in ("retrieve_query", "rewrite_method")
+              and isinstance(v, str)} if isinstance(meta, dict) else {}
+    pieces, hit_ok, no_hit_signal = [], bool(hits), False
+    try:
+        for ok, _, piece in stream:
+            if no_hit_signal or not isinstance(ok, bool) or not isinstance(piece, str):
+                result["run_status"] = "invalid_stream"
+                break
+            if not ok:
+                hit_ok = False
+                if hits == [] and not pieces and not piece:
+                    no_hit_signal = True
+                    continue
+                result["run_status"] = "invalid_stream"
+                break
+            if piece:
+                pieces.append(piece)
+    except ProjectEnvError:
+        raise
+    except OutputLimitError:
+        result["run_status"] = "length"
+    except Exception:
+        result["run_status"] = "stream_error"
+    if no_hit_signal and not result.get("run_status") and not result.get("error"):
+        pieces.append(REFUSAL_SENTENCE)
+    if isinstance(meta, dict) and "citation_trace" in meta:
+        result["citation_trace"] = meta["citation_trace"]
+    return {**result, "hit_ok": hit_ok, "answer": "".join(pieces), "hits": hits}
+def run_case(item: dict, *, dataset_version: str = "unknown", types=None, ids=None) -> dict:
+    case = sc.case_metadata(item, dataset_version, types=types, ids=ids)
+    return _score(item, case, _consume(case))
+def summarize(rows: list[dict]) -> dict:
+    facts = [row for row in rows if row["type"] != "refuse"]
+    refusals = [row for row in rows if row["type"] == "refuse"]
+    metrics = (
+        "strict_answer_ok", "strict_ok", "expanded_hit", "citation_hit", "raw_hit",
+        "support_ok", "location_ok", "basis_ok", "gold_citation_hit", "extra_citations_ok",
+    )
+    return {
+        "settlement": sc.settlement(row["refusal_status"] if row["type"] == "refuse" else row["strict_status"] for row in rows),
+        "run_status": dict(Counter(row["run_status"] for row in rows)),
+        "strict_status": dict(Counter(row["strict_status"] for row in facts)),
+        "refusal_status": dict(Counter(row["refusal_status"] for row in refusals)),
+        "legacy_ok": sc.counts(rows, "legacy_ok"),
+        "legacy_by_type": {kind: sc.counts([row for row in rows if row["type"] == kind], "legacy_ok")
+            for kind in sorted({row["type"] for row in rows}, key=str) },
+        "refusal_ok": sc.counts(refusals, "refusal_ok"),
+        **{key: sc.counts(facts, key) for key in metrics},
+    }
+def main() -> None:
+    parser = argparse.ArgumentParser(description="FinRAG 问答基线")
+    parser.add_argument("--types", default="numeric,text,refuse")
+    parser.add_argument("--ids", default="")
+    parser.add_argument("--dataset", type=Path, default=Path(__file__).with_name("baseline_questions.json"))
+    args = parser.parse_args()
+    check_project_env()
+    types, ids = set(map(str.strip, args.types.split(","))), {i.strip() for i in args.ids.split(",") if i.strip()}
+    payload = args.dataset.read_bytes()
+    version = hashlib.sha256(payload).hexdigest()
+    directory = Path(__file__).with_name("runs")
+    directory.mkdir(exist_ok=True)
+    path = directory / f"{datetime.now():%Y%m%d_%H%M%S_%f}.jsonl"
+    rows = []
+    with path.open("w", encoding="utf-8") as out:
+        for index, item in enumerate(json.loads(payload), 1):
+            row = run_case(item, dataset_version=version, types=types, ids=ids)
+            row["input_index"] = index
+            rows.append(row)
+            out.write(json.dumps(row, ensure_ascii=False) + "\n")
+            out.flush()
+            _safe_print(f"{row['id']} {row['question']}\n金标={row['gold']} "
+                        f"目标={row['gold_targets']} 状态={row['run_status']}\n{row['answer']}")
+            for hit in row["hits"] or []:
+                _safe_print(f"[{hit.get('id')}] 文档={hit.get('doc_id')} 页={hit.get('page')} " f"{hit.get('text', '')}")
+            _safe_print(f"旧规则={row['legacy_ok']} 严格={row['strict_ok']} "
+                        f"依据={row['strict_reason']} 引用={row['citation_hit']} 拒答={row['refusal_ok']}")
+    _safe_print(json.dumps(summarize(rows), ensure_ascii=False))
+    _safe_print(f"jsonl: {path}")
+if __name__ == "__main__":
+    with config_errors(__name__):
+        main()

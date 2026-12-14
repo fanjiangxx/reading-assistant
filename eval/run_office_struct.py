@@ -18,9 +18,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import pipeline  # noqa: E402
-from reindex import remove_document, upsert_document  # noqa: E402
-from store import load_chunks  # noqa: E402
+from project_env import startup_environment
+
+with startup_environment(__name__, override=True):
+    import pipeline
+    from reindex import remove_document, upsert_document
+    from store import load_chunks
 
 QUESTIONS = ROOT / "eval" / "office_struct_questions.json"
 FIXTURES = ROOT / "eval" / "fixtures"

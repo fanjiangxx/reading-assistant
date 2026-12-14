@@ -33,14 +33,16 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from dotenv import load_dotenv
+from project_env import startup_environment
 
-load_dotenv(_ROOT / ".env", override=False)
+with startup_environment(__name__, override=False):
+    from langchain_huggingface import HuggingFaceEmbeddings
+    from langchain_openai import ChatOpenAI
 
-from langchain_huggingface import HuggingFaceEmbeddings  # noqa: E402
-from langchain_openai import ChatOpenAI  # noqa: E402
-
-from tutor_agent import run_tutor  # noqa: E402
+    from eval import tutor_evidence
+    from eval.scoring import location_pair
+    from eval.tutor_calls import run_case
+    from tutor_agent import run_tutor
 
 _REFUSE_MARKERS = (
     "拒答",
@@ -106,7 +108,7 @@ def _bigram_recall(gold: str, answer: str) -> float:
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
     return dot / (na * nb) if na and nb else 0.0
@@ -116,17 +118,14 @@ def _refused(answer: str) -> bool:
     return any(m in answer for m in _REFUSE_MARKERS)
 
 
-def _tool_names(steps: list[dict]) -> list[str]:
-    return [str(s.get("name") or "") for s in steps]
-
-
 def _judge(
     question: str,
     answer: str,
     gold_answer: str,
     hits: list[dict],
     history: list[dict] | None = None,
-    gold_pages: list[str] | None = None,
+    gold_pages: list[int | str] | None = None,
+    gold_doc_id: str | None = None,
 ) -> dict:
     """让另一个模型只看语义：correct / faithful / complete + reason。
 
@@ -153,14 +152,11 @@ def _judge(
         if lines:
             history_text = "对话历史：\n" + "\n".join(lines) + "\n\n"
 
-    gold = {str(p) for p in (gold_pages or [])}
-    ordered = sorted(
-        hits,
-        key=lambda h: 0 if str(h.get("page")) in gold else 1,
-    )
+    gold = tutor_evidence.gold_locations(gold_doc_id, gold_pages)
+    ordered = sorted(hits, key=lambda h: location_pair(h) not in gold)
     evidence_parts = []
     for h in ordered[:6]:
-        is_gold = str(h.get("page")) in gold
+        is_gold = location_pair(h) in gold
         limit = 1400 if is_gold else 320
         evidence_parts.append(
             f"[{h.get('id')} p.{h.get('page')}] {(h.get('text') or '')[:limit]}"
@@ -190,7 +186,7 @@ def _judge(
             base_url=base_url,
             temperature=0,
             timeout=60,
-            max_tokens=1500,
+            max_tokens=2500,
         )
         raw = llm.invoke(
             [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -337,22 +333,15 @@ def main() -> None:
             _safe_print("=" * 72)
             _safe_print(f"{item['id']} [{item['category']}] {item['category']}")
             _safe_print(item["question"])
-            try:
-                run = run_tutor(
-                    item["question"],
-                    doc_id=item.get("doc_id"),
-                    history=item.get("history") or None,
-                )
-                answer = run.answer or ""
-                hits = run.hits or []
-                steps = run.steps or []
-            except Exception as exc:  # noqa: BLE001
-                answer, hits, steps = "", [], []
-                _safe_print(f"ERROR: {type(exc).__name__}: {exc}")
-
-            tools = _tool_names(steps)
+            status, answer, hits, calls = run_case(
+                run_tutor,
+                item["question"],
+                doc_id=item.get("doc_id"),
+                history=item.get("history") or None,
+            )
+            _safe_print(f"status={status} {calls.summary()}")
             required = item.get("requires_tools") or ["search_book"]
-            tool_ok = all(t in tools for t in required)
+            tool_ok = status == "ok" and all(t in (calls.tools or []) for t in required)
             pages = {str(h.get("page")) for h in hits}
             gold_pages = [str(p) for p in (item.get("gold_pages") or [])]
             if item.get("type") == "refuse":
@@ -362,7 +351,7 @@ def main() -> None:
                 # 拒答题：拒答是硬门槛。
                 gate_ok = tool_ok and refusal_ok
             else:
-                evidence_ok = any(p in pages for p in gold_pages) if gold_pages else True
+                evidence_ok = tutor_evidence.evidence_ok(item, hits)
                 # 文本题里「书中没有……」可能只是限定语，不是整句拒答；
                 # 不拿词表当硬门槛，让 judge 判它是否真的拒答/答偏。
                 refusal_ok = not _refused(answer)
@@ -370,7 +359,7 @@ def main() -> None:
                 gate_ok = tool_ok and evidence_ok
 
             sim = None
-            if embeddings is not None:
+            if embeddings is not None and status != "length":
                 try:
                     vecs = embeddings.embed_documents(
                         [item.get("gold_answer") or "", answer]
@@ -380,14 +369,15 @@ def main() -> None:
                     _safe_print(f"EMBED ERROR: {exc}")
 
             judge = None
-            if not args.no_judge:
+            if not args.no_judge and status != "length":
                 judge = _judge(
                     item["question"],
                     answer,
                     item.get("gold_answer") or "",
                     hits,
                     history=item.get("history") or None,
-                    gold_pages=[str(p) for p in (item.get("gold_pages") or [])],
+                    gold_pages=item.get("gold_pages"),
+                    gold_doc_id=item.get("doc_id"),
                 )
                 if "error" in judge:
                     judge_errors += 1
@@ -441,7 +431,8 @@ def main() -> None:
                         "gold_answer": item.get("gold_answer"),
                         "gold_pages": gold_pages,
                         "required_tools": required,
-                        "tools": tools,
+                        "run_status": status,
+                        **calls.fields(),
                         "pages": sorted(pages),
                         "gate_ok": gate_ok,
                         "tool_ok": tool_ok,

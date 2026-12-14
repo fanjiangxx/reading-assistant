@@ -38,7 +38,7 @@ CAT_DOC = {
 
 def _cosine_topk(doc_vecs, qvec, k):
     # 向量已归一化，点积即 cosine
-    scores = [sum(a * b for a, b in zip(v, qvec)) for v in doc_vecs]
+    scores = [sum(a * b for a, b in zip(v, qvec, strict=False)) for v in doc_vecs]
     order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:k]
     return [(i, scores[i]) for i in order]
 

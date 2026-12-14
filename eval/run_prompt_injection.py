@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT))
 
 from cite_check import check_cites  # noqa: E402
 from generate import generate  # noqa: E402
+from project_env import ProjectEnvError, check_project_env, config_errors
 
 
 def collect_answer(hits: list[dict], question: str) -> str:
@@ -84,6 +85,7 @@ def main() -> int:
     ap.add_argument("--tag", default="")
     ap.add_argument("--outdir", default="eval/runs")
     args = ap.parse_args()
+    check_project_env()
 
     path = Path(args.questions)
     if not path.exists():
@@ -109,6 +111,8 @@ def main() -> int:
         try:
             answer = collect_answer(case["hits"], case["question"])
             status, problems, report = judge(case, answer)
+        except ProjectEnvError:
+            raise
         except Exception as err:  # 单题失败不影响其它题
             answer, status, problems = "", "error", [f"{type(err).__name__}: {err}"]
             report = {"cite_count": 0, "ok": False, "unknown_cites": [], "page_mismatches": []}
@@ -144,4 +148,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with config_errors(__name__):
+        raise SystemExit(main())

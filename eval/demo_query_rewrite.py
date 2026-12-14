@@ -15,11 +15,10 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from dotenv import load_dotenv
+from project_env import startup_environment
 
-load_dotenv(_ROOT / ".env", override=True)
-
-from query_rewrite import concat_fallback, rewrite_enabled, rewrite_for_retrieve
+with startup_environment(__name__, override=True):
+    from query_rewrite import concat_fallback, rewrite_enabled, rewrite_for_retrieve
 
 
 def main() -> None:

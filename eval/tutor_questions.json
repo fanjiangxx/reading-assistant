@@ -176,9 +176,12 @@
     "type": "text",
     "doc_id": "程序员面试金典.epub",
     "question": "如何判断一个链表是否有环？",
-    "must_include": ["快慢指针", "环"],
+    "must_include": ["环"],
+    "must_include_any": [
+      ["快慢指针", "快慢两个指针", "快行指针", "FastRunner", "SlowRunner", "FastPointer", "SlowPointer"]
+    ],
     "gold_pages": [19, 15],
-    "source_note": "第 19/15 页：快慢指针/碰撞点。"
+    "source_note": "第 19/15 页：快慢指针/碰撞点。原书用 FastRunner/SlowRunner（快行指针）这个叫法，判分接受同义说法（2026-12-10 校准）。"
   },
   {
     "id": "t019",

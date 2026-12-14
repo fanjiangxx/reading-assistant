@@ -1,29 +1,24 @@
-"""切块消融（5b）：对比 fixed vs recursive、多档长度下的 RRF 金标页 recall@k。
-
-对各配置：设 env → 清切块/BM25 缓存 → 重建 Chroma → 只跑 RRF 召回（不调 LLM）。
-跑完恢复默认 fixed/600/80 并重建，避免演示库停在消融末档。
-
-从 finrag_min_hand 目录运行：
-  python eval/run_chunk_ablation.py
-  python eval/run_chunk_ablation.py --k 5
-"""
+"""切块消融。临时配置和索引重建串行执行，批次结束后按原环境恢复索引。"""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from threading import RLock
 
 _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from dotenv import load_dotenv
-
-load_dotenv(_ROOT / ".env", override=True)
+from eval.run_retrieval_ablation import rank_summary, ranked_result
+from eval.scoring import case_metadata, status, target_error
+from project_env import check_project_env, config_errors
 
 # 默认三档：策略对照 + 一档更短长度（overlap 固定 80，一次只动主变量）
 DEFAULT_CONFIGS: list[dict[str, str | int]] = [
@@ -33,21 +28,22 @@ DEFAULT_CONFIGS: list[dict[str, str | int]] = [
 ]
 
 
-def gold_page_hit(
-    hits: list[dict],
-    source_page: int | None,
-    doc_id: str | None = None,
-) -> bool:
-    if source_page is None:
-        return False
-    want_doc = (doc_id or "").strip() or None
-    for h in hits:
-        if int(h.get("page") or -1) != int(source_page):
-            continue
-        if want_doc and (h.get("doc_id") or "") != want_doc:
-            continue
-        return True
-    return False
+_CONFIG_LOCK = RLock()
+_CHUNK_KEYS = ("FINRAG_CHUNK_MODE", "FINRAG_CHUNK_SIZE", "FINRAG_CHUNK_OVERLAP")
+
+
+@contextmanager
+def _isolated_environment():
+    with _CONFIG_LOCK:
+        previous = {key: os.environ.get(key) for key in _CHUNK_KEYS}
+        try:
+            yield
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
 
 def _apply_chunk_env(mode: str, size: int, overlap: int) -> None:
@@ -77,156 +73,65 @@ def run_one_config(
     label: str,
     items: list[dict],
     k: int,
+    dataset_version: str = "unknown",
+    types: set[str] | None = None,
 ) -> dict:
-    from retrieve import retrieve
-
-    _apply_chunk_env(mode, size, overlap)
-    n_chunks = _rebuild_indexes()
-
-    hit = 0
-    total = 0
-    rows: list[dict] = []
-    for item in items:
-        sp = item.get("source_page")
-        if sp is None:
-            continue
-        total += 1
-        doc_id = (item.get("doc_id") or "").strip() or None
-        hits = retrieve(item["question"], k=k, mode="rrf", doc_id=doc_id)
-        ok = gold_page_hit(hits, sp, doc_id)
-        if ok:
-            hit += 1
-        rows.append(
-            {
-                "id": item["id"],
-                "source_page": sp,
-                "doc_id": doc_id,
-                "hit": ok,
-                "pages": [h.get("page") for h in hits],
-            }
-        )
-
-    pct = (100.0 * hit / total) if total else 0.0
+    if k < 1:
+        raise ValueError("k 必须为正整数")
+    cases = [case_metadata(item, dataset_version, types=types) for item in items]
+    n_chunks = None
+    with _isolated_environment():
+        if any(target_error(case) is None for case in cases):
+            _apply_chunk_env(mode, size, overlap)
+            n_chunks = _rebuild_indexes()
+        rows = []
+        for index, case in enumerate(cases, 1):
+            result = ranked_result(case, "rrf", k)
+            state = status((result["hit"], result["reason"]))
+            rows.append({**case, **result, "status": state, "input_index": index})
     return {
-        "label": label,
-        "mode": mode,
-        "size": size,
-        "overlap": overlap,
-        "n_chunks": n_chunks,
-        "hit": hit,
-        "total": total,
-        "recall_pct": round(pct, 1),
-        "rows": rows,
+        "label": label, "mode": mode, "size": size, "overlap": overlap,
+        "n_chunks": n_chunks, "rows": rows, **rank_summary(rows, "hit"),
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="切块消融：fixed/recursive × 长度档")
-    parser.add_argument("--k", type=int, default=5, help="RRF top-k")
-    parser.add_argument(
-        "--types",
-        default="numeric,text",
-        help="题型；refuse 通常无 source_page，默认不含",
-    )
+    parser = argparse.ArgumentParser(description="切块消融，原始文档页 recall@k")
+    parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--types", default="numeric,text")
+    parser.add_argument("--dataset", type=Path, default=Path(__file__).with_name("baseline_questions.json"))
     args = parser.parse_args()
-    want_types = {x.strip() for x in args.types.split(",") if x.strip()}
-
-    path = Path(__file__).with_name("baseline_questions.json")
-    items = [
-        it
-        for it in json.loads(path.read_text(encoding="utf-8"))
-        if it.get("type") in want_types and it.get("source_page") is not None
-    ]
-
-    print("=" * 60)
-    print(f"切块消融 RRF recall@{args.k}（金标 source_page + doc_id）")
-    print("=" * 60)
-
-    summaries: list[dict] = []
-    detail_rows: dict[str, list] = {}
-    for cfg in DEFAULT_CONFIGS:
-        mode = str(cfg["mode"])
-        size = int(cfg["size"])
-        overlap = int(cfg["overlap"])
-        label = str(cfg["label"])
-        print(f"\n→ {label} …")
-        result = run_one_config(
-            mode=mode,
-            size=size,
-            overlap=overlap,
-            label=label,
-            items=items,
-            k=args.k,
-        )
-        summaries.append(
-            {
-                "label": result["label"],
-                "mode": result["mode"],
-                "size": result["size"],
-                "overlap": result["overlap"],
-                "n_chunks": result["n_chunks"],
-                "hit": result["hit"],
-                "total": result["total"],
-                "recall_pct": result["recall_pct"],
-            }
-        )
-        detail_rows[label] = result["rows"]
-        print(
-            f"  chunks={result['n_chunks']}  "
-            f"{result['hit']}/{result['total']}  = {result['recall_pct']:.1f}%"
-        )
-
-    # 恢复默认，避免演示库停在末档
-    print("\n→ restore default fixed@600/80 …")
-    _apply_chunk_env("fixed", 600, 80)
-    n_restored = _rebuild_indexes()
-    print(f"  restored chunks={n_restored}")
-
-    best = max(summaries, key=lambda s: (s["recall_pct"], -abs(s["size"] - 600)))
-    baseline = next((s for s in summaries if s["label"] == "fixed@600/80"), summaries[0])
-    print("-" * 60)
-    if best["label"] == baseline["label"]:
-        print(
-            f"选定默认：{baseline['label']}（recall {baseline['recall_pct']}%）；"
-            "其它档未明显更优 → 保持 FINRAG_CHUNK_* 默认。"
-        )
-    elif best["recall_pct"] > baseline["recall_pct"]:
-        print(
-            f"{best['label']} ({best['recall_pct']}%) > 基线 {baseline['label']} "
-            f"({baseline['recall_pct']}%) → 记录增益；是否改默认另议（本刀默认仍不自动改）。"
-        )
-    else:
-        print(
-            f"基线 {baseline['label']} ({baseline['recall_pct']}%) 不差于最优对比档；"
-            "保持默认 fixed/600/80。"
-        )
-
-    runs_dir = Path(__file__).with_name("runs")
-    runs_dir.mkdir(exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    check_project_env()
+    types = {t.strip() for t in args.types.split(",")}
+    payload = args.dataset.read_bytes()
+    version = hashlib.sha256(payload).hexdigest()
+    items = json.loads(payload)
+    summaries = []
+    rows = {}
+    if args.k < 1:
+        parser.error("k 必须为正整数")
+    rebuild = any(target_error(case_metadata(item, version, types=types)) is None for item in items)
+    with _isolated_environment():
+        try:
+            for cfg in DEFAULT_CONFIGS:
+                result = run_one_config(**cfg, items=items, k=args.k, dataset_version=version, types=types)
+                rows[result["label"]] = result.pop("rows")
+                summaries.append(result)
+                print(f"原始文档页 recall@{args.k}", json.dumps(result))
+        finally:
+            if rebuild:
+                print(f"恢复原配置，块数 {_rebuild_indexes()}")
+    directory = Path(__file__).with_name("runs")
+    directory.mkdir(exist_ok=True)
     out = {
-        "k": args.k,
-        "retrieve_mode": "rrf",
-        "default_kept": "fixed@600/80",
-        "summary": summaries,
-        "rows_by_config": detail_rows,
-        "chosen": {
-            "label": baseline["label"],
-            "reason": (
-                "消融未证明其它档稳定更优，或更优但本刀不自动改默认；"
-                "生产路径保持 fixed/600/80。"
-                if best["recall_pct"] <= baseline["recall_pct"]
-                else (
-                    f"对照最优为 {best['label']}={best['recall_pct']}%，"
-                    "但默认仍保持 fixed/600/80（需人工决定是否切换）。"
-                )
-            ),
-        },
+        "k": args.k, "retrieve_mode": "rrf", "dataset_version": version,
+        "summary": summaries, "rows_by_config": rows, "restored_previous_index": rebuild,
     }
-    out_path = runs_dir / f"chunk_ablation_{stamp}.json"
-    out_path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"写入 {out_path}")
+    path = directory / f"chunk_ablation_{datetime.now():%Y%m%d_%H%M%S_%f}.json"
+    path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"写入 {path}")
 
 
 if __name__ == "__main__":
-    main()
+    with config_errors(__name__):
+        main()

@@ -30,11 +30,12 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from dotenv import load_dotenv
+from project_env import startup_environment
 
-load_dotenv(_ROOT / ".env", override=False)
-
-from tutor_agent import run_tutor  # noqa: E402
+with startup_environment(__name__, override=False):
+    from eval.tutor_calls import run_case
+    from eval.tutor_evidence import evidence_ok
+    from tutor_agent import run_tutor
 
 _REFUSE_MARKERS = (
     "拒答",
@@ -76,16 +77,6 @@ def answer_ok(item: dict, answer: str) -> bool:
         if not any(_norm(k) in a for k in group):
             return False
     return True
-
-
-def evidence_ok(item: dict, hits: list[dict]) -> bool:
-    """text 题要求命中金标页之一；refuse 题不看证据。"""
-    if item.get("type") == "refuse":
-        return True
-    pages = {str(p) for p in item.get("gold_pages") or []}
-    if not pages:
-        return True
-    return any(str(h.get("page")) in pages for h in hits)
 
 
 def _safe_print(text: str) -> None:
@@ -149,20 +140,11 @@ def main() -> None:
             _safe_print("=" * 72)
             _safe_print(f"{item['id']} [{item['category']}] {item['type']}")
             _safe_print(q)
-            try:
-                run = run_tutor(q, doc_id=item.get("doc_id"))
-                answer = run.answer or ""
-                hits = run.hits or []
-                steps = run.steps or []
-            except Exception as exc:  # noqa: BLE001
-                answer, hits, steps = "", [], []
-                _safe_print(f"ERROR: {type(exc).__name__}: {exc}")
-
-            a_ok = answer_ok(item, answer)
-            e_ok = evidence_ok(item, hits)
+            status, answer, hits, calls = run_case(run_tutor, q, doc_id=item.get("doc_id"))
+            a_ok = status == "ok" and answer_ok(item, answer)
+            e_ok = status == "ok" and evidence_ok(item, hits)
             strict = a_ok and e_ok
-            tools = [str(s.get("name") or "") for s in steps]
-            tool_ok = "search_book" in tools
+            tool_ok = status == "ok" and "search_book" in (calls.tools or [])
             citations = _CITE_RE.findall(answer)
             pages = [h.get("page") for h in hits]
 
@@ -181,7 +163,7 @@ def main() -> None:
 
             _safe_print(
                 f"answer_ok={a_ok} evidence_ok={e_ok} strict={strict} "
-                f"tool_ok={tool_ok} tools={len(tools)} citations={len(citations)}"
+                f"tool_ok={tool_ok} status={status} {calls.summary()} citations={len(citations)}"
             )
             _safe_print(f"pages={pages}")
             _safe_print("--- answer ---")
@@ -199,7 +181,8 @@ def main() -> None:
                         "evidence_ok": e_ok,
                         "strict_ok": strict,
                         "tool_ok": tool_ok,
-                        "tools": tools,
+                        "run_status": status,
+                        **calls.fields(),
                         "pages": pages,
                         "gold_pages": item.get("gold_pages") or [],
                         "must_include": item.get("must_include") or [],
