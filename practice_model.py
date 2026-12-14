@@ -14,7 +14,17 @@ import metrics
 import model_settings
 from answer_evidence import unique_start
 from model_transport import ModelUnavailable, _http
-from practice_recall import Focus, evidence, row_mismatch, source_units, units
+from practice_recall import (
+    Rejected,
+    TablePoint,
+    evidence,
+    number_only,
+    numeric_row,
+    prompts_for,
+    row_mismatch,
+    source_units,
+    units,
+)
 
 _TASK = (
     '只输出 JSON 对象，恰好三个字符串字段 question、hint、criterion。'
@@ -88,57 +98,30 @@ def self_check() -> dict:
     return dict(_SELF)
 
 
-class _Rejected(Exception):
-    def __init__(self, reason: str, outcome: str = "unverified"):
-        self.reason = reason
-        self.outcome = outcome
-
-
 def _literal(text: str, part: str, field: str, limit: int, minimum: int = 1):
     if not minimum <= len(part.strip()) <= len(part) <= limit or unique_start(text, part) is None:
-        raise _Rejected(field)
-
-
-def _open_question(value: str, text: str, criterion: str, field: str):
-    if not re.fullmatch(r"[^。！!？?：:；;\n\r<>]{5,90}[？?]", value):
-        raise _Rejected(field + "_format")
-    if re.search(r"\d|答案|是否|对吗|是不是|正确|错误|因为|因此|所以|胜过|优于|更好|更差", value):
-        raise _Rejected(field + "_leak")
-    if not re.search(r"什么|哪|怎么|怎样|如何|为何|为什么|何时|何种|何处|多少|几", value):
-        raise _Rejected(field + "_format")
-    clean = re.sub(r"\W", "", value)
-    source = re.sub(r"\W", "", text)
-    if (criterion.strip() in value or source in clean
-            or any(clean[i:i + 9] in source for i in range(len(clean) - 8))):
-        raise _Rejected(field + "_leak")
+        raise Rejected(field)
 
 
 def _target(text: str, criterion: str) -> str:
     _literal(text, criterion, "criterion", 220, 4)
+    if number_only(criterion):
+        raise Rejected("criterion")
     for unit in source_units(text):
         if criterion.strip() in (unit, unit.rstrip("。.")):
             return unit
-    raise _Rejected("criterion")
+    raise Rejected("criterion")
 
 
-def _closed_book(result: dict, text: str) -> dict:
+def _closed_book(result: dict, text: str, choices: dict | None = None) -> dict:
     target = _target(text, result["criterion"])
-    for field in ("question", "hint"):
-        _open_question(result[field], text, result["criterion"], field)
-    if row_mismatch(text, target, result["question"]):
-        raise _Rejected("row_mismatch")
-    focus = Focus.from_source(text, target)
-    prompts = focus.reframe(result["question"], result["hint"])
-    if prompts is None:
-        raise _Rejected("question_leak" if focus.copies_value(result["question"]) else "hint_leak")
-    question, hint = prompts
-    if question != result["question"] or hint != result["hint"]:
-        _open_question(question, text, target, "question")
-        _open_question(hint, text, target, "hint")
+    if choices is not None and target not in choices.values():
+        raise Rejected("criterion")
     start = text.index(target)
     span = [start, start + len(target)]
     if result.get("criterion_span", span) != span:
-        raise _Rejected("criterion")
+        raise Rejected("criterion")
+    question, hint = prompts_for(result, text, target)
     return dict(result, criterion=target, criterion_span=span, question=question, hint=hint)
 
 
@@ -147,16 +130,14 @@ def for_reader(task: dict, text: str) -> dict:
         return dict(_FALLBACK)
     try:
         return _closed_book(task, text)
-    except _Rejected:
+    except Rejected:
         return dict(_FALLBACK)
 
 
 def _task(result, material, choices):
     text = material["text"]
-    task = _closed_book(result, text)
+    task = _closed_book(result, text, choices)
     target = task["criterion"]
-    if target not in choices.values():
-        raise _Rejected("criterion")
     if companion := _companion(text, task["question"], target):
         task["companion"] = companion
     return task
@@ -186,7 +167,9 @@ def comparison_material(task: dict, text: str) -> dict | None:
         return None
     try:
         target = _target(text, task["criterion"])
-    except _Rejected:
+    except Rejected:
+        return None
+    if numeric_row(target) and not TablePoint.locate(text, target, task["question"]):
         return None
     material = dict(text=text, question=task["question"], criterion=target)
     if task.get("companion") and task["companion"] == _companion(text, task["question"], target):
@@ -234,31 +217,33 @@ def _locator(sentence, claim, material):
 def _context(material, claim):
     answer = material["answer"]
     _literal(answer, claim, "claim", 80, 2)
+    if number_only(claim) or row_mismatch(material["text"], material["criterion"], claim):
+        raise Rejected("context")
     sentences = units(answer)
     match = next((unit for unit in sentences if claim in unit), None)
     if not match or re.search(r'[?？…“”‘’「」『』"]|\.\.\.|(?<!\d)[:：]|[:：](?!\d)', answer):
-        raise _Rejected("context")
+        raise Rejected("context")
     body = match.rstrip("。！!.")
     if not body or body.endswith(("，", ",", "；", ";")):
-        raise _Rejected("context")
+        raise Rejected("context")
     if claim not in (body, match) and (len(sentences) != 1 or not _locator(body, claim, material)):
-        raise _Rejected("context")
+        raise Rejected("context")
     topic = material["criterion"] + "\n" + material["question"]
     if not _shares_term(body, topic):
         if not _anchored(body, topic) or _shares_term(body, material["text"]):
-            raise _Rejected("context")
+            raise Rejected("context")
     if len(match) > 220:
-        raise _Rejected("context")
+        raise Rejected("context")
     return [0, len(answer)]
 
 
 def _feedback(result, material):
     kind = result["kind"]
     if kind == "self_check":
-        raise _Rejected("self_check")
+        raise Rejected("self_check")
     fields = {"kind", "quote"} if kind == "omission" else {"kind", "quote", "claim"}
     if result.keys() != fields:
-        raise _Rejected("shape")
+        raise Rejected("shape")
     text = material["text"]
     quote = result["quote"]
     _literal(text, quote, "quote", 220, 4)
@@ -266,16 +251,28 @@ def _feedback(result, material):
     if quote.strip() in (target, target.rstrip("。.")):
         quote = target
     elif kind != "omission" or quote != material.get("companion"):
-        raise _Rejected("target")
+        raise Rejected("target")
     span = None if kind == "omission" else _context(material, result["claim"])
+    if numeric_row(target):
+        point = TablePoint.locate(text, target, material["question"])
+        if not point or (span and point.inconsistent(material["question"], result["claim"], kind)):
+            raise Rejected("context")
     return dict(kind=kind, quote=quote, span=span)
 
 
-def comparison(note, answer):
+def comparison(note, answer, task, text):
     if not note or "span" not in note:
         return self_check()
     kind = note["kind"]
-    if kind == "omission":
+    target = task.get("criterion")
+    if not target:
+        return self_check()
+    if numeric_row(target):
+        point = TablePoint.locate(text, target, task["question"])
+        if not point or note.get("quote") != target or number_only(answer):
+            return self_check()
+        message = f"「{answer}」" + point.guidance(task["question"], answer)
+    elif kind == "omission":
         message = "对照这句原文，看看讲解里是否还缺少一个条件。"
     else:
         # Older cards can point to one sentence inside a longer reported statement.
@@ -311,27 +308,27 @@ def _content(response: dict, call: dict) -> str:
     call["reasoning_present"] = bool(message.get("reasoning_content"))
     end = choice.get("finish_reason")
     if end == "length":
-        raise _Rejected("length", "incomplete")
+        raise Rejected("length", "incomplete")
     if end == "content_filter":
-        raise _Rejected("filtered", "incomplete")
+        raise Rejected("filtered", "incomplete")
     if message.get("refusal"):
-        raise _Rejected("refusal", "incomplete")
+        raise Rejected("refusal", "incomplete")
     if end in ("tool_calls", "function_call") or message.get("tool_calls") or message.get("function_call"):
-        raise _Rejected("tool", "incomplete")
+        raise Rejected("tool", "incomplete")
     if end != "stop":
-        raise _Rejected("finish", "incomplete")
+        raise Rejected("finish", "incomplete")
     if message.get("role") != "assistant":
-        raise _Rejected("role", "incomplete")
+        raise Rejected("role", "incomplete")
     raw = message.get("content")
     if not isinstance(raw, str) or not raw.strip():
-        raise _Rejected("empty")
+        raise Rejected("empty")
     return raw.strip()
 
 
 def _unique_fields(pairs):
     parsed = dict(pairs)
     if len(parsed) != len(pairs):
-        raise _Rejected("json")
+        raise Rejected("json")
     return parsed
 
 
@@ -341,13 +338,13 @@ def _parse(connection, stage, raw):
     try:
         parsed = json.loads(raw, object_pairs_hook=_unique_fields)
     except json.JSONDecodeError:
-        raise _Rejected("json") from None
+        raise Rejected("json") from None
     if connection.key.get_secret_value() in json.dumps(parsed, ensure_ascii=False):
-        raise _Rejected("protected")
+        raise Rejected("protected")
     try:
         return _CONTRACTS[stage].validate_python(parsed)
     except ValidationError:
-        raise _Rejected("shape") from None
+        raise Rejected("shape") from None
 
 
 def generate(uid: int, stage: str, material: dict) -> tuple[dict, dict]:
@@ -363,7 +360,7 @@ def generate(uid: int, stage: str, material: dict) -> tuple[dict, dict]:
             choices = evidence(material, question=question)
             field = "criterion" if question else "quote"
             if not choices:
-                raise _Rejected(field)
+                raise Rejected(field)
             response = _completion(connection, stage, material, choices)
             usage = metrics.usage_from_obj(SimpleNamespace(**(response.get("usage") or {})))
             parsed = _parse(connection, stage, _content(response, call))
@@ -371,11 +368,11 @@ def generate(uid: int, stage: str, material: dict) -> tuple[dict, dict]:
             if ref in choices:
                 parsed[field] = choices[ref]
             elif re.fullmatch(r"E[0-9]+", ref):
-                raise _Rejected(field)
+                raise Rejected(field)
             result = _task(parsed, material, choices) if question else _feedback(parsed, material)
             reframed = question and any(parsed[k] != result[k] for k in ("question", "hint"))
             outcome, reason = "ok", "reframed" if reframed else "verified"
-    except _Rejected as exc:
+    except Rejected as exc:
         outcome, reason = exc.outcome, exc.reason
     except (ModelUnavailable, httpx.HTTPError, OSError):
         outcome, reason = "unavailable", "transport"

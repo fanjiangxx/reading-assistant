@@ -56,7 +56,7 @@ def _view(card: cards.Card, passage: Passage | None = None):
         source=source, question=task["question"], timezone=d["timezone"],
         self_check_only=task["criterion"] is None,
         draft=d["draft"], answer=d["answer"] if feedback else None,
-        feedback=practice_model.comparison(d["feedback"], d["answer"]) if feedback else None,
+        feedback=practice_model.comparison(d["feedback"], d["answer"], task, passage.text) if feedback else None,
         hint=task["hint"] if d["hinted"] and d["status"] == "answering" else None,
         assisted=d["assisted"], retry=d["retry"], disputed=d["disputed"], rating=d["rating"],
     )

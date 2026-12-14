@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from difflib import SequenceMatcher
 from unicodedata import normalize
 
@@ -31,10 +32,17 @@ def source_units(text: str) -> list[str]:
 
 @dataclass(frozen=True)
 class _Row:
-    label: str
-    width: int
+    cells: list[str]
     explicit: bool
     numbers: int
+
+    @property
+    def width(self) -> int:
+        return len(self.cells)
+
+    @property
+    def label(self) -> str:
+        return self.cells[0] if self.cells else ""
 
     @property
     def layout(self) -> tuple[int, bool, bool] | None:
@@ -46,13 +54,21 @@ class _Row:
         return not self.numbers and self.width == data.width and self.explicit == data.explicit
 
 
+_NUMBER = re.compile(r"[-+−]?\d+(?:[,，]\d{3})*(?:\.\d+)?[%％]?")
+
+
+def _numeric_key(value: str) -> tuple[Decimal, bool]:
+    value = normalize("NFKC", value).replace(",", "").replace("−", "-")
+    return Decimal(value.removesuffix("%")), value.endswith("%")
+
+
 def _row(line: str) -> _Row:
     cells = _cells(line)
     explicit = len(cells) > 1
     if not explicit:
         cells = line.split()
     numbers = sum(bool(re.fullmatch(r"[-+−]?\d[\d,.，]*[%％]?", c)) for c in cells[1:])
-    return _Row(cells[0] if cells else "", len(cells), explicit, numbers)
+    return _Row(cells, explicit, numbers)
 
 
 def row_mismatch(text: str, target: str, question: str) -> bool:
@@ -82,6 +98,135 @@ def row_mismatch(text: str, target: str, question: str) -> bool:
     while start and rows[start - 1].could_be_header_for(selected):
         start -= 1
     return sum(other in line for line in lines[start:end]) == 1
+
+
+def number_only(value: str) -> bool:
+    return any(c.isdigit() for c in value) and not any(c.isalpha() for c in value)
+
+
+def numeric_row(line: str) -> bool:
+    row = _row(line)
+    return row.numbers > 0 and row.layout is not None
+
+
+def _separator(line: str) -> bool:
+    return all(re.fullmatch(r":?-{3,}:?", c) for c in _cells(line))
+
+
+def _block(text: str, target: str) -> list[_Row]:
+    lines = [line.strip() for line in text.splitlines()]
+    if target not in lines:
+        return []
+    rows = [_row(line) for line in lines]
+    start = lines.index(target)
+    stop = start + 1
+    while start and rows[start - 1].numbers:
+        start -= 1
+    while stop < len(rows) and rows[stop].numbers:
+        stop += 1
+    head = start - 1
+    if head >= 0 and _separator(lines[head]):
+        if rows[head].width != rows[start].width:
+            return []
+        head -= 1
+    if head < 0 or not rows[head].could_be_header_for(rows[start]):
+        return []
+    if (head and rows[head - 1].width > 1) or (stop < len(rows) and rows[stop].width > 1):
+        return []
+    return [rows[head], *rows[start:stop]]
+
+
+@dataclass(frozen=True)
+class TablePoint:
+    label: str
+    subjects: tuple[str, ...]
+    values: dict[str, str]
+
+    @classmethod
+    def locate(cls, text: str, target: str, question: str):
+        block = _block(text, target)
+        if not block:
+            return None
+        header, *data = block
+        if any(r.layout != data[0].layout or r.numbers != header.width - 1 for r in data):
+            return None
+        if any(not _NUMBER.fullmatch(cell) for row in data for cell in row.cells[1:]):
+            return None
+        names = tuple(row.label for row in data)
+        for labels in (header.cells, names):
+            keys = [_compact(label) for label in labels]
+            if not all(keys) or len(set(keys)) != len(keys):
+                return None
+        selected = _row(target)
+        if len(names) > 1 and [name for name in names if name in question] != [selected.label]:
+            return None
+        return cls(selected.label, names, dict(zip(header.cells[1:], selected.cells[1:], strict=True)))
+
+    def columns(self, phrase: str) -> list[str]:
+        pattern = "|".join(re.escape(name) for name in sorted(self.values, key=len, reverse=True))
+        return list(dict.fromkeys(re.findall(pattern, phrase)))
+
+    def rewrite(self, question: str, hint: str) -> tuple[str, str] | None:
+        subjects = [s for s in self.subjects if s in question]
+        columns = self.columns(question)
+        if subjects != [self.label] or not 1 <= len(columns) <= 2:
+            return None
+        if not all(s.strip() and len(s) <= 91 for s in (question, hint)):
+            return None
+        if not all(re.fullmatch(r"[\w ，,。.%％、（()）“”‘’？?：:\-]+", s) for s in (question, hint)):
+            return None
+        labels = "和".join(f"“{name}”" for name in columns)
+        each = "各" if len(columns) == 2 else ""
+        return (f"“{self.label}”这一行，{labels}{each}是多少？",
+                "先想想列名指的是哪个对象或条件？")
+
+    def _assignments(self, explanation: str) -> dict[str, str] | None:
+        pairs = {}
+        for part in re.split(r"[，；;。\n]", explanation):
+            names = self.columns(part)
+            numbers = _NUMBER.findall(part)
+            if not names or not numbers:
+                continue
+            if len(numbers) != 1 or len(names) != 1 or names[0] in pairs:
+                return None
+            pairs[names[0]] = numbers[0]
+        return pairs
+
+    def inconsistent(self, question: str, claim: str, kind: str) -> bool:
+        columns = self.columns(question)
+        mentioned = self.columns(claim)
+        if columns and mentioned and not set(columns).intersection(mentioned):
+            return True
+        if not _NUMBER.search(claim):
+            return False
+        pairs = self._assignments(claim)
+        if not pairs:
+            return True
+        bound = pairs.keys() & set(columns)
+        differs = False
+        for key in bound:
+            expected, percent = _numeric_key(self.values[key])
+            given, as_percent = _numeric_key(pairs[key])
+            if percent != as_percent:
+                return True
+            differs |= expected != given
+        return not differs if kind == "conflict" else differs or len(bound) != len(columns)
+
+    def guidance(self, question: str, answer: str) -> str:
+        columns = self.columns(question)
+        if len(columns) == 1:
+            pairs = self._assignments(answer)
+            if pairs and columns[0] in pairs:
+                number = _numeric_key(pairs[columns[0]])
+                matches = [name for name, v in self.values.items() if _numeric_key(v) == number]
+                if len(matches) == 1 and matches[0] != columns[0]:
+                    columns.extend(matches)
+        if not 1 <= len(columns) <= 2:
+            return f"请在“{self.label}”这一行找到题目所问的列，把列名和数值配对再讲一次。"
+        facts = "，".join(f"“{name}”对应 {self.values[name]}" for name in columns)
+        step = ("再讲一次，把两个数各自描述的对象或条件说清楚，比较时说明用哪一个作参照。"
+                if len(columns) == 2 else "请连着列名再讲一次，说明这个数描述谁。如果涉及比较，拿什么作参照？")
+        return f"看“{self.label}”这一行，{facts}。{step}"
 
 
 def evidence(material: dict, *, question: bool) -> dict[str, str]:
@@ -159,3 +304,48 @@ class Focus:
         if self.copies_value(question) or self.copies_value(hint):
             return None
         return question, hint
+
+
+class Rejected(Exception):
+    def __init__(self, reason: str, outcome: str = "unverified"):
+        self.reason = reason
+        self.outcome = outcome
+
+
+def _open_question(value: str, text: str, criterion: str, field: str):
+    if not re.fullmatch(r"[^。！!？?：:；;\n\r<>]{5,90}[？?]", value):
+        raise Rejected(field + "_format")
+    if re.search(r"\d|答案|是否|对吗|是不是|正确|错误|因为|因此|所以|胜过|优于|更好|更差", value):
+        raise Rejected(field + "_leak")
+    if not re.search(r"什么|哪|怎么|怎样|如何|为何|为什么|何时|何种|何处|多少|几", value):
+        raise Rejected(field + "_format")
+    clean = re.sub(r"\W", "", value)
+    source = re.sub(r"\W", "", text)
+    if (criterion.strip() in value or source in clean
+            or any(clean[i:i + 9] in source for i in range(len(clean) - 8))):
+        raise Rejected(field + "_leak")
+
+
+def prompts_for(result: dict, text: str, target: str) -> tuple[str, str]:
+    question, hint = result["question"], result["hint"]
+    if row_mismatch(text, target, question) or row_mismatch(text, target, hint):
+        raise Rejected("row_mismatch")
+    point = TablePoint.locate(text, target, question) if numeric_row(target) else None
+    focus = Focus.from_source(text, target)
+    try:
+        _open_question(question, text, result["criterion"], "question")
+        _open_question(hint, text, result["criterion"], "hint")
+    except Rejected:
+        replacement = point.rewrite(question, hint) if point else None
+        if not replacement:
+            raise
+    else:
+        replacement = focus.reframe(question, hint)
+        if not replacement:
+            raise Rejected("question_leak" if focus.copies_value(question) else "hint_leak")
+    if replacement != (question, hint):
+        for field, value in zip(("question", "hint"), replacement, strict=True):
+            _open_question(value, text, target, field)
+            if focus.copies_value(value):
+                raise Rejected(field + "_leak")
+    return replacement
