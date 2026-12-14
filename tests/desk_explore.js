@@ -330,4 +330,9 @@ exports.check=async ctx=>{
   await until("!!document.querySelector('#auth-gate.open')");
   assert(await js("!document.querySelector('#thread').textContent && !document.querySelector('#chosen-evidence').textContent && !document.querySelector('#evidence-question').value"));
   console.log("Verified three turns, evidence, graph, selections, account isolation and widths");
+  failure=0;
+  const turn="phone-pair";
+  history.push({role:"user",content:second},{role:"assistant",content:answer,hits,
+    meta:{evidence_v1:{...record,turn_id:turn}}});
+  await require("./desk_followup").check(ctx,{open,cite,next,turn,hits,posted,located});
 };

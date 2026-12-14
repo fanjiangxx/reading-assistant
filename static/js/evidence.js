@@ -92,9 +92,12 @@ function trackEvidence() {
   if (!height || !width) return;
   const resized = width !== anchor.width || height !== anchor.height;
   const {top, bottom} = evidenceBounds(mark);
-  if (resized && anchor.visible && (!anchor.height || top < 0 || bottom > height)) {
+  const following = resized && anchor.centeredAt === evidenceBody.scrollTop &&
+    document.querySelector("#selection-summary:not([hidden])");
+  if (resized && anchor.visible && (!anchor.height || following || top < 0 || bottom > height)) {
     const offset = bottom - top >= height ? top : (top + bottom - height) / 2;
     evidenceBody.scrollTop += offset;
+    anchor.centeredAt = evidenceBody.scrollTop;
   } else if (!resized) {
     anchor.visible = top < height && bottom > 0;
   }

@@ -122,6 +122,9 @@ summary::-webkit-details-marker {display:none}
 @media(max-width:739px) {
   #assistant.proof-open .ask-block {display:none}
   #assistant.proof-open #chat-panel {flex:0 0 clamp(86px,30%,240px)}
+  #assistant.proof-open:has(#selection-summary:not([hidden])) #chat-panel {
+    flex-basis:clamp(86px,100% - 31rem,min(30%,240px))
+  }
   #assistant.proof-open #sources {border-top:1px solid var(--line)}
   #assistant.proof-open #thread {padding:10px 15px}
   #assistant.full-chat {position:fixed}

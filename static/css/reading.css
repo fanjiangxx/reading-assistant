@@ -105,6 +105,63 @@
   #relations {max-height:32%}
   #relation-status:not(:empty) {padding:1px 12px}
   #followup-form textarea {font-size:16px}
+  #sources:has(#selection-summary:not([hidden])) {
+    overflow:auto;
+    overflow-anchor:none;
+    & #sources-list {max-height:min(19%,3rem)}
+    & .hit {padding-block:2px}
+    & .source-status {margin-top:1px}
+    & #relation-status {padding-block:0}
+    & .evidence-toolbar {padding-block:1px}
+    & #evidence-body {min-height:calc(3.25lh + 16px)}
+    & #evidence-actions {
+      display:grid;
+      grid-template-columns:auto minmax(0,1fr);
+      column-gap:8px;
+      align-items:center;
+      max-height:none;
+      overflow:visible;
+    }
+    & .proof-tools,& #followup-form,& #selection-summary[aria-expanded=true] ~ #proof-hint {
+      grid-column:1 / -1;
+    }
+    & #proof-hint:empty {margin:0}
+    & #followup-form textarea {
+      field-sizing:content;
+      line-height:1.375;
+      padding:3px 7px;
+      min-height:calc(1lh + 8px);
+      max-height:calc(3lh + 8px);
+    }
+    & #chosen-evidence {gap:2px;margin-top:3px;align-content:flex-start}
+    & #chosen-evidence button {
+      max-width:100%;
+      margin-top:0;
+      min-height:28px;
+      outline-offset:-2px;
+    }
+    & #chosen-evidence button > span {display:flex;gap:3px;min-width:0;white-space:nowrap}
+    & #chosen-evidence span span {overflow:hidden;text-overflow:ellipsis}
+    & #chosen-evidence span span:first-child {flex-shrink:0;max-width:50%}
+  }
+  #selection-summary {
+    padding:6px 8px;
+    margin-top:4px;
+    color:var(--mark);
+    background:var(--mark-soft);
+    font-size:12px;
+    font-weight:600;
+    min-height:32px;
+  }
+  #selection-summary::after {
+    content:"";
+    width:6px;
+    height:6px;
+    border:solid currentColor;
+    border-width:0 1.5px 1.5px 0;
+    transform:translateY(-2px) rotate(45deg);
+  }
+  #selection-summary[aria-expanded=true]::after {transform:translateY(2px) rotate(225deg)}
 }
 @media(max-height:560px) {
   #sources {overflow:auto}

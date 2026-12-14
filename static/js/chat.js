@@ -186,20 +186,62 @@ export function bindFollowups() {
   const actions=get("evidence-actions"), question=get("evidence-question"), chosen=get("chosen-evidence");
   const hint=get("proof-hint"), followup=get("followup-form"), ask=get("ask-proof");
   const whole=get("add-paragraph"), excerpt=get("add-excerpt");
+  const narrow=window.matchMedia("(max-width: 739px)");
+  const summary=document.createElement("button");
+  summary.type="button";
+  summary.id="selection-summary";
+  summary.hidden=true;
+  summary.setAttribute("aria-controls","chosen-evidence");
+  chosen.before(summary);
   let selected="";
+  let warning="";
   function active() {
     const proof=state.proof;
     return proof?.turn && proof.sid===state.currentSessionId ? proof : null;
   }
-  function paint() {
+  function showSelections(draft,review=false) {
+    const count=draft?.selections.length || 0;
+    const compact=narrow.matches && count>1 && draft.expanded;
+    const entering=compact && summary.hidden;
+    const moveFocus=compact && !review && chosen.contains(document.activeElement);
+    summary.hidden=!compact;
+    summary.textContent=compact ? "已选 "+count+" 段" : "";
+    summary.setAttribute("aria-expanded",String(compact && review));
+    chosen.hidden=compact && !review;
+    if (moveFocus) summary.focus({preventScroll:true});
+    if (!draft) hint.textContent="";
+    else if (warning) hint.textContent=warning;
+    else if (compact) hint.textContent=review ? "" : "仅用选段与原回答";
+    else hint.textContent=count ? "仅用所选 "+count+" 段与原回答" : "选取高亮文字，或直接追问原回答";
+    if (entering) revealCurrentSource();
+  }
+  function revealCurrentSource() {
+    if (summary.hidden) return;
+    const item=sourcesList.querySelector(".hit.active");
+    if (!item) return;
+    const row=item.getBoundingClientRect(), list=sourcesList.getBoundingClientRect();
+    if (row.top<list.top || row.bottom>list.bottom) sourcesList.scrollTop+=row.top-list.top;
+  }
+  function updateSummary(review) {
+    const proof=active();
+    showSelections(proof && followDraft(proof),review);
+  }
+  summary.onclick=()=>updateSummary(chosen.hidden);
+  narrow.addEventListener("change",()=>updateSummary(false));
+  function warn(message) {
+    warning=message;
+    hint.textContent=message;
+  }
+  function paint(review=false) {
     const proof=active();
     actions.hidden=!proof;
-    question.value="";
+    warning="";
+    const draft=proof && followDraft(proof);
+    const text=draft?.text || "";
+    if (question.value!==text) question.value=text;
     chosen.replaceChildren();
-    hint.textContent="";
+    showSelections(draft,review);
     if (!proof) return;
-    const draft=followDraft(proof);
-    question.value=draft.text;
     followup.hidden=!draft.expanded;
     ask.setAttribute("aria-expanded",String(draft.expanded));
     ask.textContent=draft.expanded?"收起":"追问";
@@ -207,24 +249,32 @@ export function bindFollowups() {
       const source=proof.sources.find(s=>s.info?.id===selection.source_id);
       const remove=document.createElement("button");
       remove.type="button";
-      const name=source ? shortBookName(source.info.title || source.hit.doc_id)+" · 第 "+source.hit.page+" 页" : "来源未载入";
-      remove.textContent=name+" · "+selection.quote.slice(0,12)+(selection.quote.length>12?"…":"")+" ×";
+      const name=document.createElement("span");
+      name.textContent=source ? shortBookName(source.info.title || source.hit.doc_id) : "来源未载入";
+      const page=source ? " · 第 "+source.hit.page+" 页" : "";
+      const preview=document.createElement("span");
+      preview.textContent=selection.quote.slice(0,12)+(selection.quote.length>12?"…":"");
+      const label=document.createElement("span");
+      label.append(name,page+" · ",preview);
+      remove.append(label," ×");
+      remove.setAttribute("aria-label","移除选段 · "+label.textContent);
       remove.title="移除选段 · "+selection.quote;
       remove.onclick=()=>{
+        const index=draft.selections.indexOf(selection);
         draft.selections=draft.selections.filter(item=>item!==selection);
-        paint();
+        paint(true);
+        const next=chosen.children[index] || chosen.children[index-1];
+        (next || ask).focus();
       };
       chosen.append(remove);
     }
-    hint.textContent=draft.selections.length
-      ? "仅用所选 "+draft.selections.length+" 段与原回答"
-      : "选取高亮文字，或直接追问原回答";
     whole.disabled=!proof.current?.located;
     excerpt.disabled=whole.disabled || !selected;
   }
-  function resetSelection() {
+  function resetSelection(event) {
     selected="";
     paint();
+    if (event.type==="proof-located" && active()?.current) revealCurrentSource();
   }
   for (const event of ["proof-change","proof-clear","proof-located"]) document.addEventListener(event,resetSelection);
   document.addEventListener("selectionchange",()=>{
@@ -240,17 +290,17 @@ export function bindFollowups() {
     if (!source?.located) return;
     const info=source.info, quote=all ? info.text : selected;
     if (!uniqueQuote(info.text,quote)) {
-      hint.textContent="这段文字无法唯一定位，请加整段。";
+      warn("这段文字无法唯一定位，请加整段。");
       return;
     }
     const draft=followDraft(proof);
     if (draft.selections.some(s=>s.source_id===info.id && s.quote===quote)) {
-      hint.textContent="这段文字已经添加。";
+      warn("这段文字已经添加。");
       return;
     }
     const size=draft.selections.reduce((n,s)=>n+Array.from(s.quote).length,Array.from(quote).length);
     if (draft.selections.length>=12 || size>24000) {
-      hint.textContent="最多选择 12 段，共 24000 字。";
+      warn("最多选择 12 段，共 24000 字。");
       return;
     }
     draft.selections.push({source_id:info.id,quote});
@@ -276,17 +326,17 @@ export function bindFollowups() {
     const proof=active();
     if (!proof) return;
     if (!question.value.trim()) {
-      hint.textContent="请先写下追问。";
+      warn("请先写下追问。");
       question.focus();
       return;
     }
     if (Array.from(question.value).length>4000) {
-      hint.textContent="请将问题缩短至 4000 字以内。";
+      warn("请将问题缩短至 4000 字以内。");
       return;
     }
     const selections=followDraft(proof).selections.slice();
     if (!selections.length && !proof.sources.some(s=>s.info?.provided===true)) {
-      hint.textContent="原答没有已记录的可用材料，请先选择原文。";
+      warn("原答没有已记录的可用材料，请先选择原文。");
       return;
     }
     form.dispatchEvent(new CustomEvent("submit",{cancelable:true,detail:{proof,question:question.value.trim(),selections}}));
