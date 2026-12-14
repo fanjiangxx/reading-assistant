@@ -8,14 +8,13 @@ import shutil
 import threading
 from pathlib import Path
 
-from dotenv import load_dotenv
+from project_env import startup_environment
 
 _ROOT = Path(__file__).resolve().parent
-load_dotenv(_ROOT / ".env", override=True)
-
-from langchain_chroma import Chroma
-from langchain_core.documents import Document
-from langchain_huggingface import HuggingFaceEmbeddings
+with startup_environment(__name__, override=True):
+    from langchain_chroma import Chroma
+    from langchain_core.documents import Document
+    from langchain_huggingface import HuggingFaceEmbeddings
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +143,7 @@ def ensure_indexed(chunks: list[dict], rebuild: bool | None = None) -> None:
 
     旧实现只在“库空”时写入，之后新增的书永远不会进向量库：
     BM25 能搜到，dense 搜不到，RRF 把问题掩盖成“偶尔答不好”。
-    T4 的 vector-only 评测就是被这个缺口带偏的（精力管理/面试金典整本缺失）。
+    T4 的 vector-only 评测就是被这个缺口带偏的（有整本书缺失）。
     """
     if not chunks:
         return
@@ -173,10 +172,16 @@ def ensure_indexed(chunks: list[dict], rebuild: bool | None = None) -> None:
         logger.info("向量库自愈：补 %d 条，删 %d 条", len(missing), len(stale))
 
 
-def search(query: str, k: int = 5, doc_id: str | None = None) -> list[dict]:
+def search(
+    query: str,
+    k: int = 5,
+    doc_id: str | None = None,
+    doc_ids: list[str] | None = None,
+) -> list[dict]:
     """返回带 distance 的命中。Chroma 距离越小越相似。
 
-    doc_id 非空时只在该文档的切块里搜（metadata 过滤）。
+    doc_id / doc_ids 非空时只在这些文档的切块里搜（metadata 过滤）。
+    多本用 `$in`，用于"本书 + @ 进来的书"这种显式扩范围。
     FINRAG_MAX_DISTANCE：超过该距离的命中丢弃（本项目约定）。
     本库实测：相关问句 top 距离常在约 4～9；明显乱问可到 15+。
     默认 12：挡住明显不相关，不挡同域跨公司题（拒答仍靠题型与提示词）。
@@ -184,7 +189,10 @@ def search(query: str, k: int = 5, doc_id: str | None = None) -> list[dict]:
     raw = (os.environ.get("FINRAG_MAX_DISTANCE") or "12").strip()
     max_distance = float(raw)
     kwargs: dict = {"k": k}
-    if doc_id:
+    scopes = [d for d in (doc_ids or []) if d]
+    if scopes:
+        kwargs["filter"] = {"doc_id": {"$in": scopes}} if len(scopes) > 1 else {"doc_id": scopes[0]}
+    elif doc_id:
         kwargs["filter"] = {"doc_id": doc_id}
     pairs = _get_store().similarity_search_with_score(query, **kwargs)
     hits = []

@@ -35,7 +35,7 @@ def mode() -> str:
     return (os.getenv("FINRAG_REDIS", "auto") or "auto").strip().lower()
 
 
-def _url() -> str:
+def url() -> str:
     """REDIS_URL 优先；否则本机 6380（compose 映射端口，避开本机 6379）。"""
     raw = (os.getenv("REDIS_URL") or "").strip()
     if raw:
@@ -43,11 +43,6 @@ def _url() -> str:
     host = (os.getenv("REDIS_HOST") or "127.0.0.1").strip() or "127.0.0.1"
     port = (os.getenv("REDIS_PORT") or "6380").strip() or "6380"
     return f"redis://{host}:{port}/0"
-
-
-def url() -> str:
-    """给 rate_limit 复用同一个地址。"""
-    return _url()
 
 
 def library_ttl() -> int:
@@ -60,7 +55,7 @@ def library_ttl() -> int:
 
 def safe_url() -> str:
     """日志/接口里不暴露密码。"""
-    return re.sub(r"://[^/@]+@", "://***@", _url())
+    return re.sub(r"://[^/@]+@", "://***@", url())
 
 
 def client():
@@ -78,7 +73,7 @@ def client():
         import redis  # 延迟导入：没装也能跑降级路径
 
         conn = redis.Redis.from_url(
-            _url(),
+            url(),
             decode_responses=True,
             socket_connect_timeout=1,
             socket_timeout=1,
@@ -160,7 +155,7 @@ def stats(names: tuple[str, ...]) -> dict:
         return {}
     try:
         values = conn.mget([f"finrag:stat:{n}" for n in names])
-        return {n: int(v or 0) for n, v in zip(names, values)}
+        return {n: int(v or 0) for n, v in zip(names, values, strict=False)}
     except Exception:  # noqa: BLE001
         logger.exception("Redis 统计读取失败")
         return {}

@@ -69,7 +69,7 @@ def rerank_hits(
 
     model = _get_model()
     scores = model.predict(pairs)
-    scored = list(zip(hits, scores))
+    scored = list(zip(hits, scores, strict=False))
     scored.sort(key=lambda x: float(x[1]), reverse=True)
     out: list[dict] = []
     for hit, score in scored[: max(1, top_n)]:

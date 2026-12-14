@@ -7,6 +7,7 @@ P5 quiz_or_feynman 为图上教学节点（对照书内要点出题/批改），
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import threading
@@ -15,27 +16,27 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
 
-try:  # 官方限流中间件（langchain>=1.3）。缺失时降级为"不设上限但记日志"。
-    from langchain.agents.middleware import (
-        ModelCallLimitMiddleware,
-        ToolCallLimitMiddleware,
-    )
-except Exception:  # noqa: BLE001
-    ModelCallLimitMiddleware = None  # type: ignore[assignment]
-    ToolCallLimitMiddleware = None  # type: ignore[assignment]
+import metrics
+from answer_contract import REFUSAL_SENTENCE
+from bm25_store import ensure_bm25
+from book_view import book_locate, book_text
+from model_transport import RequestModel, project_http
+from notes_store import list_notes as list_saved_notes
+from notes_store import save_note as persist_note
+from retrieve import retrieve
+from store import load_chunks
+from tutor_budget import CallLog, TutorBudget
+from vector_store import ensure_indexed
 
-
-logger = __import__("logging").getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 def _step_limits() -> tuple[int, int]:
-    """一轮问答的预算：模型调用次数、工具调用次数。
-
-    依据实测分布：20 题工具调用 p50=14、p75=16、max=36；跑飞的一次是 144 步。
-    默认 12 轮 / 32 次工具（= 常模 2 倍），既能拦住跑飞，又不误杀 36 这种长尾。
-    环境变量 FINRAG_TUTOR_MAX_ROUNDS 可覆盖轮数；<=0 或非数字时用默认并告警。
-    """
+    """按环境配置返回每轮的模型与工具调用上限。"""
     raw = (os.getenv("FINRAG_TUTOR_MAX_ROUNDS") or "").strip()
     rounds = 12
     if raw:
@@ -48,36 +49,14 @@ def _step_limits() -> tuple[int, int]:
         except ValueError:
             logger.warning("FINRAG_TUTOR_MAX_ROUNDS=%s 不是数字，用默认 12", raw)
     return rounds, max(rounds * 2, 32)
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
-
-from bm25_store import ensure_bm25
-import metrics
-from book_view import book_locate, book_text
-from notes_store import list_notes as list_saved_notes
-from notes_store import save_note as persist_note
-from retrieve import retrieve
-from store import load_chunks
-from vector_store import ensure_indexed
-
 # Chroma PersistentClient 不宜在工具线程里并发二次初始化
 _RETRIEVE_LOCK = threading.Lock()
 
-def _expand_query(query: str) -> str:
-    """保留入口：现在不做任何"某本书专属"的同义词扩展。
-
-    之前这里有一张手写的口语→书内用语映射表，对手上那本书有效，换一本书就变成噪声，
-    还会把别的书的词带进检索。通用做法是让模型从命中段落里取书内术语再搜一次（见 _SYSTEM 第 1 条）。
-    """
-    return (query or "").strip()
-
-
-_SYSTEM = """你是读书助手里的 Tutor。只能依据工具返回的原文作答，禁止臆造书中没有的内容。
+_SYSTEM = f"""你是读书助手里的 Tutor。只能依据工具返回的原文作答，禁止臆造书中没有的内容。
 
 书名与范围：
 - 书名只能来自用户输入或检索到的原文；**不要根据检索结果猜测这是哪本书**，不要提及与本轮无关的书。
-- 检索无结果时，先用一句话明确拒答，照写「无法从书中确认这个问题，这本书里没有找到相关内容」，再列出你搜过的词；不要只写"没找到"或"查不到"。
+- 检索无结果时，先用一句话明确拒答，照写「{REFUSAL_SENTENCE}，这本书里没有找到相关内容」，再列出你搜过的词；不要只写"没找到"或"查不到"。
 
 工作方式：
 1. 先按用户原词用 search_book 检索；若命中不理想，再从命中段落的措辞里取「书内术语」改写后再搜一次（不要凭空换词）。
@@ -115,9 +94,23 @@ class TutorRun:
     hits: list[dict] = field(default_factory=list)
     steps: list[dict] = field(default_factory=list)
     notes_saved: list[dict] = field(default_factory=list)
+    calls: CallLog | None = None
+    finish_reason: str | None = None
 
 
-def _llm() -> ChatOpenAI:
+def _llm(connection: RequestModel | None = None) -> ChatOpenAI:
+    if connection:
+        return ChatOpenAI(
+            model=connection.name,
+            api_key=connection.client.api_key,
+            base_url=str(connection.client.base_url),
+            client=connection.client.chat.completions,
+            root_client=connection.client,
+            use_responses_api=False,
+            stream_usage=False,
+            cache=False,
+            max_retries=0,
+        )
     api_key = os.environ.get("DEEPSEEK_API_KEY")
     base_url = os.environ.get("DEEPSEEK_BASE_URL")
     model = (
@@ -137,6 +130,7 @@ def _llm() -> ChatOpenAI:
         api_key=api_key,
         base_url=base_url,
         temperature=0.2,
+        http_client=project_http(),
     )
 
 
@@ -177,6 +171,11 @@ def _remember_hits(bucket: list[dict], hits: list[dict]) -> None:
             )
 
 
+def _passage_hit(chunks: list[dict], chunk_id: str, scopes: list[str]) -> dict | None:
+    return next((hit for hit in chunks
+                 if hit.get("id") == chunk_id and (not scopes or hit.get("doc_id") in scopes)), None)
+
+
 def _make_tools(
     doc_id: str | None,
     bucket: list[dict],
@@ -189,7 +188,7 @@ def _make_tools(
     @tool
     def search_book(query: str) -> str:
         """在检索范围内搜索原文段落。优先用于回答事实题。"""
-        q = _expand_query(query)
+        q = (query or "").strip()
         if not q:
             return "query 不能为空。"
         with _RETRIEVE_LOCK:
@@ -203,16 +202,16 @@ def _make_tools(
         cid = (chunk_id or "").strip()
         if not cid:
             return "chunk_id 不能为空。"
-        chunks = load_chunks()
-        hit = next((c for c in chunks if c.get("id") == cid), None)
+        hit = _passage_hit(load_chunks(), cid, scopes)
         if hit is None:
             return f"未找到切块 {cid}。"
         name = str(hit.get("doc_id") or "")
         try:
             loc = book_locate(name, cid)
             full = book_text(name)["text"]
-        except Exception as exc:
-            return f"打开失败：{exc}"
+        except Exception:
+            logger.exception("打开段落失败")
+            return "暂时无法打开这段正文。"
         start = max(0, int(loc["start"]) - 280)
         end = min(len(full), int(loc["end"]) + 280)
         window = full[start:end]
@@ -231,22 +230,14 @@ def _make_tools(
             f"—— 全书窗口 ——\n{window}"
         )
 
-    @tool
-    def save_note(title: str, body: str) -> str:
+    @tool(response_format="content_and_artifact")
+    def save_note(title: str, body: str) -> tuple[str, dict]:
         """把学习要点存成 Markdown 笔记（长期沉淀）。用户要求记下来时调用。"""
-        try:
-            note = persist_note(
-                title,
-                body,
-                doc_id=scope,
-                source="tutor",
-            )
-        except ValueError as exc:
-            return f"保存失败：{exc}"
+        note = persist_note(title, body, doc_id=scope, source="tutor")
+        if not note.get("id"):
+            raise ValueError("笔记未保存。")
         saved.append(note)
-        return (
-            f"已保存笔记 id={note['id']} path={note['path']} title={note['title']}"
-        )
+        return f"已保存笔记 id={note['id']} title={note['title']}", note
 
     @tool
     def list_notes() -> str:
@@ -274,7 +265,7 @@ def _make_tools(
         kind = (mode or "feynman").strip().lower()
         if kind not in ("feynman", "quiz"):
             kind = "feynman"
-        q = _expand_query(theme)
+        q = (theme or "").strip()
         with _RETRIEVE_LOCK:
             hits = retrieve(q, k=6, doc_ids=scopes or None)
         _remember_hits(bucket, hits)
@@ -300,21 +291,18 @@ def _make_tools(
 
 
 def _message_text(content: Any) -> str:
-    if content is None:
-        return ""
     if isinstance(content, str):
         return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict) and block.get("type") == "text":
-                parts.append(str(block.get("text") or ""))
-            elif hasattr(block, "get"):
-                parts.append(str(block.get("text") or ""))
-        return "".join(parts)
-    return str(content)
+    if not isinstance(content, list):
+        return ""
+    parts = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") == "text":
+            if isinstance(text := block.get("text"), str):
+                parts.append(text)
+    return "".join(parts)
 
 
 def _normalize_teach_mode(mode: str | None) -> Literal["feynman", "quiz"] | None:
@@ -373,6 +361,7 @@ def stream_tutor(
     history: list[dict] | None = None,
     mode: str | None = None,
     doc_ids: list[str] | None = None,
+    connection: RequestModel | None = None,
 ) -> Iterator[dict]:
     """流式跑一轮 Tutor：工具步骤、来源、答案 token 边跑边出。
 
@@ -386,40 +375,26 @@ def stream_tutor(
     """
     text = (problem or "").strip()
     if not text:
-        yield {
-            "type": "end",
-            "answer": "请先写一个问题。",
-            "hits": [],
-            "notes_saved": [],
-        }
+        yield {"type": "end", "answer": "请先写一个问题。",
+               "hits": [], "notes_saved": [], "calls": CallLog()}
         return
 
     teach = _normalize_teach_mode(mode)
     system_prompt = _SYSTEM + (_TEACH_SUFFIX.get(teach) or "")
 
     bucket: list[dict] = []
-    steps: list[dict] = []
     saved: list[dict] = []
+    budget = TutorBudget(text, *_step_limits())
     tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids)
     # 主线程先把索引暖起来，避免首个 tool 在线程池里撞 Chroma 初始化。
     chunks = load_chunks()
     ensure_indexed(chunks)
     ensure_bm25(chunks)
-    max_rounds, max_tools = _step_limits()
-    middleware = []
-    if ModelCallLimitMiddleware is not None:
-        middleware.append(ModelCallLimitMiddleware(run_limit=max_rounds))
-    if ToolCallLimitMiddleware is not None:
-        middleware.append(
-            ToolCallLimitMiddleware(run_limit=max_tools, exit_behavior="continue")
-        )
-    else:
-        logger.warning("未安装限流中间件，Tutor 本轮无步数上限")
     graph = create_agent(
-        _llm(),
-        tools,
+        _llm(connection) if connection else _llm(),
+        budget.bind_tools(tools),
         system_prompt=system_prompt,
-        middleware=middleware or None,
+        middleware=budget.middleware(),
     )
 
     messages: list[Any] = []
@@ -441,26 +416,20 @@ def stream_tutor(
             "doc_id": (doc_id or "").strip(),
             "mode": teach or "",
         },
-        # 记 token 用量：Tutor 不经过 gateway.chat，用回调记账
-        "callbacks": metrics.usage_callback(),
+        "callbacks": [budget.inputs, *metrics.usage_callback(custom=connection is not None)],
     }
 
     answer_parts: list[str] = []
     final_text = ""
-    sources_sent = False
+    sent_hits: list[dict] | None = None
     # messages：token；updates：模型/tool 节点的完整消息（工具调用和执行结果）
-    for item in graph.stream(
-        {"messages": messages},
-        config,
-        stream_mode=["messages", "updates"],
-        version="v2",
-    ):
+    for item in budget.events(graph, messages, config):
         kind = item.get("type")
         if kind == "updates":
             data = item.get("data") or {}
             if not isinstance(data, dict):
                 continue
-            for node, value in data.items():
+            for _node, value in data.items():
                 if not isinstance(value, dict):
                     continue
                 for msg in value.get("messages") or []:
@@ -478,14 +447,15 @@ def stream_tutor(
                                         tc.get("name") or "", args
                                     ),
                                 }
-                                steps.append(step)
                                 yield step
                         else:
                             txt = _message_text(msg.content).strip()
                             if txt:
                                 final_text = txt
-                    elif isinstance(msg, ToolMessage):
+                    elif isinstance(msg, ToolMessage) and msg.status == "success":
                         name = getattr(msg, "name", None) or "tool"
+                        if name == "save_note" and msg.artifact not in saved:
+                            continue
                         label = _tool_result_label(name, msg.content)
                         step = {
                             "type": "step",
@@ -494,26 +464,23 @@ def stream_tutor(
                             "preview": label,
                             "label": label,
                         }
-                        steps.append(step)
                         yield step
         elif kind == "messages":
             token, meta = item.get("data")
             if (meta or {}).get("langgraph_node") != "model":
                 continue
-            if getattr(token, "tool_call_chunks", None):
-                continue
             content = _message_text(getattr(token, "content", ""))
             if not content:
                 continue
-            if not sources_sent:
-                sources_sent = True
-                yield {"type": "sources", "hits": list(bucket)}
+            if sent_hits != bucket:
+                sent_hits = list(bucket)
+                yield {"type": "sources", "hits": sent_hits}
             answer_parts.append(content)
             yield {"type": "token", "text": content}
 
     streamed = "".join(answer_parts).strip()
     final = final_text.strip() or streamed or "Tutor 没有产出可用回答。请换个问法再试。"
-    if not sources_sent:
+    if sent_hits != bucket:
         yield {"type": "sources", "hits": list(bucket)}
     if streamed and final != streamed:
         # 模型若仍吐了过程话，用最终那一轮纯文本纠正，避免答案被污染。
@@ -525,6 +492,8 @@ def stream_tutor(
         "answer": final,
         "hits": bucket,
         "notes_saved": saved,
+        "calls": budget.calls,
+        "finish_reason": budget.finish_reason,
     }
 
 
@@ -539,6 +508,8 @@ def run_tutor(
     answer = ""
     hits: list[dict] = []
     notes: list[dict] = []
+    calls = None
+    finish_reason = None
     steps: list[dict] = []
     for ev in stream_tutor(
         problem, doc_id=doc_id, history=history, mode=mode
@@ -555,4 +526,8 @@ def run_tutor(
             answer = ev.get("answer") or ""
             hits = ev.get("hits") or []
             notes = ev.get("notes_saved") or []
-    return TutorRun(answer=answer, hits=hits, steps=steps, notes_saved=notes)
+            calls = ev.get("calls")
+            finish_reason = ev.get("finish_reason")
+    return TutorRun(
+        answer=answer, hits=hits, steps=steps, notes_saved=notes, calls=calls, finish_reason=finish_reason
+    )

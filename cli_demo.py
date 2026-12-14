@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import logging
 import sys
-from pathlib import Path
 
-from dotenv import load_dotenv
+from project_env import ProjectEnvError, config_errors, startup_environment
 
-from pipeline import REFUSE_NO_HIT, ask
+with startup_environment(__name__, override=True):
+    from pipeline import REFUSE_NO_HIT, ask
 
-load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
 logger = logging.getLogger(__name__)
 
 
@@ -60,6 +59,8 @@ def main() -> None:
         run_cli()
     except KeyboardInterrupt:
         print("\n已取消。", file=sys.stderr)
+    except ProjectEnvError:
+        raise
     except Exception:
         logger.exception("CLI 演示失败")
         print("出错了，详见上方日志。", file=sys.stderr)
@@ -71,4 +72,5 @@ if __name__ == "__main__":
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    main()
+    with config_errors(__name__):
+        main()

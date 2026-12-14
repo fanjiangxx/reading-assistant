@@ -10,15 +10,17 @@ from pathlib import Path
 
 import pymupdf
 from ebooklib import epub
-from epub_order import ordered_documents
 
+from epub_order import ordered_documents
 from ingest_pdf import (
     _DATA_DIR,
     _TEXT_SUFFIXES,
     _html_to_text,
+    chunk_settings,
     docx_sections,
     list_data_files,
     pptx_sections,
+    split_spans,
 )
 from pdf_preview import preview_pdf
 from store import load_chunks
@@ -38,24 +40,19 @@ def resolve_book_path(doc_id: str, data_dir: Path | None = None) -> Path | None:
     return None
 
 
-def _split_spans(text: str, size: int = 600, overlap: int = 80) -> list[tuple[int, int, str]]:
-    """与 ingest_pdf.split_text 同合同，额外返回段在原文中的 [start, end)。"""
-    spans: list[tuple[int, int, str]] = []
-    start = 0
-    total = len(text)
-    while start < total:
-        end = start + size
-        if end > total:
-            end = total
-        piece = text[start:end]
-        if piece.strip():
-            spans.append((start, end, piece))
-        if end >= total:
-            break
-        start = end - overlap
-        if start < 0:
-            start = 0
-    return spans
+def _split_spans(text: str, mode: str, size: int, overlap: int) -> list[tuple[int, int, str]]:
+    if mode == "recursive":
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=size, chunk_overlap=overlap, add_start_index=True
+        )
+        return [
+            (doc.metadata["start_index"], doc.metadata["start_index"] + len(doc.page_content), doc.page_content)
+            for doc in splitter.create_documents([text])
+            if doc.metadata["start_index"] >= 0
+        ]
+    return split_spans(text, size, overlap)
 
 
 def _epub_unit_texts(path: Path) -> list[tuple[int, str]]:
@@ -109,14 +106,6 @@ def _text_unit_texts(path: Path) -> list[tuple[int, str]]:
     return [(1, path.read_text(encoding="utf-8-sig"))]
 
 
-def _docx_unit_texts(path: Path) -> list[tuple[int, str]]:
-    return docx_sections(path)
-
-
-def _pptx_unit_texts(path: Path) -> list[tuple[int, str]]:
-    return pptx_sections(path)
-
-
 def _load_units(doc_id: str) -> list[tuple[int, str]]:
     path = resolve_book_path(doc_id)
     if path is None:
@@ -131,9 +120,9 @@ def _load_units(doc_id: str) -> list[tuple[int, str]]:
         if preview is not None:
             units = _pdf_unit_texts(preview, captions=False)
         elif suffix == ".docx":
-            units = _docx_unit_texts(path)
+            units = docx_sections(path)
         else:
-            units = _pptx_unit_texts(path)
+            units = pptx_sections(path)
     elif suffix in _TEXT_SUFFIXES:
         units = _text_unit_texts(path)
     else:
@@ -151,12 +140,13 @@ def build_book_stream(doc_id: str) -> dict:
     loc_by_id: dict[str, dict] = {}
     n = 0
     base = 0
+    mode, size, overlap = chunk_settings()
     for page, unit_text in units:
         if parts:
             parts.append(_SECTION_SEP)
             base += len(_SECTION_SEP)
         parts.append(unit_text)
-        for local_start, local_end, piece in _split_spans(unit_text):
+        for local_start, local_end, piece in _split_spans(unit_text, mode, size, overlap):
             n += 1
             cid = f"{name}_{n:03d}"
             loc_by_id[cid] = {

@@ -1,7 +1,7 @@
 """会话写入：单条 INSERT、并发冲突不再静默降级、错误语义。"""
 
-import pytest
 import pymysql
+import pytest
 
 import session_store as ss
 

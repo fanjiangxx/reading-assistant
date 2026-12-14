@@ -8,16 +8,22 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from contextlib import closing
+from typing import TYPE_CHECKING
 
+from answer_contract import REFUSAL_SENTENCE
 from cite_check import apply_cite_guard
 from expand_hits import expand_hits_prev_page, expand_hits_same_page
 from generate import generate
 from query_rewrite import rewrite_for_retrieve
 from retrieve import near_miss_hits, retrieve
-from table_calc import is_cost_table_question, cost_table_answer
+from table_calc import cost_table_answer, is_cost_table_question
+
+if TYPE_CHECKING:
+    from model_transport import RequestModel
 
 # 检索无命中（或全被距离门槛丢掉）时的统一拒答文案；网页/CLI/评测同源。
-REFUSE_NO_HIT = "知识库中没有足够证据，拒绝回答。"
+REFUSE_NO_HIT = REFUSAL_SENTENCE
 
 logger = logging.getLogger(__name__)
 
@@ -27,13 +33,13 @@ def _try_table_answer(
 ) -> tuple[list[dict], str] | None:
     """成本表硬路由：只在范围匹配且真能抽到数时接管；任何失败都回退正常检索。
 
-    之前是「问句里有折旧/能源 + 金额」就直接读美的年报，既不看 doc_id，
+    之前是「问句里有折旧/能源 + 金额」就直接读某一份固定年报，既不看 doc_id，
     抽表失败还会把整轮请求打成 500。现在失败只是更慢的正常检索。
     """
     try:
         if not is_cost_table_question(problem, doc_id=doc_id):
             return None
-        return cost_table_answer(problem)
+        return cost_table_answer(problem, doc_id)
     except Exception:  # noqa: BLE001
         logger.warning("成本表路由失败，回退检索：%s", problem, exc_info=True)
         return None
@@ -67,19 +73,21 @@ def _iter_pieces(
     problem: str,
     history: list[dict] | None = None,
     passage: str | None = None,
+    connection: RequestModel | None = None,
 ) -> Iterator[tuple[str, str]]:
     """从已取到的 hits 流式吐出 (think_piece, answer_piece)；保证与 generate 同源。"""
-    response = generate(hits, problem, history=history, passage=passage)
-    for chunk in response:
-        if not chunk.choices:
-            continue
-        delta = chunk.choices[0].delta
-        think_piece = delta.reasoning_content
-        answer_piece = delta.content
-        if think_piece:
-            yield think_piece, ""
-        if answer_piece:
-            yield "", answer_piece
+    from gateway import delta_text
+
+    response = generate(hits, problem, history=history, passage=passage, connection=connection)
+    with closing(response):
+        for chunk in response:
+            if not chunk.choices:
+                continue
+            think_piece, answer_piece = delta_text(chunk.choices[0].delta)
+            if think_piece:
+                yield think_piece, ""
+            if answer_piece:
+                yield "", answer_piece
 
 
 def _stream_fixed_answer(answer: str) -> Iterator[tuple[bool, str, str]]:
@@ -92,17 +100,17 @@ def _stream(
     problem: str,
     history: list[dict] | None = None,
     passage: str | None = None,
+    connection: RequestModel | None = None,
 ) -> Iterator[tuple[bool, str, str]]:
     if not hits:
         yield False, "", ""
         return
-    for think_piece, answer_piece in _iter_pieces(
-        hits, problem, history=history, passage=passage
-    ):
-        if think_piece:
-            yield True, think_piece, ""
-        if answer_piece:
-            yield True, "", answer_piece
+    pieces = _iter_pieces(
+        hits, problem, history=history, passage=passage, connection=connection
+    )
+    with closing(pieces):
+        for think_piece, answer_piece in pieces:
+            yield True, think_piece, answer_piece
 
 
 def run_once(
@@ -165,12 +173,15 @@ def begin_ask(
     history: list[dict] | None = None,
     doc_id: str | None = None,
     passage: str | None = None,
+    doc_ids: list[str] | None = None,
+    connection: RequestModel | None = None,
 ) -> tuple[list[dict], Iterator[tuple[bool, str, str]], dict]:
     """返回命中、同一轮的流、检索元信息。网页要用命中画原文，不要再取第二次。
 
     成本构成表题：hits 来自表格证据句，stream 直接吐抽表/计算回答。
     其它问题：Query Rewrite（或回退）后 retrieve 一次，再 generate 流式。
-    第三项 meta：retrieve_query / rewrite_method。
+    doc_ids 非空表示"范围 = 这几本"（本书 + @ 进来的书），优先于 doc_id。
+    第三项 meta：retrieve_query / rewrite_method / near_miss。
     """
     table = _try_table_answer(problem, doc_id)
     if table is not None:
@@ -179,17 +190,21 @@ def begin_ask(
         return hits, _stream_fixed_answer(answer), meta
 
     retrieve_query, method = rewrite_for_retrieve(
-        problem, history=history, passage=passage
+        problem, history=history, passage=passage, connection=connection
     )
     meta = {"retrieve_query": retrieve_query, "rewrite_method": method}
     hits = expand_hits_prev_page(
-        expand_hits_same_page(retrieve(retrieve_query, doc_id=doc_id)),
+        expand_hits_same_page(
+            retrieve(retrieve_query, doc_id=doc_id, doc_ids=doc_ids)
+        ),
         retrieve_query,
     )
     if not hits:
-        # 拒答时附带"书里最接近的段落"，让用户有个换词/换书的抓手。
-        meta["near_miss"] = near_miss_hits(retrieve_query, doc_id=doc_id)
-    return hits, _stream(hits, problem, history=history, passage=passage), meta
+        # 拒答时附带"范围里最接近的段落"，让用户有个换词/换书的抓手。
+        meta["near_miss"] = near_miss_hits(
+            retrieve_query, doc_id=doc_id, doc_ids=doc_ids
+        )
+    return hits, _stream(hits, problem, history=history, passage=passage, connection=connection), meta
 
 
 def ask(
@@ -197,12 +212,13 @@ def ask(
     history: list[dict] | None = None,
     doc_id: str | None = None,
     passage: str | None = None,
+    doc_ids: list[str] | None = None,
 ) -> Iterator[tuple[bool, str, str]]:
     """流式问答。每一圈是 (hit_ok, think_piece, answer_piece)。
 
     hit_ok 为假时只交出一圈空片段，调用方应拒答且不再调模型。
     """
     _hits, stream, _meta = begin_ask(
-        problem, history=history, doc_id=doc_id, passage=passage
+        problem, history=history, doc_id=doc_id, passage=passage, doc_ids=doc_ids
     )
     yield from stream

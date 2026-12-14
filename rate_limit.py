@@ -55,7 +55,7 @@ def _get_limiter():
         if time.monotonic() < _failed_until:
             return None
         try:
-            from limits import strategies, storage
+            from limits import storage, strategies
 
             store = storage.RedisStorage(cache.url())
             _limiter = strategies.MovingWindowRateLimiter(store)

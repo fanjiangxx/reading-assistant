@@ -235,7 +235,7 @@ def snapshot() -> dict:
     }
 
 
-def usage_callback() -> list:
+def usage_callback(*, custom: bool = False) -> list:
     """返回可直接放进 LangChain `config["callbacks"]` 的回调列表。
 
     Tutor 走 `create_agent` + `graph.stream`，不经过 `gateway.chat`；
@@ -260,7 +260,7 @@ def usage_callback() -> list:
                 return
             elapsed_ms = (time.perf_counter() - begin) * 1000 if begin else 0.0
             record_llm_call(
-                model=model or (os.environ.get("FINRAG_MODEL") or ""),
+                model="custom" if custom else model or (os.environ.get("FINRAG_MODEL") or ""),
                 usage=usage,
                 ttft_ms=None,
                 total_ms=elapsed_ms,

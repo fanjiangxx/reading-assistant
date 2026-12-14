@@ -93,8 +93,12 @@ if __name__ == "__main__":
     r2 = check_cites(bad, hits)
     r3 = check_cites(wrong_page, hits)
     out, r4 = apply_cite_guard(bad, hits)
-    assert r1["ok"] and r1["cite_count"] == 1
-    assert not r2["ok"] and "fake_id" in r2["unknown_cites"][0]
-    assert not r3["ok"] and r3["page_mismatches"]
-    assert "【引用校验】" in out and not r4["ok"]
+    assert r1["ok"]
+    assert r1["cite_count"] == 1
+    assert not r2["ok"]
+    assert "fake_id" in r2["unknown_cites"][0]
+    assert not r3["ok"]
+    assert r3["page_mismatches"]
+    assert "【引用校验】" in out
+    assert not r4["ok"]
     print("cite_check self-check OK (ask + tutor same guard)")

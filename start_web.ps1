@@ -2,6 +2,9 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+& "$PSScriptRoot\.venv\Scripts\python.exe" "$PSScriptRoot\project_env.py"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
   Where-Object { $_.CommandLine -like '*finrag_min_hand*main.py*' } |
   ForEach-Object {

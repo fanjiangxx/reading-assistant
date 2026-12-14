@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dotenv import load_dotenv
-from mcp.server.fastmcp import FastMCP
+from project_env import startup_environment
 
 _ROOT = Path(__file__).resolve().parent
-load_dotenv(_ROOT / ".env", override=True)
+with startup_environment(__name__, override=True):
+    from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP(
     "finrag-search",

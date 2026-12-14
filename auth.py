@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
+from urllib.parse import quote
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -24,6 +26,7 @@ from db import cursor
 logger = logging.getLogger(__name__)
 
 COOKIE_NAME = "finrag_token"
+ACCOUNT_HEADER = "X-FinRAG-Account"
 ALGORITHM = "HS256"
 _DEFAULT_SECRET = "finrag-dev-secret-change-me"
 _DEFAULT_USER = "demo"
@@ -166,7 +169,7 @@ def authenticate(username: str, password: str) -> dict | None:
 
 
 def create_access_token(user: dict) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payload = {
         "sub": str(user["id"]),
         "username": user["username"],
@@ -197,6 +200,19 @@ def user_from_request(request: Request) -> dict | None:
     if user is not None:
         user.pop("password_hash", None)
     return user
+
+
+def confirm_account(request: Request, user: dict) -> None:
+    values = request.headers.getlist(ACCOUNT_HEADER)
+    if not values:
+        return
+    username = user.get("username")
+    if not username or values != [quote(username, safe="!~*'()")]:
+        raise HTTPException(
+            status_code=409,
+            detail="登录账号已变化，请刷新页面后重试。",
+            headers={"X-FinRAG-Account-Changed": "1", "Cache-Control": "no-store"},
+        )
 
 
 def get_current_user(request: Request) -> dict:
@@ -243,11 +259,13 @@ def login(payload: dict, response: Response):
 
 
 @router.post("/logout")
-def logout(response: Response):
+def logout(request: Request, response: Response):
+    if ACCOUNT_HEADER in request.headers:
+        confirm_account(request, get_current_user(request))
     response.delete_cookie(COOKIE_NAME, path="/")
     return {"ok": True}
 
 
 @router.get("/me")
-def me(user: dict = Depends(get_current_user)):
+def me(user: Annotated[dict, Depends(get_current_user)]):
     return {"ok": True, "user": user}

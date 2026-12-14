@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import zipfile
 from pathlib import Path
 from typing import TypedDict
-import logging
 from xml.etree import ElementTree as ET
 
 import pymupdf
-from bs4 import BeautifulSoup, Comment, Declaration, Doctype, NavigableString, ProcessingInstruction
+from bs4 import (
+    BeautifulSoup,
+    Comment,
+    Declaration,
+    Doctype,
+    NavigableString,
+    ProcessingInstruction,
+)
 from ebooklib import epub
-from epub_order import ordered_documents
 
+from epub_order import ordered_documents
 from pdf_preview import ensure_preview
 
 _ROOT = Path(__file__).resolve().parent
@@ -61,7 +68,11 @@ def chunk_settings() -> tuple[str, int, int]:
 
 def split_text(text: str, size: int = 600, overlap: int = 80) -> list[str]:
     """按字符切段，相邻段重叠 overlap 个字符。空段丢掉。"""
-    pieces: list[str] = []
+    return [piece for _, _, piece in split_spans(text, size, overlap)]
+
+
+def split_spans(text: str, size: int, overlap: int) -> list[tuple[int, int, str]]:
+    pieces = []
     start = 0
     total = len(text)
     while start < total:
@@ -70,7 +81,7 @@ def split_text(text: str, size: int = 600, overlap: int = 80) -> list[str]:
             end = total
         piece = text[start:end]
         if piece.strip():
-            pieces.append(piece)
+            pieces.append((start, end, piece))
         if end >= total:
             break
         start = end - overlap

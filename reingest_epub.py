@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+
+from project_env import config_errors
 
 
 def main() -> int:
@@ -29,4 +30,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with config_errors(__name__):
+        raise SystemExit(main())

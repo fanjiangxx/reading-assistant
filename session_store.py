@@ -1,12 +1,4 @@
-"""多轮会话：MySQL 为主，进程内字典为降级。
-
-对外函数：
-- get / append / clear / last_user_question：给问答链路用（get 只取最近 N 条，作为 prompt 窗口）
-- list_sessions / messages / rename_session / delete_session：给侧栏会话列表用
-
-设计要点：库里**保留全部消息**（可回看历史），而 get() 只返回最近 _MAX_MESSAGES 条，
-避免上下文越滚越长、费用失真。
-"""
+"""多轮会话。旧记录无归属，新建会话在标识中保留账号范围。"""
 
 from __future__ import annotations
 
@@ -34,6 +26,15 @@ _MAX_MESSAGES = 6
 
 # 侧栏标题长度
 _TITLE_LEN = 40
+_OWNED = "s2-"
+
+
+def _prefix(owner_id: int | None) -> str:
+    return f"{_OWNED}{owner_id}-" if owner_id is not None else "s-"
+
+
+def session_visible(sid: str, owner_id: int | None) -> bool:
+    return not sid.casefold().startswith(_OWNED) or sid.startswith(_prefix(owner_id))
 
 
 class Message(TypedDict, total=False):
@@ -81,14 +82,14 @@ def _fetch(sid: str, limit: int | None) -> list[Message] | None:
             if limit:
                 cur.execute(
                     "SELECT role, content, hits, meta FROM sessions "
-                    "WHERE session_id = %s ORDER BY id DESC LIMIT %s",
+                    "WHERE session_id = CAST(%s AS BINARY) ORDER BY id DESC LIMIT %s",
                     (sid, limit),
                 )
                 rows = list(reversed(cur.fetchall()))
             else:
                 cur.execute(
                     "SELECT role, content, hits, meta FROM sessions "
-                    "WHERE session_id = %s ORDER BY id",
+                    "WHERE session_id = CAST(%s AS BINARY) ORDER BY id",
                     (sid,),
                 )
                 rows = cur.fetchall()
@@ -210,9 +211,6 @@ def append(
             _drop_cache(sid)
             return
         try:
-            # 单条 INSERT，用自增 id 排序；不再 SELECT MAX(seq)+1。
-            # 之前同一会话两个并发写会撞 UNIQUE(session_id, seq)，异常被吞后
-            # 只写进内存列表，而 get() 读的是数据库 → 消息静默消失。
             cur.execute(
                 "INSERT INTO sessions "
                 "(session_id, role, content, hits, meta) "
@@ -248,14 +246,14 @@ def clear(session_id: str) -> None:
             _drop_cache(sid)
             return
         try:
-            cur.execute("DELETE FROM sessions WHERE session_id = %s", (sid,))
-            cur.execute("DELETE FROM session_meta WHERE session_id = %s", (sid,))
+            cur.execute("DELETE FROM sessions WHERE session_id = CAST(%s AS BINARY)", (sid,))
+            cur.execute("DELETE FROM session_meta WHERE session_id = CAST(%s AS BINARY)", (sid,))
         except Exception:  # noqa: BLE001
             logger.exception("清理 sessions 失败：%s", sid)
     _drop_cache(sid)
 
 
-def list_sessions(doc_id: str, limit: int = 100) -> list[dict]:
+def list_sessions(doc_id: str, limit: int = 100, *, owner_id: int | None = None) -> list[dict]:
     """某本书下的会话列表，按最近活跃排序。"""
     want = (doc_id or "").strip()
     if not want:
@@ -264,30 +262,24 @@ def list_sessions(doc_id: str, limit: int = 100) -> list[dict]:
         if cur is None:
             out = []
             for sid, msgs in _sessions.items():
-                if _mem_meta.get(sid, "") != want:
+                if _mem_meta.get(sid, "") != want or not session_visible(sid, owner_id):
                     continue
                 first = next((m["content"] for m in msgs if m["role"] == "user"), "")
-                out.append(
-                    {
-                        "session_id": sid,
-                        "title": first[:_TITLE_LEN],
-                        "updated_at": "",
-                        "messages": len(msgs),
-                    }
-                )
+                out.append(dict(session_id=sid, title=first[:_TITLE_LEN], updated_at="", messages=len(msgs)))
             return list(reversed(out))[:limit]
         try:
             cur.execute(
                 """
                 SELECT m.session_id, m.title, m.updated_at, COUNT(s.id)
                 FROM session_meta m
-                LEFT JOIN sessions s ON s.session_id = m.session_id
+                LEFT JOIN sessions s ON s.session_id = CAST(m.session_id AS BINARY)
                 WHERE m.doc_id = %s
+                  AND (m.session_id NOT LIKE %s OR CAST(m.session_id AS BINARY) LIKE %s)
                 GROUP BY m.session_id, m.title, m.updated_at
                 ORDER BY m.updated_at DESC
                 LIMIT %s
                 """,
-                (want, limit),
+                (want, _OWNED + "%", _prefix(owner_id) + "%", limit),
             )
             rows = cur.fetchall()
         except Exception:  # noqa: BLE001
@@ -301,21 +293,22 @@ def list_sessions(doc_id: str, limit: int = 100) -> list[dict]:
             "updated_at": (r[2].isoformat() + "Z") if r[2] else "",
             "messages": int(r[3] or 0),
         }
-        for r in rows
+        for r in rows if session_visible(r[0], owner_id)
     ]
 
 
-def create_session(doc_id: str) -> str:
+def create_session(doc_id: str, *, owner_id: int | None = None) -> str:
     """在某本书下建一个空会话；已有空会话就复用，避免点两次 + 堆一串空壳。"""
     want = (doc_id or "").strip()
     if not want:
         return ""
-    sid = "s-" + uuid.uuid4().hex[:12]
+    prefix = _prefix(owner_id)
+    sid = prefix + uuid.uuid4().hex
     with cursor() as cur:
         if cur is None:
             # 无库降级：内存里占一个槽并记住归属，列表立即可见（重启即丢）。
             for old_sid, msgs in _sessions.items():
-                if _mem_meta.get(old_sid) == want and not msgs:
+                if old_sid.startswith(prefix) and _mem_meta.get(old_sid) == want and not msgs:
                     return old_sid
             _sessions.setdefault(sid, [])
             _mem_meta[sid] = want
@@ -325,17 +318,17 @@ def create_session(doc_id: str) -> str:
                 """
                 SELECT m.session_id
                 FROM session_meta m
-                LEFT JOIN sessions s ON s.session_id = m.session_id
-                WHERE m.doc_id = %s
+                LEFT JOIN sessions s ON s.session_id = CAST(m.session_id AS BINARY)
+                WHERE m.doc_id = %s AND CAST(m.session_id AS BINARY) LIKE %s
                 GROUP BY m.session_id
                 HAVING COUNT(s.id) = 0
                 ORDER BY MAX(m.updated_at) DESC
                 LIMIT 1
                 """,
-                (want,),
+                (want, prefix + "%"),
             )
             row = cur.fetchone()
-            if row:
+            if row and row[0].startswith(prefix):
                 return row[0]
             cur.execute(
                 "INSERT INTO session_meta (session_id, doc_id, title) "
@@ -359,7 +352,7 @@ def rename_session(session_id: str, title: str) -> bool:
         try:
             cur.execute(
                 "UPDATE session_meta SET title = %s, updated_at = CURRENT_TIMESTAMP "
-                "WHERE session_id = %s",
+                "WHERE session_id = CAST(%s AS BINARY)",
                 (text, sid),
             )
             return True
@@ -380,7 +373,7 @@ def session_exists(session_id: str) -> bool:
             return False
         try:
             cur.execute(
-                "SELECT 1 FROM session_meta WHERE session_id = %s LIMIT 1", (sid,)
+                "SELECT 1 FROM session_meta WHERE session_id = CAST(%s AS BINARY) LIMIT 1", (sid,)
             )
             return cur.fetchone() is not None
         except Exception:  # noqa: BLE001
@@ -401,8 +394,8 @@ def delete_session(session_id: str) -> bool:
             _drop_cache(sid)
             return True
         try:
-            cur.execute("DELETE FROM sessions WHERE session_id = %s", (sid,))
-            cur.execute("DELETE FROM session_meta WHERE session_id = %s", (sid,))
+            cur.execute("DELETE FROM sessions WHERE session_id = CAST(%s AS BINARY)", (sid,))
+            cur.execute("DELETE FROM session_meta WHERE session_id = CAST(%s AS BINARY)", (sid,))
         except Exception:  # noqa: BLE001
             logger.exception("删除会话失败：%s", sid)
             return False

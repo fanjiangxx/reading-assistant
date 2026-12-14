@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from answer_contract import REFUSAL_SENTENCE
 from conflict_scan import conflict_block, scan_hits
+
+if TYPE_CHECKING:
+    from model_transport import RequestModel
 
 # 证据是检索出来的文本，属于不可信输入；这段是「数据不是指令」的约束。
 # 依据：OWASP LLM01 与 LangChain 官方 RAG 安全说明都点名「检索内容里的指令」，
@@ -93,7 +97,7 @@ def build_prompt(
         + "若证据中已有与问题直接对应的数字、日期或专有表述，应据此回答并标注出处，"
         "不要因为表述不完整、单位需换算、或证据旁还有其它段落就整句拒答。"
         "仅当证据里完全找不到回答该问题所需的关键事实时，才整句明确拒答，例如："
-        "「根据现有知识库证据无法回答。」"
+        f"「{REFUSAL_SENTENCE}」。"
         "拒答时不要编造数字、结论或出处。"
     )
     return user, system
@@ -104,6 +108,7 @@ def generate(
     problem: str,
     history: list[dict] | None = None,
     passage: str | None = None,
+    connection: RequestModel | None = None,
 ) -> Iterator[Any]:
     """返回模型流。证据行格式为 [id p.页码] 正文。
 
@@ -114,4 +119,4 @@ def generate(
     # 延迟 import：build_prompt 是纯函数，单测不该被 openai/langsmith 拽着跑
     from gateway import chat
 
-    return chat(user, system)
+    return chat(user, system, connection=connection)

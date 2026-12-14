@@ -61,15 +61,23 @@ def _hits_from_scores(
     return hits
 
 
-def search_bm25(query: str, k: int = 5, doc_id: str | None = None) -> list[dict]:
+def search_bm25(
+    query: str,
+    k: int = 5,
+    doc_id: str | None = None,
+    doc_ids: list[str] | None = None,
+) -> list[dict]:
     """返回 BM25 分最高的 k 条；每项含 id/doc_id/page/text/bm25_score。
 
-    doc_id 非空时只在该文档切块子集上临时打分，不改动进程内全库 BM25 缓存。
+    doc_id / doc_ids 非空时只在这些文档的切块子集上临时打分，不改动进程内全库 BM25 缓存。
     """
-    if doc_id:
+    scopes = {d for d in (doc_ids or []) if d}
+    if not scopes and doc_id:
+        scopes = {doc_id}
+    if scopes:
         if not _chunks:
             return []
-        scoped = [c for c in _chunks if c.get("doc_id") == doc_id]
+        scoped = [c for c in _chunks if c.get("doc_id") in scopes]
         if not scoped:
             return []
         tokenized = [tokenize(c.get("text") or "") for c in scoped]

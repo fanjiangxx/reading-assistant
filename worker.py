@@ -13,7 +13,10 @@ from pathlib import Path
 
 import doc_store
 import job_queue
-from reindex import upsert_document
+from project_env import startup_environment
+
+with startup_environment(__name__, override=True):
+    from reindex import upsert_document
 
 logging.basicConfig(
     level=logging.INFO,

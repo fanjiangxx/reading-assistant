@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 from bm25_store import ensure_bm25, reset_bm25
-from file_guard import backup_existing, backup_path, drop_backup, restore_backup
+from file_guard import backup_path, drop_backup, restore_backup
 from ingest_pdf import ingest_path, list_data_files
 from store import clear_chunks, drop_doc_from_cache, load_chunks
 from vector_store import (

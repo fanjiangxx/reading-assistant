@@ -10,6 +10,7 @@ chunk id 与页码都不变，引用不受影响。
 from __future__ import annotations
 
 import logging
+import os
 import re
 import zipfile
 from pathlib import Path
@@ -147,6 +148,9 @@ def _chart_text(chart_xml: bytes) -> str:
     t = root.find(f".//{_C}chart/{_C}title")
     if t is not None:
         title = "".join(x.text or "" for x in t.iter(f"{_A}t")).strip()
+    if not title:
+        v = t.find(f".//{_C}v") if t is not None else None
+        title = (v.text or "").strip() if v is not None else ""
     parts: list[str] = []
     for ser in root.iter(f"{_C}ser"):
         name_el = ser.find(f".//{_C}tx//{_C}v")
@@ -154,14 +158,16 @@ def _chart_text(chart_xml: bytes) -> str:
         cats = [p.findtext(f"{_C}v") or "" for p in ser.findall(f".//{_C}cat//{_C}pt")]
         vals = [p.findtext(f"{_C}v") or "" for p in ser.findall(f".//{_C}val//{_C}pt")]
         pairs = [
-            f"{c}={v}" for c, v in zip(cats, vals) if (c or "").strip() or (v or "").strip()
+            f"{c}={v}" for c, v in zip(cats, vals, strict=False) if (c or "").strip() or (v or "").strip()
         ]
         if pairs:
             parts.append((name + "：" if name else "") + "，".join(pairs))
     if not parts:
         return ""
-    head = f"【图表】{title}" if title else "【图表】"
-    return head + "；" + "；".join(parts)
+    body = "；".join(parts)
+    if title:
+        return f"【图表】{title}：{body}"[:_MAX_BLOCK]
+    return f"【图表】{body}"[:_MAX_BLOCK]
 
 
 def _pptx_charts(source: Path) -> dict[int, list[str]]:
@@ -202,8 +208,32 @@ def _attach_pptx_charts(chunks: list[dict], source: Path) -> int:
     return attached
 
 
+def structure_blocks(source: Path, pdf: Path | None, page: int) -> list[str]:
+    """某一页的结构文本（DOCX 表格 / PPTX 图表），供「看原件 → 结构」展示。"""
+    try:
+        suffix = source.suffix.lower()
+        if suffix == ".pptx":
+            return _pptx_charts(source).get(int(page), [])
+        if suffix == ".docx" and pdf is not None:
+            blocks: list[str] = []
+            doc = pymupdf.open(pdf)
+            try:
+                for key, md in _docx_tables(source):
+                    if _find_page(doc, key) == int(page):
+                        blocks.append("【表格结构】\n" + md)
+            finally:
+                doc.close()
+            return blocks
+    except Exception:  # noqa: BLE001
+        logger.exception("读取页面结构失败：%s p.%s", source.name, page)
+    return []
+
+
 def attach_office_structure(chunks: list[dict], source: Path, pdf: Path) -> int:
     """把 DOCX 表格结构 / PPTX 图表数据追加到对应页的 chunk 文本里。"""
+    raw = (os.getenv("FINRAG_OFFICE_STRUCT") or "1").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return 0
     try:
         suffix = source.suffix.lower()
         if suffix == ".docx":

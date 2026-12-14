@@ -10,8 +10,12 @@ from __future__ import annotations
 import logging
 import os
 import re
+from typing import TYPE_CHECKING
 
 from session_store import last_user_question
+
+if TYPE_CHECKING:
+    from model_transport import RequestModel
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +62,7 @@ def rewrite_for_retrieve(
     problem: str,
     history: list[dict] | None = None,
     passage: str | None = None,
+    connection: RequestModel | None = None,
 ) -> tuple[str, str]:
     """返回 (retrieve_query, method)。
 
@@ -85,7 +90,7 @@ def rewrite_for_retrieve(
     try:
         from gateway import chat_once
 
-        rewritten = _clean_rewritten(chat_once(user, _REWRITE_SYSTEM))
+        rewritten = _clean_rewritten(chat_once(user, _REWRITE_SYSTEM, connection=connection))
         if not rewritten or rewritten == text:
             # 空或未改：回退拼接，避免无意义多一次
             if not rewritten:
@@ -96,6 +101,6 @@ def rewrite_for_retrieve(
             parts.append(focus[:400])
         parts.append(rewritten)
         return " ".join(parts), "rewrite"
-    except Exception as err:
-        logger.warning("query rewrite 失败，回退 concat：%s", err)
+    except Exception:
+        logger.warning("query rewrite 失败，回退 concat")
         return concat_fallback(text, history, passage=focus), "concat"
