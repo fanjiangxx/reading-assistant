@@ -29,18 +29,66 @@ def source_units(text: str) -> list[str]:
     ]
 
 
-def _data_row(unit: str) -> bool:
-    cells = _cells(unit)
-    if len(cells) == 1:
-        cells = unit.split()
-    return sum(bool(re.fullmatch(r"[-+−]?\d[\d,.，]*[%％]?", c)) for c in cells[1:]) >= 2
+@dataclass(frozen=True)
+class _Row:
+    label: str
+    width: int
+    explicit: bool
+    numbers: int
+
+    @property
+    def layout(self) -> tuple[int, bool, bool] | None:
+        if not (self.explicit or self.numbers >= 2) or not any(c.isalnum() for c in self.label):
+            return None
+        return self.width, self.explicit, bool(self.numbers)
+
+    def could_be_header_for(self, data: "_Row") -> bool:
+        return not self.numbers and self.width == data.width and self.explicit == data.explicit
+
+
+def _row(line: str) -> _Row:
+    cells = _cells(line)
+    explicit = len(cells) > 1
+    if not explicit:
+        cells = line.split()
+    numbers = sum(bool(re.fullmatch(r"[-+−]?\d[\d,.，]*[%％]?", c)) for c in cells[1:])
+    return _Row(cells[0] if cells else "", len(cells), explicit, numbers)
+
+
+def row_mismatch(text: str, target: str, question: str) -> bool:
+    """Only reject a unique, explicit reference to another row of the same table."""
+    selected = _row(target)
+    layout = selected.layout
+    if not layout or selected.label in question:
+        return False
+    lines = [line.strip() for line in text.splitlines()]
+    if target not in lines:
+        return False
+    start = lines.index(target)
+    end = start + 1
+    rows = [_row(line) for line in lines]
+    while start and rows[start - 1].layout == layout:
+        start -= 1
+    while end < len(rows) and rows[end].layout == layout:
+        end += 1
+    labels = [row.label for row in rows[start:end]]
+    matches = [label for label in labels if label in question]
+    if len(matches) != 1 or sum(c.isalnum() for c in matches[0]) < 2:
+        return False
+    other = matches[0]
+    # The first text row or preceding column headings can reuse a row name.
+    if not selected.numbers and other == labels[0]:
+        return False
+    while start and rows[start - 1].could_be_header_for(selected):
+        start -= 1
+    return sum(other in line for line in lines[start:end]) == 1
 
 
 def evidence(material: dict, *, question: bool) -> dict[str, str]:
     """Only the current selection supplies text. IDs are local to this request."""
     text = material["text"]
     available = source_units(text)
-    rows = {line for line in units(text) if _data_row(line)}
+    rows = {line for line in units(text) if _row(line).numbers >= 2}
     preferred = [line for line in available if line in rows] if rows else available
     targets = {material.get("criterion"), material.get("companion")}
     if not question:

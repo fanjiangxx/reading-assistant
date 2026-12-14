@@ -9,6 +9,7 @@ from tests import test_practice_model as wire
 
 practice_env = base.practice_env
 rig = base.rig
+mounted = base.mounted
 
 HEAD = "夜航观察表\r\n地点 | 记录数 | 完成比例 | 等候时间\r\n---|---:|---:|---:"
 FIRST = "北岸  |  1,285 |  87.5%  |  18"
@@ -181,3 +182,132 @@ def test_whitespace_and_unicode_layout_retain_the_actual_row(rig, monkeypatch, s
     assert result["feedback"]["quote"] == expected
     assert sent(rig.calls[0])["evidence"]["E2"] == expected
     assert len(rig.calls) == 2
+
+
+@pytest.mark.parametrize(("choice", "expected"), [("E1", "self_check"), ("E2", "conflict")])
+def test_named_station_matches_its_row_before_any_feedback(mounted, monkeypatch, choice, expected):
+    north, south = "北站 | 17 | 23", "南站 | 51 | 68"
+    text = "\n".join(("站名 | 上月客流 | 本月客流", north, south))
+    task = dict(question="南站本月客流是多少？", hint="要留意什么条件？", criterion=choice)
+    answer = "南站本月客流为九十人。"
+    mounted.chunks[0]["text"] = text
+    origin = base.ask_for_practice(mounted)
+    origin["quote"] = text
+    before = len(mounted.calls)
+    setup(mounted, monkeypatch, text, [task, dict(FEEDBACK, quote=choice, claim=answer)])
+    card = base.ok(base.post(mounted, origin))
+    path = "/practice/" + card["id"]
+    assert base.ok(mounted.client.get(path)) == card
+    assert "text" not in card["source"]
+    assert card["hint"] is None
+    assert "criterion" not in card
+    assert "criterion_span" not in card
+    result = base.ok(base.move(mounted, card, "submit", answer=answer))
+    assert base.ok(mounted.client.get(path)) == result
+    assert result["source"]["text"] == text
+    assert result["answer"] == answer
+    assert result["feedback"]["kind"] == expected
+    requests = mounted.calls[before:]
+    assert sent(requests[0])["evidence"] == {"E1": north, "E2": south}
+    data = saved(mounted)
+    if expected == "self_check":
+        assert card["self_check_only"]
+        assert data["task"]["criterion"] is None
+        assert "criterion_span" not in data["task"]
+        assert data["calls"][0]["outcome"] == "unverified"
+        assert data["calls"][0]["reason"] == "row_mismatch"
+        assert not result["feedback"]["quote"]
+        assert len(requests) == len(data["calls"]) == 1
+    else:
+        assert not card["self_check_only"]
+        assert card["question"] == task["question"]
+        assert data["task"]["criterion"] == south
+        assert data["task"]["criterion_span"] == [text.index(south), len(text)]
+        assert sent(requests[1])["evidence"] == {"E2": south}
+        assert result["feedback"]["quote"] == south
+        assert answer in result["feedback"]["message"]
+        assert len(requests) == len(data["calls"]) == 2
+
+
+@pytest.mark.parametrize("delimiter", [" | ", "\t", "｜", "  "])
+@pytest.mark.parametrize("literal", [False, True])
+def test_wrong_row_is_rejected_for_numbers_and_legacy_references(rig, monkeypatch, delimiter, literal):
+    first = delimiter.join(("梨园西区", "42", "35"))
+    second = delimiter.join(("梨园东区", "30", "16"))
+    text = "\r\n".join((delimiter.join(("分区", "订单", "退款")), first, second))
+    task = dict(TASK, question="梨园东区的退款是多少？", criterion=first if literal else "E1")
+    setup(rig, monkeypatch, text, [task])
+    card = base.ok(base.post(rig))
+    assert card["self_check_only"]
+    assert saved(rig)["calls"][0]["reason"] == "row_mismatch"
+    assert len(rig.calls) == 1
+
+
+@pytest.mark.parametrize(("text", "question", "ref"), [
+    ("杏林 | 13 | 14", "梅岭的登记人数是多少？", "E1"),
+    ("展厅 | 开放时段\n琥珀厅 | 每天清晨\n云杉厅 | 周末下午", "哪个展厅有开放安排？", "E2"),
+    ("展厅 | 人数\n琥珀厅 | 13\n云杉厅 | 22", "哪个展厅需要登记？", "E3"),
+    ("南湾 | 17 | 18\n南湾 | 13 | 12\n西郊 | 15 | 14", "南湾的登记人数是多少？", "E3"),
+    ("松柏林 | 23 | 34\n松柏 | 35 | 45", "松柏林的人数是多少？", "E1"),
+    ("松柏东 | 23 | 34\n松柏西 | 35 | 45", "松柏的入住人数是多少？", "E2"),
+    ("海湾 | 23 | 34\n海湾新区 | 35 | 45", "海湾的客流情况如何？", "E2"),
+    ("海湾 | 23 | 34\n海湾新区 | 35 | 45", "海湾新区的客流是多少？", "E2"),
+    ("梅岭 | 13 | 14\n梅岭 | 15 | 16", "梅岭的登记人数是多少？", "E2"),
+    ("梅岭 | 13 | 14\n杏林 | 15 | 16", "梅岭和杏林的登记人数怎样变化？", "E1"),
+    ("梅岭 | 13 | 14\n杏林 | 15 | 16", "本月登记人数是多少？", "E1"),
+    ("梅岭 | 13 | 14\n\n杏林 | 15 | 16", "杏林的登记人数是多少？", "E1"),
+    ("梅岭有两种常见树木。\n杏林由志愿者维护。", "杏林由什么人维护？", "E1"),
+])
+def test_no_inference_from_partial_names_or_prose(rig, monkeypatch, text, question, ref):
+    setup(rig, monkeypatch, text, [dict(TASK, question=question, criterion=ref)])
+    card = base.ok(base.post(rig))
+    assert not card["self_check_only"]
+    assert card["question"] == question
+    assert saved(rig)["task"]["criterion"] == text.splitlines()[int(ref[1:]) - 1]
+    assert len(rig.calls) == 1
+
+
+def test_saved_wrong_topic_without_offsets_stops_before_billing_again(rig, monkeypatch):
+    setup(rig, monkeypatch, TABLE, [TASK, FEEDBACK])
+    card = base.ok(base.post(rig))
+    data = saved(rig)
+    data["task"] = dict(TASK, criterion=FIRST)
+    rig.sql.execute("UPDATE practice_cards_v1 SET payload=?", (json.dumps(data),))
+    opened = base.ok(rig.client.get("/practice/" + card["id"]))
+    assert saved(rig) == data
+    assert opened["self_check_only"]
+    result = base.ok(base.move(rig, opened, "submit", answer=ANSWER))
+    assert result["feedback"]["kind"] == "self_check"
+    assert result["source"]["text"] == TABLE
+    assert len(rig.calls) == 1
+
+
+@pytest.mark.parametrize("separator", ["", "--- | --- | ---\n"])
+def test_shared_heading_does_not_identify_a_different_row(rig, monkeypatch, separator):
+    text = f"区域 | 当月 | 累计\n{separator}累计 | 12 | 17\n河畔 | 30 | 65"
+    task = dict(TASK, question="累计登记人数是多少？", criterion="E2")
+    setup(rig, monkeypatch, text, [task])
+    card = base.ok(base.post(rig))
+    assert not card["self_check_only"]
+    assert card["question"] == task["question"]
+    assert saved(rig)["task"]["criterion"] == text.splitlines()[-1]
+    assert len(rig.calls) == 1
+
+
+def test_single_metric_can_identify_the_first_data_row(rig, monkeypatch):
+    text = "展厅 | 人数\n琥珀厅 | 13\n云杉厅 | 22"
+    task = dict(TASK, question="琥珀厅的参观人数是多少？", criterion="E3")
+    setup(rig, monkeypatch, text, [task])
+    assert base.ok(base.post(rig))["self_check_only"]
+    assert saved(rig)["calls"][0]["reason"] == "row_mismatch"
+    assert len(rig.calls) == 1
+
+
+def test_explicit_text_row_disagreement_precedes_prompt_reframing(rig, monkeypatch):
+    text = "展厅 | 开放时段\n琥珀厅 | 每天清晨\n云杉厅 | 周末下午"
+    task = dict(TASK, question="云杉厅每天清晨如何开放？", criterion="E2")
+    setup(rig, monkeypatch, text, [task])
+    card = base.ok(base.post(rig))
+    assert card["self_check_only"]
+    assert saved(rig)["calls"][0]["reason"] == "row_mismatch"
+    assert len(rig.calls) == 1

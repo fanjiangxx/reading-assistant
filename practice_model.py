@@ -14,7 +14,7 @@ import metrics
 import model_settings
 from answer_evidence import unique_start
 from model_transport import ModelUnavailable, _http
-from practice_recall import Focus, evidence, source_units, units
+from practice_recall import Focus, evidence, row_mismatch, source_units, units
 
 _TASK = (
     '只输出 JSON 对象，恰好三个字符串字段 question、hint、criterion。'
@@ -125,6 +125,8 @@ def _closed_book(result: dict, text: str) -> dict:
     target = _target(text, result["criterion"])
     for field in ("question", "hint"):
         _open_question(result[field], text, result["criterion"], field)
+    if row_mismatch(text, target, result["question"]):
+        raise _Rejected("row_mismatch")
     focus = Focus.from_source(text, target)
     prompts = focus.reframe(result["question"], result["hint"])
     if prompts is None:
