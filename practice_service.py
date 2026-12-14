@@ -48,15 +48,16 @@ def _view(card: cards.Card, passage: Passage | None = None):
     locator = passage.locator
     source = {k: locator[k] for k in ("sid", "turn_id", "source_id", "doc_id", "page")}
     source["title"] = passage.title
+    task = practice_model.for_reader(d["task"], passage.text)
     feedback = d["status"] == "feedback"
     if feedback or (d["status"] == "answering" and d["revealed"]):
         source["text"] = passage.text
     return view | dict(
-        source=source, question=d["task"]["question"], timezone=d["timezone"],
-        self_check_only=practice_model.comparison_material(d["task"], passage.text) is None,
+        source=source, question=task["question"], timezone=d["timezone"],
+        self_check_only=task["criterion"] is None,
         draft=d["draft"], answer=d["answer"] if feedback else None,
         feedback=practice_model.comparison(d["feedback"], d["answer"]) if feedback else None,
-        hint=d["task"]["hint"] if d["hinted"] and d["status"] == "answering" else None,
+        hint=task["hint"] if d["hinted"] and d["status"] == "answering" else None,
         assisted=d["assisted"], retry=d["retry"], disputed=d["disputed"], rating=d["rating"],
     )
 
@@ -98,7 +99,8 @@ def _submit(card, passage, answer, moment):
     attempt = dict(answered_at=_stamp(moment), assisted=d["assisted"], retry=d["retry"],
                    hinted=d["hinted"], revealed=d["revealed"],
                    elapsed_seconds=(moment - datetime.fromisoformat(d["started_at"])).total_seconds())
-    material = practice_model.comparison_material(d["task"], passage.text)
+    task = practice_model.for_reader(d["task"], passage.text)
+    material = practice_model.comparison_material(task, passage.text)
     if d["retry"] or not material:
         feedback = practice_model.self_check()
     else:

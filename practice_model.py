@@ -14,13 +14,14 @@ import metrics
 import model_settings
 from answer_evidence import unique_start
 from model_transport import ModelUnavailable, _http
+from practice_recall import Focus
 
 _TASK = (
     '只输出 JSON 对象，恰好三个字符串字段 question、hint、criterion。'
     '先从材料中选一个有确切依据的具体条件或差别，围绕它出一道能闭卷讲解的题。'
-    'question 点明要回忆的对象，问一个具体问题。hint 另问一句，只提示从哪个角度想。'
+    'question 只点明主题或表格行名，问一个具体问题。hint 另问一句，只提示从哪个角度想。'
     '两句都用简短中文，各含“什么”“哪些”“怎样”“如何”之一，以问号结尾，问号前各写 6 到 40 字。'
-    '不要祈使句、选项、数字、句号、冒号、换行或判断问句。两句都不能透露答案、暗示结论，'
+    '不要祈使句、选项、数字、句号、冒号、换行或判断问句。两句都不能抄出答案中的人名、地名、数值或单元格内容，不能暗示结论，'
     '不能出现“答案、是否、对吗、是不是、正确、错误、因为、因此、所以、胜过、优于、更好、更差”，'
     '不要连续照抄材料九个字。criterion 从材料中逐字复制能直接回答问题的一处唯一连续原句或表格行，'
     '保留原空格、标点和分隔符，4 到 220 字。选完整一句或一行，不要只摘分句。'
@@ -127,12 +128,34 @@ def _target(text: str, criterion: str) -> str:
     raise _Rejected("criterion")
 
 
-def _task(result, material):
-    text = material["text"]
+def _closed_book(result: dict, text: str) -> dict:
     target = _target(text, result["criterion"])
     for field in ("question", "hint"):
         _open_question(result[field], text, result["criterion"], field)
-    task = dict(result, criterion=target)
+    focus = Focus.from_source(text, target)
+    prompts = focus.reframe(result["question"], result["hint"])
+    if prompts is None:
+        raise _Rejected("question_leak" if focus.copies_value(result["question"]) else "hint_leak")
+    question, hint = prompts
+    if question != result["question"] or hint != result["hint"]:
+        _open_question(question, text, target, "question")
+        _open_question(hint, text, target, "hint")
+    return dict(result, criterion=target, question=question, hint=hint)
+
+
+def for_reader(task: dict, text: str) -> dict:
+    if not isinstance(task.get("criterion"), str):
+        return dict(_FALLBACK)
+    try:
+        return _closed_book(task, text)
+    except _Rejected:
+        return dict(_FALLBACK)
+
+
+def _task(result, material):
+    text = material["text"]
+    task = _closed_book(result, text)
+    target = task["criterion"]
     if companion := _companion(text, task["question"], target):
         task["companion"] = companion
     return task
@@ -180,15 +203,18 @@ def _locator(sentence, claim, material):
     parts = re.split("[，,；;]", sentence)
     if len(parts) > 2:
         return False
+    target = material["criterion"]
     if claim == parts[-1]:
-        return _shares_term(parts[0], material["criterion"] + "\n" + material["question"])
+        return _shares_term(parts[0], target + "\n" + material["question"])
+    if len(parts) == 2 and parts[1].endswith(claim):
+        return (target.rstrip("。.").endswith(claim) and _shares_term(parts[0], target)
+                and len(parts[1]) - len(claim) <= 2)
     scope = material["text"] + "\n" + material["question"]
     if len(parts) == 2 and not _anchored(parts[1], scope):
         return False
     left, found, right = parts[0].partition(claim)
     if not found:
         return False
-    target = material["criterion"]
     if right:
         # A short modifier can locate a thought, but cannot replace its subject or its conclusion.
         if len(claim) > 3 or _shares_term(claim, target):
@@ -220,11 +246,9 @@ def _context(material, claim):
     if not _shares_term(body, topic):
         if not _anchored(body, topic) or _shares_term(body, material["text"]):
             raise _Rejected("context")
-    context = answer if len(answer) <= 220 else match
-    if len(context) > 220:
+    if len(match) > 220:
         raise _Rejected("context")
-    start = answer.index(context)
-    return [start, start + len(context)]
+    return [0, len(answer)]
 
 
 def _feedback(result, material):
@@ -253,8 +277,8 @@ def comparison(note, answer):
     if kind == "omission":
         message = "对照这句原文，看看讲解里是否还缺少一个条件。"
     else:
-        start, end = note["span"]
-        context = answer[start:end]
+        # Older cards can point to one sentence inside a longer reported statement.
+        context = answer
         question = "这处讲解是否需要修正？" if kind == "conflict" else "条件和结论是否一致？"
         message = f"「{context}」对照下面标出的原句，{question}"
     return dict(kind=kind, message=message, quote=note["quote"])
@@ -331,7 +355,8 @@ def generate(uid: int, stage: str, material: dict) -> tuple[dict, dict]:
             usage = metrics.usage_from_obj(SimpleNamespace(**(response.get("usage") or {})))
             parsed = _parse(connection, stage, _content(response, call))
             result = _task(parsed, material) if question else _feedback(parsed, material)
-            outcome, reason = "ok", "verified"
+            reframed = question and any(parsed[k] != result[k] for k in ("question", "hint"))
+            outcome, reason = "ok", "reframed" if reframed else "verified"
     except _Rejected as exc:
         outcome, reason = exc.outcome, exc.reason
     except (ModelUnavailable, httpx.HTTPError, OSError):
