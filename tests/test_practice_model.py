@@ -229,3 +229,166 @@ def test_never_repair_or_silently_overwrite_a_malformed_task(rig, monkeypatch):
     install(rig, monkeypatch, [envelope(duplicate)])
     assert base.ok(base.post(rig))["self_check_only"]
     assert calls(rig)[0]["reason"] == "json"
+
+
+STOP = "夜间班车在西站停靠12.5分钟，检票后才可上车。"
+EXTRA = "站台旁的展览周六开放。"
+RIDE = dict(question="乘坐夜间班车要怎样准备？", hint="要留心哪些乘车条件？", criterion=STOP)
+WRONG = "夜间班车抵达后，可以直接上车。"
+
+
+def travel(rig, model_reply, answer=WRONG, task=RIDE, source=STOP + EXTRA):
+    rig.chunks[0]["text"] = source
+    rig.rows[rig.body["sid"]] = base.history(10, rig.chunks[:1])
+    rig.plan = [task, model_reply]
+    card = base.ok(base.post(rig))
+    assert not card["self_check_only"]
+    result = base.ok(base.move(rig, card, "submit", answer=answer))
+    assert result == base.ok(rig.client.get("/practice/" + card["id"]))
+    assert len(rig.calls) == len(calls(rig)) == 2
+    assert result["answer"] == answer
+    assert result["source"]["text"] == source
+    return result["feedback"]
+
+
+@pytest.mark.parametrize("kind", ["conflict", "aligned", "omission"])
+@pytest.mark.parametrize("quote", [EXTRA, "检票后才可上车。"])
+def test_same_passage_does_not_make_another_quote_the_target(rig, kind, quote):
+    reply = dict(kind=kind, quote=quote)
+    if kind != "omission":
+        reply.update(claim=WRONG)
+    note = travel(rig, reply)
+    assert note["kind"] == "self_check"
+    assert note["quote"] is None
+    assert calls(rig)[-1]["outcome"] == "unverified"
+
+
+@pytest.mark.parametrize(("answer", "locator"), [
+    ("我不赞成可以直接上车的意见，应该先检票。", "可以直接上车"),
+    ("有人说可以直接上车，我主张检票。", "可以直接上车"),
+    ("可以直接上车这种说法站不住脚。", "可以直接上车"),
+    ("“可以直接上车”，这是别人说的。", "可以直接上车"),
+    ("可以直接上车？", "可以直接上车"),
+    ("可以直接上车……", "可以直接上车"),
+    ("可以直接上车。其实应先检票。", "直接上车"),
+    ("全程停靠112.5分钟。", "12.5分钟"),
+    ("全程停靠12.5分钟。", "5分钟"),
+    ("夜间班车停靠12.5分钟。", "夜间班车停靠12"),
+    ("可以直接上车，可以直接上车。", "可以直接上车"),
+    ("周六的展览设在站台对面。", "周六的展览设在站台对面。"),
+    ("我反对这样的观点，可以直接上车。", "可以直接上车"),
+    ("我认为，‘可以直接上车’并不全面。", "可以直接上车"),
+    ("西站检票后，先上车。可以不检票。", "先上车。可以不检票。"),
+    ("夜间班车可以直接上车，这只是他人的说法。", "可以直接上车"),
+    ("夜间班车抵达后，按别人的说法，可以直接上车。", "可以直接上车"),
+    (EXTRA, EXTRA),
+    ("班车抵达后" + "还要准备车票，" * 42 + "可以直接上车。", "可以直接上车"),
+])
+def test_fragment_cannot_speak_for_the_reader(rig, answer, locator):
+    note = travel(rig, dict(kind="conflict", quote=STOP, claim=locator), answer)
+    assert note["kind"] == "self_check"
+    assert not note["quote"]
+    assert calls(rig)[-1]["outcome"] == "unverified"
+
+
+@pytest.mark.parametrize(("kind", "answer", "locator", "context"), [
+    ("conflict", WRONG, "可以直接上车", WRONG),
+    ("conflict", "西站停车1.5分钟。", "西站停车1.5分钟", "西站停车1.5分钟。"),
+    ("aligned", "夜班车要先验票，再登车。", "夜班车要先验票，再登车。", "夜班车要先验票，再登车。"),
+    ("aligned", "检票后，停靠12.5分钟；随后开车。", "检票后，停靠12.5分钟；随后开车", "检票后，停靠12.5分钟；随后开车。"),
+    ("conflict", "还需注意班次。" * 40 + WRONG, WRONG, WRONG),
+])
+def test_comparison_quotes_the_complete_context_as_a_question(rig, kind, answer, locator, context):
+    note = travel(rig, dict(kind=kind, quote=STOP, claim=locator), answer)
+    assert note["kind"] == kind
+    assert note["quote"] == STOP
+    assert context in note["message"]
+    assert note["message"].endswith("？")
+    assert calls(rig)[-1]["outcome"] == "ok"
+
+
+def test_target_cannot_clip_a_condition_at_creation(rig):
+    rig.chunks[0]["text"] = STOP
+    rig.rows[rig.body["sid"]] = base.history(10, rig.chunks[:1])
+    rig.plan = [dict(RIDE, criterion="检票后才可上车。")]
+    card = base.ok(base.post(rig))
+    result = base.ok(base.move(rig, card, "submit", answer=WRONG))
+    assert card["self_check_only"]
+    assert result["source"]["text"] == STOP
+    assert result["feedback"]["kind"] == "self_check"
+    assert len(rig.calls) == 1
+
+
+def test_legacy_verdict_is_not_replayed_or_rebilled(rig):
+    card = base.ok(base.post(rig))
+    sent = dict(answer=base.REPLY, event_id="submit-previous")
+    fresh = base.ok(base.move(rig, card, "submit", **sent))
+    assert fresh["feedback"]["kind"] == "conflict"
+    data = json.loads(rig.sql.execute("SELECT payload FROM practice_cards_v1").fetchone()[0])
+    data["feedback"] = dict(kind="conflict", quote=base.EARLY, message="旧的肯定判断。")
+    rig.sql.execute("UPDATE practice_cards_v1 SET payload=?", (json.dumps(data),))
+    opened = base.ok(rig.client.get("/practice/" + card["id"]))
+    assert opened == base.ok(base.move(rig, card, "submit", **sent))
+    assert opened["feedback"]["kind"] == "self_check"
+    assert "旧的" not in str(opened)
+    assert opened["answer"] == base.REPLY
+    assert opened["source"]["text"] == base.TEXT
+    scheduled = base.ok(base.move(rig, opened, "rate", rating="Good"))
+    assert scheduled["due_at"]
+    assert len(rig.calls) == 2
+
+
+def test_precise_time_preserves_punctuation_and_restores_sentence_end(rig):
+    text = "夜间班车在西站于20:30发车。"
+    criterion = text[:-1]
+    task = dict(RIDE, criterion=criterion)
+    answer = "夜间班车在西站于20:15发车。"
+    note = travel(rig, dict(kind="conflict", quote=criterion, claim=answer), answer, task, text)
+    assert note["kind"] == "conflict"
+    assert note["quote"] == text
+    assert answer in note["message"]
+
+
+def test_short_selector_can_locate_a_whole_comparison(rig):
+    answer = "夜间乘车要先检票再上车，车停一刻钟左右。"
+    note = travel(rig, dict(kind="aligned", quote=STOP, claim="先检票再上车"), answer)
+    assert note["kind"] == "aligned"
+    assert answer in note["message"]
+    assert note["quote"] == STOP
+
+
+@pytest.mark.parametrize("kind", ["aligned", "conflict"])
+def test_no_anchor_in_explanation_is_unverified(rig, kind):
+    answer = "星系呈现旋涡状。"
+    note = travel(rig, dict(kind=kind, quote=STOP, claim=answer), answer)
+    assert note["kind"] == "self_check"
+
+
+def test_incomplete_legacy_target_reopens_without_a_model_call(rig):
+    card = base.ok(base.post(rig))
+    data = json.loads(rig.sql.execute("SELECT payload FROM practice_cards_v1").fetchone()[0])
+    data["task"] = dict(base.TASK, criterion=base.EARLY.split("，")[1])
+    rig.sql.execute("UPDATE practice_cards_v1 SET payload=?", (json.dumps(data),))
+    opened = base.ok(rig.client.get("/practice/" + card["id"]))
+    result = base.ok(base.move(rig, opened, "submit", answer=base.REPLY))
+    assert opened["self_check_only"]
+    assert result["feedback"]["kind"] == "self_check"
+    assert result["source"]["text"] == base.TEXT
+    assert len(rig.calls) == 1
+
+
+@pytest.mark.parametrize(("kind", "expected"), [
+    ("aligned", "self_check"), ("conflict", "self_check"), ("omission", "omission"),
+])
+def test_parallel_condition_bound_at_creation_only_supports_a_reminder(rig, kind, expected):
+    reply = dict(kind=kind, quote=base.LATE)
+    if kind != "omission":
+        reply["claim"] = base.REPLY
+    rig.plan = [base.TASK, reply]
+    card = base.ok(base.post(rig))
+    assert base.LATE not in str(card)
+    data = json.loads(rig.sql.execute("SELECT payload FROM practice_cards_v1").fetchone()[0])
+    assert data["task"].get("companion") == base.LATE
+    result = base.ok(base.move(rig, card, "submit", answer=base.REPLY))
+    assert result["feedback"]["kind"] == expected
+    assert len(rig.calls) == 2

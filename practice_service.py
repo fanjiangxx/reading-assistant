@@ -53,9 +53,9 @@ def _view(card: cards.Card, passage: Passage | None = None):
         source["text"] = passage.text
     return view | dict(
         source=source, question=d["task"]["question"], timezone=d["timezone"],
-        self_check_only=d["task"]["criterion"] is None,
+        self_check_only=practice_model.comparison_material(d["task"], passage.text) is None,
         draft=d["draft"], answer=d["answer"] if feedback else None,
-        feedback=d["feedback"] if feedback else None,
+        feedback=practice_model.comparison(d["feedback"], d["answer"]) if feedback else None,
         hint=d["task"]["hint"] if d["hinted"] and d["status"] == "answering" else None,
         assisted=d["assisted"], retry=d["retry"], disputed=d["disputed"], rating=d["rating"],
     )
@@ -98,14 +98,12 @@ def _submit(card, passage, answer, moment):
     attempt = dict(answered_at=_stamp(moment), assisted=d["assisted"], retry=d["retry"],
                    hinted=d["hinted"], revealed=d["revealed"],
                    elapsed_seconds=(moment - datetime.fromisoformat(d["started_at"])).total_seconds())
-    if d["retry"] or not d["task"]["criterion"]:
+    material = practice_model.comparison_material(d["task"], passage.text)
+    if d["retry"] or not material:
         feedback = practice_model.self_check()
     else:
         card.lock_model(int(moment.timestamp()))
-        feedback, call = practice_model.generate(card.uid, "feedback", {
-            "text": passage.text, "question": d["task"]["question"],
-            "criterion": d["task"]["criterion"], "answer": answer,
-        })
+        feedback, call = practice_model.generate(card.uid, "feedback", material | {"answer": answer})
         resolve(card.uid, d["locator"], saved=True)
         d["calls"].append(call)
     attempt["kind"] = feedback["kind"]
