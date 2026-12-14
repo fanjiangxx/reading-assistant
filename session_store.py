@@ -123,13 +123,17 @@ def get(session_id: str) -> list[Message]:
     return rows
 
 
-def messages(session_id: str) -> list[Message]:
+def owned_session(sid: str, owner_id: int | None) -> bool:
+    return owner_id is not None and sid.startswith(_prefix(owner_id))
+
+
+def messages(session_id: str, *, fresh: bool = False) -> list[Message]:
     """侧栏回看用的完整历史（不截断）。"""
     sid = (session_id or "").strip()
     if not sid:
         return []
     key = _cache_key(sid)
-    cached = cache.get_json(key)
+    cached = None if fresh else cache.get_json(key)
     if isinstance(cached, list):
         cache.bump("sess_hit")
         return cached
@@ -138,7 +142,7 @@ def messages(session_id: str) -> list[Message]:
     if rows is None:
         return list(_sessions.get(sid, []))
     # 空会话也缓存：新建的空会话反复点开时不必每次都打 MySQL。
-    if cache.set_json(key, rows, _CACHE_TTL):
+    if not fresh and cache.set_json(key, rows, _CACHE_TTL):
         cache.bump("sess_set")
     return rows
 

@@ -21,12 +21,10 @@ UNKNOWN_CITE_NOTE = (
 )
 
 
-def _find_hit(cid: str, hits: list[dict]) -> tuple[dict | None, str]:
+def find_cite_hit(cid: str, hits: list[dict]) -> tuple[dict | None, str]:
     """按 id 找证据：先精确，再唯一 `_后缀`。返回 (hit, 失败原因)。"""
-    for hit in hits:
-        if str(hit.get("id") or "").strip() == cid:
-            return hit, ""
-    candidates = [
+    exact = [hit for hit in hits if str(hit.get("id") or "").strip() == cid]
+    candidates = exact or [
         h for h in hits if str(h.get("id") or "").endswith("_" + cid)
     ]
     if len(candidates) == 1:
@@ -50,7 +48,7 @@ def check_cites(answer: str, hits: list[dict] | None) -> dict[str, Any]:
         cid = m.group(1).strip()
         page = m.group(2)
         tag = f"[{cid} p.{page}]"
-        hit, reason = _find_hit(cid, pool)
+        hit, reason = find_cite_hit(cid, pool)
         if hit is None:
             unknown.append(tag)
             continue

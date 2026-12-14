@@ -143,13 +143,13 @@ def expand_hits_prev_page(hits: list[dict] | None, problem: str, max_extra: int 
     return list(hits) + extras
 
 
-def expand_hits_same_page(hits: list[dict] | None) -> list[dict]:
+def expand_hits_same_page(hits: list[dict] | None, *, chunks: list[dict] | None = None) -> list[dict]:
     """对检索命中做同页扩窗；关闭开关或空命中则原样返回。"""
     if not hits:
         return []
     if not page_expand_enabled():
         return list(hits)
-    all_chunks: list[dict[str, Any]] = list(load_chunks())
+    all_chunks = list(load_chunks()) if chunks is None else chunks
     max_chars = _max_chars()
     neighbors = _neighbor_n()
     return [

@@ -76,9 +76,13 @@ def _iter_pieces(
     connection: RequestModel | None = None,
 ) -> Iterator[tuple[str, str]]:
     """从已取到的 hits 流式吐出 (think_piece, answer_piece)；保证与 generate 同源。"""
+    response = generate(hits, problem, history=history, passage=passage, connection=connection)
+    yield from response_pieces(response)
+
+
+def response_pieces(response) -> Iterator[tuple[str, str]]:
     from gateway import delta_text
 
-    response = generate(hits, problem, history=history, passage=passage, connection=connection)
     with closing(response):
         for chunk in response:
             if not chunk.choices:
@@ -193,10 +197,9 @@ def begin_ask(
         problem, history=history, passage=passage, connection=connection
     )
     meta = {"retrieve_query": retrieve_query, "rewrite_method": method}
+    meta["retrieved"] = retrieve(retrieve_query, doc_id=doc_id, doc_ids=doc_ids)
     hits = expand_hits_prev_page(
-        expand_hits_same_page(
-            retrieve(retrieve_query, doc_id=doc_id, doc_ids=doc_ids)
-        ),
+        expand_hits_same_page(meta["retrieved"]),
         retrieve_query,
     )
     if not hits:

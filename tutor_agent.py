@@ -30,6 +30,7 @@ from notes_store import save_note as persist_note
 from retrieve import retrieve
 from store import load_chunks
 from tutor_budget import CallLog, TutorBudget
+from tutor_evidence import TutorEvidence, excerpt, remember
 from vector_store import ensure_indexed
 
 logger = logging.getLogger(__name__)
@@ -134,14 +135,12 @@ def _llm(connection: RequestModel | None = None) -> ChatOpenAI:
     )
 
 
-def _format_hits(hits: list[dict]) -> str:
+def _format_hits(hits: list[dict], limit: int) -> str:
     if not hits:
         return "检索无命中。请换个问法，或承认证据不足。"
     lines: list[str] = []
     for h in hits:
-        text = (h.get("text") or "").replace("\n", " ").strip()
-        if len(text) > 360:
-            text = text[:360] + "…"
+        text = excerpt(h, limit)
         lines.append(
             f"- id={h.get('id')} doc={h.get('doc_id')} page={h.get('page')}\n  {text}"
         )
@@ -158,19 +157,6 @@ def _search_k() -> int:
     return max(1, min(10, k))
 
 
-def _remember_hits(bucket: list[dict], hits: list[dict]) -> None:
-    for h in hits:
-        if not any(x.get("id") == h.get("id") for x in bucket):
-            bucket.append(
-                {
-                    "id": h.get("id"),
-                    "doc_id": h.get("doc_id"),
-                    "page": h.get("page"),
-                    "text": h.get("text") or "",
-                }
-            )
-
-
 def _passage_hit(chunks: list[dict], chunk_id: str, scopes: list[str]) -> dict | None:
     return next((hit for hit in chunks
                  if hit.get("id") == chunk_id and (not scopes or hit.get("doc_id") in scopes)), None)
@@ -181,7 +167,9 @@ def _make_tools(
     bucket: list[dict],
     saved: list[dict],
     doc_ids: list[str] | None = None,
+    evidence: TutorEvidence | None = None,
 ):
+    trace = evidence or TutorEvidence()
     scope = (doc_id or "").strip() or None
     scopes = [d for d in (doc_ids or []) if d] or ([scope] if scope else [])
 
@@ -193,8 +181,9 @@ def _make_tools(
             return "query 不能为空。"
         with _RETRIEVE_LOCK:
             hits = retrieve(q, k=_search_k(), doc_ids=scopes or None)
-        _remember_hits(bucket, hits)
-        return _format_hits(hits)
+        remember(bucket, hits)
+        limit = 360
+        return trace.track("search_book", _format_hits(hits, limit), hits, limit)
 
     @tool
     def open_passage(chunk_id: str) -> str:
@@ -215,20 +204,16 @@ def _make_tools(
         start = max(0, int(loc["start"]) - 280)
         end = min(len(full), int(loc["end"]) + 280)
         window = full[start:end]
-        if not any(x.get("id") == cid for x in bucket):
-            bucket.append(
-                {
-                    "id": cid,
-                    "doc_id": name,
-                    "page": loc.get("page") or hit.get("page"),
-                    "text": hit.get("text") or "",
-                }
-            )
-        return (
+        page = loc.get("page") or hit.get("page")
+        remember(bucket, [dict(hit, page=page)])
+        result = (
             f"chunk_id={cid} doc={name} page={loc.get('page')} "
             f"offset={loc['start']}-{loc['end']}\n"
             f"—— 全书窗口 ——\n{window}"
         )
+        if page and page == hit.get("page") and hit.get("text") and hit["text"] in window:
+            return trace.track("open_passage", result, [hit], context_range=(start, end))
+        return result
 
     @tool(response_format="content_and_artifact")
     def save_note(title: str, body: str) -> tuple[str, dict]:
@@ -268,7 +253,7 @@ def _make_tools(
         q = (theme or "").strip()
         with _RETRIEVE_LOCK:
             hits = retrieve(q, k=6, doc_ids=scopes or None)
-        _remember_hits(bucket, hits)
+        remember(bucket, hits)
         if not hits:
             return (
                 f"mode={kind} topic={theme}\n"
@@ -278,14 +263,13 @@ def _make_tools(
             f"mode={kind} topic={theme}",
             "请严格依据下列要点互动（费曼：请用户讲解后逐条批改；小测：据此出 2～3 道简答）：",
         ]
+        limit = 280
         for i, h in enumerate(hits, 1):
-            text = (h.get("text") or "").replace("\n", " ").strip()
-            if len(text) > 280:
-                text = text[:280] + "…"
+            text = excerpt(h, limit)
             lines.append(
                 f"{i}. [{h.get('id')} p.{h.get('page')}] {text}"
             )
-        return "\n".join(lines)
+        return trace.track("quiz_or_feynman", "\n".join(lines), hits, limit)
 
     return [search_book, open_passage, save_note, list_notes, quiz_or_feynman]
 
@@ -385,7 +369,8 @@ def stream_tutor(
     bucket: list[dict] = []
     saved: list[dict] = []
     budget = TutorBudget(text, *_step_limits())
-    tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids)
+    evidence = TutorEvidence()
+    tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids, evidence=evidence)
     # 主线程先把索引暖起来，避免首个 tool 在线程池里撞 Chroma 初始化。
     chunks = load_chunks()
     ensure_indexed(chunks)
@@ -416,7 +401,7 @@ def stream_tutor(
             "doc_id": (doc_id or "").strip(),
             "mode": teach or "",
         },
-        "callbacks": [budget.inputs, *metrics.usage_callback(custom=connection is not None)],
+        "callbacks": [budget.inputs, evidence, *metrics.usage_callback(custom=connection is not None)],
     }
 
     answer_parts: list[str] = []
@@ -491,6 +476,7 @@ def stream_tutor(
         "type": "end",
         "answer": final,
         "hits": bucket,
+        "windows": evidence.windows(),
         "notes_saved": saved,
         "calls": budget.calls,
         "finish_reason": budget.finish_reason,

@@ -112,6 +112,7 @@ class RunLease:
         self.endpoint = endpoint
         self.rid = rid
         self.sid = (session_id or "").strip()
+        self.owner_id = None
         self.scope = (doc_id or "").strip() or None
         scopes = [item.strip() for item in (doc_ids or "").split(",") if item.strip()]
         if self.scope and self.scope not in scopes:
@@ -145,6 +146,7 @@ class RunLease:
         if not self.acquired:
             return [ServerSentEvent(raw_data="duplicate", event="done")]
         user = getattr(request.state, "user", None)
+        self.owner_id = user["id"] if user else None
         identity = f"user:{user['id']}" if user else "ip:" + _client_ip(request)
         allowed, info = rate_limit.check(identity)
         if not allowed:
@@ -161,14 +163,14 @@ class RunLease:
     def disconnected(self) -> bool:
         return self._disconnected is not None and self._disconnected.is_set()
 
-    def start(self, text):
+    def start(self, text, *, meta=None):
         if not self.sid:
             return []
         with self._lock:
             with _RID_LOCK:
                 _LIVE.setdefault(self.sid, set()).add(self)
             history = get(self.sid)
-            append(self.sid, "user", text, self.scope or "")
+            append(self.sid, "user", text, self.scope or "", **({"meta": meta} if meta else {}))
             self.user_saved = True
             return history
 

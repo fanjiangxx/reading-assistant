@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from cite_check import CITE_RE, strip_cite_note
+from cite_check import CITE_RE, find_cite_hit, strip_cite_note
 from routers.security import AUTHENTICATED, require_session
 from session_store import (
     clear,
@@ -70,13 +70,10 @@ def _backfill_message_hits(
     except Exception:  # noqa: BLE001
         return messages
     want = (doc_id or "").strip()
-    if want:
-        chunks = [c for c in chunks if str(c.get("doc_id") or "") == want]
-    by_id = {str(c.get("id") or ""): c for c in chunks}
     by_tail: dict[str, list[dict]] = {}
-    for c in chunks:
-        tail = str(c.get("id") or "").rsplit("_", 1)[-1]
-        by_tail.setdefault(tail, []).append(c)
+    for chunk in chunks:
+        tail = str(chunk.get("id") or "").rsplit("_", 1)[-1]
+        by_tail.setdefault(tail, []).append(chunk)
     messages = list(messages)
     for index, msg in enumerate(messages):
         if msg.get("role") != "assistant" or msg.get("hits"):
@@ -86,12 +83,10 @@ def _backfill_message_hits(
         seen: set[str] = set()
         for m in CITE_RE.finditer(body):
             cid = m.group(1).strip()
-            hit = by_id.get(cid)
-            if hit is None:
-                cands = by_tail.get(cid.rsplit("_", 1)[-1], [])
-                if len(cands) == 1:
-                    hit = cands[0]
-            if not hit:
+            hit, _ = find_cite_hit(cid, by_tail.get(cid.rsplit("_", 1)[-1], []))
+            if not hit or str(hit.get("page")) != m.group(2):
+                continue
+            if want and hit.get("doc_id") != want:
                 continue
             hid = str(hit.get("id") or "")
             if not hid or hid in seen:

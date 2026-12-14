@@ -14,7 +14,7 @@ PROTECTED = {
         "/upload/status", "/stats",
     ),
     "POST": (
-        "/session/clear", "/sessions/new", "/sessions/stop", "/sessions/rename",
+        "/ask/evidence", "/session/clear", "/sessions/new", "/sessions/stop", "/sessions/rename",
         "/sessions/delete", "/library/delete", "/upload", "/notes", "/stop",
     ),
     "DELETE": ("/library",),
