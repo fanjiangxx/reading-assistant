@@ -30,7 +30,7 @@ class Element {
   querySelector() { return null; }
   querySelectorAll() { return []; }
   addEventListener(name, fn) { this.handlers.set(name, fn); }
-  emit(name, data) { return this.handlers.get(name)?.({data,preventDefault() {}}); }
+  emit(name, data, submitter) { return this.handlers.get(name)?.({data,submitter,preventDefault() {}}); }
   focus() {}
 }
 
@@ -126,17 +126,17 @@ async function setup(history = null) {
   const chat=modules.get("./chat.js");
   await chat.link(id=>{ assert(modules.has(id),id); return modules.get(id); });
   await chat.evaluate();
-  const {state, runs, form, tutorMode, input, button, sourcesList} = modules.get("./state.js").namespace;
+  const {state, runs, form, input, button, sourcesList} = modules.get("./state.js").namespace;
   const sse = modules.get("./chat-stream.js").namespace;
   chat.namespace.bindComposer();
   sse.bindRunUnload();
   state.selectedBook="D";
-  function submit(sid, question, tutor) {
+  async function submit(sid, question, tutor) {
     state.currentSessionId = sid;
     input.value=question;
-    tutorMode.checked=tutor;
-    const result=form.emit("submit");
-    return result;
+    const before=streams.length;
+    await form.emit("submit",null,tutor ? document.querySelector("#deep-ask") : button);
+    if (streams.length>before) assert.equal(parse(streams.at(-1).url).pathname,tutor?"/tutor":"/ask");
   }
   function confirm(mode) {
     confirmed = mode === "ok";

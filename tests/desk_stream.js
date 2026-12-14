@@ -37,10 +37,9 @@ exports.check = async ({load, js, until, click, text}) => {
   async function turn(parts, expected, replace) {
     const tutor = replace !== undefined;
     const question = "请核对数字 " + parts[0];
-    if (tutor) await click("#tutor-mode");
     await click("#problem");
     await text(question);
-    await click("#go");
+    await click(tutor?"#deep-ask":"#go");
     await until("currentRun()?.phase==='answering'");
     const {res, url, messages} = pending;
     assert.equal(url.pathname, tutor ? "/tutor" : "/ask");

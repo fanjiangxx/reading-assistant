@@ -9,13 +9,12 @@ import {
   clearEvidence,
   followDraft,
   uniqueQuote,
-  feynmanMode,
+  deepAsk,
   form,
   input,
   runs,
   sourcesList,
-  state,
-  tutorMode
+  state
 } from "./state.js";
 
 function newRequestId() {
@@ -27,13 +26,11 @@ function newRequestId() {
   );
 }
 
-export function bindComposerMode() {
-  bindFollowups();
-  if (feynmanMode && tutorMode) {
-    feynmanMode.addEventListener("change", () => {
-      if (feynmanMode.checked) tutorMode.checked = true;
-    });
-  }
+function teachingRequest(problem) {
+  const request = problem.replace(/^(?:请\s*)?(?:帮我\s*)?/, "");
+  if (/^(?:出题|考考我|给我出题|来个小测|quiz\b)/i.test(request)) return "quiz";
+  if (/^(?:让我讲一遍|核对我的讲解|听我讲一遍)/.test(request)) return "feynman";
+  return "";
 }
 
 export function bindComposer() {
@@ -70,10 +67,8 @@ export function bindComposer() {
       return;
     }
 
-    const useFeynman = !!(feynmanMode && feynmanMode.checked);
-    if (useFeynman && tutorMode) tutorMode.checked = true;
-    const useTutor = !follow && (!!(tutorMode && tutorMode.checked) || useFeynman);
-    const label = follow ? "助手 · 追问" : useFeynman ? "导师 · 费曼" : useTutor ? "导师" : "助手";
+    const useTutor = !follow && event.submitter === deepAsk;
+    const label = follow ? "助手 · 追问" : useTutor ? "助手 · 深入查证" : "助手";
     const passageToSend =
       !useTutor && state.pendingPassage ? state.pendingPassage.slice(0, 800) : "";
 
@@ -161,13 +156,8 @@ export function bindComposer() {
       if (state.selectedBook) {
         url += "&doc_id=" + encodeURIComponent(state.selectedBook);
       }
-      if (useFeynman) {
-        const lower = problem.toLowerCase();
-        const quizHint =
-          /小测|出题|考考我|quiz|测验/.test(problem) ||
-          lower.includes("quiz");
-        url += "&mode=" + encodeURIComponent(quizHint ? "quiz" : "feynman");
-      }
+      const mode = useTutor && teachingRequest(problem);
+      if (mode) url += "&mode=" + mode;
       if (passageToSend) {
         url += "&passage=" + encodeURIComponent(passageToSend);
       }
@@ -191,7 +181,7 @@ export function bindComposer() {
   });
 }
 
-function bindFollowups() {
+export function bindFollowups() {
   const get=id=>document.getElementById(id);
   const actions=get("evidence-actions"), question=get("evidence-question"), chosen=get("chosen-evidence");
   const hint=get("proof-hint"), followup=get("followup-form"), ask=get("ask-proof");

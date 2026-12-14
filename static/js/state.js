@@ -93,9 +93,7 @@ export const passagePreview = document.querySelector("#passage-preview");
 
 export const clearPassageBtn = document.querySelector("#clear-passage");
 
-export const tutorMode = document.querySelector("#tutor-mode");
-
-export const feynmanMode = document.querySelector("#feynman-mode");
+export const deepAsk = document.querySelector("#deep-ask");
 
 export const runs = new Map();
 

@@ -233,8 +233,7 @@ async function composer(ctx,failures) {
   assert.equal(stop.length,1);
   assert.equal(stop[0].method,"POST");
   assert(stop[0].rid && stop[0].rid===sent[0].rid && stop[0].session_id===sent[0].session_id);
-  await click("#tutor-mode");
-  await click("#go");
+  await click("#deep-ask");
   await until("!!document.querySelector('.answer .cite')");
   assert.equal(asks.length,1);
   const [route,q]=asks[0];

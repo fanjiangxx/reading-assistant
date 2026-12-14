@@ -94,10 +94,9 @@
               <div id="question-edge" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="上下拖动或按方向键调整问题框高度" aria-controls="problem"></div>
               <textarea id="problem" name="problem" rows="3" aria-label="问题" placeholder="向这本书提问，输入 # 添加其他书…" autocomplete="off"></textarea>
               <div class="mode-row">
-                <label title="可多轮查阅书中内容"><input type="checkbox" id="tutor-mode">导师</label>
-                <label title="先讲再批，也可以让导师出题"><input type="checkbox" id="feynman-mode">费曼小测</label>
+                <button id="deep-ask" type="submit" title="只对本题多次检索，也可写「考考我」或「让我讲一遍」">深入查证 <small>多次检索</small></button>
                 <button type="button" id="question-size" aria-controls="problem" aria-expanded="false">展开</button>
-                <button class="btn" id="go" type="submit" title="发送问题（Enter）"><i data-icon="send"></i></button>
+                <button class="btn" id="go" type="submit" aria-label="发送问题" title="发送问题（Enter）"><i data-icon="send"></i></button>
               </div>
             </form>
           </div>

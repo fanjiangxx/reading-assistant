@@ -275,9 +275,8 @@ async function checkDesk(){
     await until("document.querySelector('#problem').value==='草稿留在原会话'");
     await click("#add-book");
     await click(".mention-item");
-    await click("#tutor-mode");
     assert(await js("(()=>{const b=document.querySelector('#go'),r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+10,r.y+10)) && !b.disabled})()"));
-    await click("#go");
+    await click("#deep-ask");
     await until("!!document.querySelector('.answer .cite')");
     assert.equal(asks.length,1);
     assert.equal(asks[0][0],"/tutor");

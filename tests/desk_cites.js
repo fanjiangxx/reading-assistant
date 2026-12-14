@@ -66,10 +66,9 @@ exports.check = async ({load,js,click,until,text,send,settle,size,tab}) => {
   async function begin(path) {
     messages.length = 0;
     await open();
-    if (path==="/tutor") await click("#tutor-mode");
     await click("#problem");
     await text(question);
-    await click("#go");
+    await click(path==="/tutor"?"#deep-ask":"#go");
     await until("document.querySelectorAll('#sources-list .hit').length===2 && !!document.querySelector('.answer')");
     assert.equal(route,path);
   }

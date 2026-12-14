@@ -189,10 +189,9 @@ exports.check=async ctx=>{
       assert(await js("!!document.querySelector('#passage-chip.on')"));
     }
     if (when==="save") await editor();
-    if (when==="tutor") await click("#tutor-mode");
     if (when==="save" || when==="ask" || when==="tutor") {
       waitFor=when==="save"?"/auth/me":"/sessions/messages";
-      await click(when==="save"?"#model-save":"#go");
+      await click(when==="save"?"#model-save":when==="tutor"?"#deep-ask":"#go");
       await eventually(()=>!!release,"old response was not held");
       await switchUser();
       release();
@@ -271,8 +270,7 @@ exports.check=async ctx=>{
     const stopped=count(stopPath)[0];
     assert(first.rid && first.sid && first.rid===stopped.rid && first.sid===stopped.sid);
     assert.equal(count("/tutor").length,0);
-    await click("#tutor-mode");
-    await click("#go");
+    await click("#deep-ask");
     await until(live);
     assert.equal(count("/ask").length,1);
     assert.equal(count("/tutor").length,1);
