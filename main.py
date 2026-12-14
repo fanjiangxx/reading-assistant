@@ -19,7 +19,7 @@ with startup_environment(__name__, override=True):
     import rate_limit
     from db import status as db_status
     from observability import langsmith_tracing_on, log_langsmith_status
-    from routers import chat, library, model_settings, notes, reader, sessions
+    from routers import chat, library, model_settings, notes, practice, reader, sessions
     from routers.security import AuthenticationRequired, unauthenticated_response
 
 _ROOT = Path(__file__).resolve().parent
@@ -46,7 +46,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_exception_handler(AuthenticationRequired, unauthenticated_response)
-for router in (auth.router, library.router, sessions.router, reader.router, chat.router, notes.router, model_settings.router):
+for router in (
+    auth.router, library.router, sessions.router, reader.router, chat.router, notes.router,
+    model_settings.router, practice.router,
+):
     app.include_router(router)
 
 

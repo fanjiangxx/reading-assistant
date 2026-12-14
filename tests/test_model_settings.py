@@ -111,7 +111,7 @@ def success(response, config):
     assert data == dict(source="default" if config is DEFAULT else "custom",
                         base_url=config["base_url"], model=config["model"], has_key=True,
                         allowed_base_urls=data["allowed_base_urls"], persistence="session",
-                        scopes=["ask", "tutor"])
+                        scopes=["ask", "tutor", "practice"])
     assert all(c["base_url"] in data["allowed_base_urls"] for c in (DEFAULT, ALICE, BOB))
     return data
 

@@ -58,7 +58,7 @@ class Connection:
             "has_key": bool(self.key),
             "allowed_base_urls": list(ALLOWED_BASE_URLS),
             "persistence": "session",
-            "scopes": ["ask", "tutor"],
+            "scopes": ["ask", "tutor", "practice"],
         }
 
 

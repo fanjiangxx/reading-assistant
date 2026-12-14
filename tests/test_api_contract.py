@@ -11,11 +11,12 @@ PROTECTED = {
         "/ask", "/tutor", "/sessions", "/sessions/messages", "/library", "/book",
         "/book/text", "/book/pages", "/book/page", "/book/structure", "/book/locate",
         "/book/toc", "/book/section", "/book/context", "/notes", "/notes/{note_id}",
-        "/upload/status", "/stats",
+        "/upload/status", "/stats", "/practice", "/practice/{pid}",
     ),
     "POST": (
         "/ask/evidence", "/session/clear", "/sessions/new", "/sessions/stop", "/sessions/rename",
         "/sessions/delete", "/library/delete", "/upload", "/notes", "/stop",
+        "/practice", "/practice/{pid}",
     ),
     "DELETE": ("/library",),
 }
@@ -37,7 +38,8 @@ MODEL_SETTINGS = {
 )
 def test_protected_routes_require_login(monkeypatch, method, path):
     monkeypatch.setattr(main.auth, "user_from_request", lambda _: None)
-    response = TestClient(main.app).request(method, path.replace("{note_id}", "sample"))
+    target = path.replace("{note_id}", "sample").replace("{pid}", "sample")
+    response = TestClient(main.app).request(method, target)
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
     assert response.json() == {"ok": False, "error": "未登录，请先登录。"}
