@@ -9,7 +9,7 @@ from collections.abc import Iterator
 
 from langsmith.wrappers import wrap_openai
 from openai import OpenAI
-from openai.types.chat import ChatCompletionChunk
+from openai.types.chat import ChatCompletionChunk, ChatCompletionMessageParam
 from openai.types.chat.chat_completion_chunk import ChoiceDelta
 
 import metrics
@@ -81,7 +81,13 @@ def delta_text(delta: ChoiceDelta) -> tuple[str, str]:
     return (reasoning if isinstance(reasoning, str) else ""), content or ""
 
 
-def chat(user: str, system: str, *, connection: RequestModel | None = None) -> Iterator[ChatCompletionChunk]:
+def chat(
+    user: str,
+    system: str,
+    *,
+    connection: RequestModel | None = None,
+    history: list[ChatCompletionMessageParam] | None = None,
+) -> Iterator[ChatCompletionChunk]:
     """厂商特定参数仅沿用在项目默认连接上。"""
     model = connection.name if connection else os.environ.get("FINRAG_MODEL")
     if not model:
@@ -101,6 +107,7 @@ def chat(user: str, system: str, *, connection: RequestModel | None = None) -> I
                 model=model,
                 messages=[
                     {"role": "system", "content": system},
+                    *(history or ()),
                     {"role": "user", "content": user},
                 ],
                 stream=True,

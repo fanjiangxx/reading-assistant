@@ -165,7 +165,9 @@ def test_multiturn_review_only_selected_material_and_original(desk):
     again = review(desk, revised, selections=[], rid="again", question="还缺什么？")
     final = graph(desk, desk.client.post(POST, json=again))
     assert final["parent_turn_id"] == revised["turn_id"]
-    assert REVIEW in desk.bodies[-1]["messages"][-1]["content"]
+    messages = desk.bodies[-1]["messages"]
+    assert messages[-2] == {"role": "assistant", "content": REVIEW}
+    assert messages[-1] == {"role": "user", "content": again["question"]}
     rows = history(desk)
     assert [m["content"] for m in rows] == [
         sdk.QUESTION, ANSWER, body["question"], REVIEW, again["question"], "仍缺少范围。",

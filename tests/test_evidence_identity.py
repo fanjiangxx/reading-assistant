@@ -124,9 +124,12 @@ def test_short_retrieved_text_retains_opened_range_not_neighbor_authority(books,
     assert books.client.post(proof.POST, json=body).status_code == 409
     books.plan.append(sdk.text_stream("有待核实。", "stop"))
     proof.graph(books, books.client.post(proof.POST, json=body | dict(selections=[])))
-    prompt = books.bodies[-1]["messages"][-1]["content"]
+    messages = books.bodies[-1]["messages"]
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
+    prompt = messages[1]["content"]
     assert TARGET in prompt
     assert proof.EXTRA["text"] not in prompt
+    assert proof.EXTRA["text"] not in str(messages)
 
 
 @pytest.mark.parametrize("searched", [False, True])
