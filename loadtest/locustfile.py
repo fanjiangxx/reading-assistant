@@ -6,7 +6,7 @@
 - 这里选的都是页面打开时真会发的请求：登录态校验、书库、会话列表。
 - `wait_time = constant(0)`：不模拟人类思考，测的是服务上限；报告里要写明。
 
-用法见 loadtest/README.md。
+用法见 loadtest/LOADTEST.md。
 """
 
 from __future__ import annotations

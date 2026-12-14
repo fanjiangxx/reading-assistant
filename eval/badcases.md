@@ -140,4 +140,4 @@ Numbers below point to checked-in artifacts under `eval/runs/` or vault `项目/
 5. **Query Rewrite for follow-ups** (case 9): rewrite ≠ string concat.  
 6. **18→27→29→正式30/34** (case 11): hybrid + grade/expand + MD-strip regrade; `20261203_185537.jsonl` + `*_regrade_md.json`.
 
-Also see vault `项目/FinRAG/面试口述-数字与演示.md`.
+写进演示稿的数字与口径见 `README.md` 的「实测数字」一节。

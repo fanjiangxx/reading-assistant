@@ -6,23 +6,56 @@
 
 当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。固定评测集正式分：**34/34**（bge-small-zh 直跑 `eval/runs/20261210_025746.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
-<!-- TODO(截图)：补 3 张界面图到 docs/images/ 并在「界面」一节引用——
-     ① 主界面（书库 + 对话 + 右侧证据，回答带 [文档 p.N]）
-     ② 导入抽屉（导入队列）
-     ③ 看原件（带表格的财务页，显示「第 N / 276 页」）
-     提交前确认不包含个人信息或无关内容。 -->
+**已有账号且确认环境独享？** 登录后点「设置」→「模型服务」，跳过「测试当前连接」，选服务地址、填模型名、最后填新密钥，直接点「测试并保存」。共享账号只看状态，不填私人密钥。[首次启动前先看这里](#首次部署与启动)。
 
-## 60 秒跑起来
+## 界面预览
 
-| 步 | 做什么 | 该看到什么 |
-|---|---|---|
-| 1 | `git clone https://github.com/fanjiangxx/reading-assistant.git`，`cd reading-assistant`，`Copy-Item env.example .env` 并填 `DEEPSEEK_API_KEY` | `.env` 就位（不会进 Git） |
-| 2 | `docker compose up -d --build`（**首次 5–15 分钟**，取决于网络：torch + LibreOffice 让镜像约 4–5GB；镜像已就绪后 30 秒内起） | `api / worker / mysql / redis` 四个容器 Up |
-| 3 | 打开 <http://127.0.0.1:8001/>，登录 `demo / demo123` | 进书库，左侧有书（没有就下一步导入） |
-| 4 | 「导入书籍」丢一本 PDF，等队列走到 `完成 · N 段` | 书出现在左侧，页面不卡（索引在 worker 里跑） |
-| 5 | 选中它，问「2025 年公司营业收入是多少？」 | 流式回答 + `[文档 p.N]` 引用 + 右侧命中证据可点 |
+**研读台**　对照正文、问答与引用原文。图中书目为虚构，问答为模拟数据。
 
-> 没有 API Key 也能起来，但提问会报错；`data/` 里至少放一本书，或先用自带的 `data/sample_note.txt`。
+![研读台三栏视图](docs/images/reading-desk.png)
+
+**书库**　搜索和切换阅读材料。图中使用虚构书目与模拟数据。
+
+![书库列表和搜索入口](docs/images/library.png)
+
+**双书引证**　两份公开一季报都在第 2 页列出营业收入。右侧定位阳光电源原文，中间仍显示科大讯飞。图中使用公开节选和预设回答的离线回放。
+
+![同页码下核对不同报告的引证](docs/images/quarterly-citations.png)
+
+## 设置模型服务
+
+1. **先确认独享。** 仅在本人独用的本机、项目和数据库中用独立账号操作。共享演示账号只看状态，不填私人密钥，也不要把密钥发到聊天中。离线回放不能编辑模型连接。
+2. **只看状态，跳过「测试当前连接」。** 登录后点顶栏「设置」→「模型服务」。打开面板只读取状态。「当前生效 · 应用默认」或「当前生效 · 自定义」表示当前选择。点「测试当前连接」会尝试调用原来生效的服务，不会测试刚输入的内容，原连接配置不全时可能失败。
+3. **直接测试新连接。** 在「编辑连接」从支持列表选「服务地址」，填服务商给出的「模型名」，最后填「新 API 密钥」。换地址会清空新密钥。点「测试并保存」，看到「测试通过，已保存并生效。」后核对当前地址和模型名，再用非敏感文本提问。已存密钥不回显，每次保存都要重新输入。
+4. **失败先核对。** 新连接测试失败会保留原连接。显示「上次读取 · 待确认」时点「重新读取」。另一标签页换号后，旧页在下次操作检测到变化时才会停止。请重新进入研读台，核对账号后手动操作。同账号另一页先恢复默认时，旧页遇到保存冲突会重读设置。
+5. **留意回退。** 「恢复默认」→「确认恢复」移除自定义连接。同账号在同一服务进程内共享设置，保存后在内存中保留 1 小时，刷新仍在，不改写 `.env`。到期、服务重启或恢复默认后，后续问答、相关改写和导师可能再次使用原配置。继续前先核对状态。
+
+**页面保存不等于评测已配置。** 当前登录用户在同一服务上使用普通问答（`/ask`）和导师（`/tutor`）时可复用生效连接，无需复制密钥或公开服务。基线评测与导师评测（基础、难题）另起进程直接调用 Python 函数，不读取页面登录态或内存连接。
+
+新建会话按账号检查访问权限，旧记录、旧式会话编号、书库和笔记仍可能共享。
+
+## 首次部署与启动
+
+首次获取项目可运行 `git clone https://github.com/fanjiangxx/reading-assistant.git`，再执行 `cd reading-assistant`。已有项目直接进入根目录。
+
+1. **确认访问范围。** 机器、项目、数据库和登录账号都应由本人独享。默认 Compose 的 API、MySQL、Redis 端口映射没有限定宿主地址。用浏览器打开回环地址不能保证只有自己能访问。未确认独享时，不填写私人密钥。
+2. **只在首次部署时预设登录。** 在项目根目录打开 PowerShell，仅当没有 `.env` 时用 `Copy-Item env.example .env` 创建，已有配置不要覆盖。在新配置中设置自己的用户名 `FINRAG_DEMO_USER`、独立密码 `FINRAG_DEMO_PASSWORD`，并为 `FINRAG_JWT_SECRET` 另设随机的会话签名密钥。不要把模型密钥当作登录密码或签名密钥。
+3. **先确认 PDF 处理方式。** 登录或恢复登录可能自动选书。缓存未命中时，索引、读取或导入符合条件的 PDF 可能通过原连接发送图表页图像。若不希望发出此类请求，启动前设置 `FINRAG_VLM_CAPTION=0`。它只关闭 PDF 图表说明，页面切换模型也不会改变这条路径。未核实原连接前先别提问或导入 PDF，练习用非敏感文本。
+4. **在宿主机预检。** Windows PowerShell 进入项目根目录。需已有 Python 3.13+ 的 `.venv` 和项目依赖（含 `python-dotenv`，使用 uv 时先完成 `uv sync`）。在启动容器前运行下面的命令。
+
+```powershell
+.\.venv\Scripts\python.exe .\project_env.py
+```
+
+- 退出 1 时先处理提示。重复定义按字段名和行号核对，`DEEPSEEK_BASE_URL`、`FINRAG_MODEL`、`DEEPSEEK_API_KEY` 各只保留一条定义，再预检。Windows 上大小写不同也可能重复。读取失败时检查权限与 UTF-8 编码。
+- 退出 0 仍需看提示。只有“未发现重复定义”表示已检查，空文件也可能通过。找不到文件或禁用加载时提示“未检查源文件”。预检不验证密钥、地址或模型能否使用。容器中的环境变量已经合并，无法倒查源文件中的重复行。
+- 网站从源文件加载时以文件为先。导师基础和难题评测按字段优先用进程值，文件只补缺项。注入评测只在启动时预检，不从文件加载模型配置，须事先在评测进程中提供上述三项。页面保存的连接不供这些独立进程使用。
+
+**启动完整应用。** 确认预检结果后，打开 Docker Desktop，运行 `docker compose up -d --build`。等 MySQL 可用后打开 <http://127.0.0.1:8001/>（如改过端口，用实际映射端口），按 Ctrl+F5 强制刷新，用预设账号登录。数据库不可用时无法正常完成首次登录。
+
+启动时可创建预设名称的新用户，或为缺少密码哈希的账号补上密码记录。已有密码不会被覆盖，旧账号不会自动撤销。页面没有自助注册或改密入口。已有部署请使用原有独立账号，不能靠修改预设值重置密码或取得独占权限。
+
+登录后按上方步骤切换并核对连接。可先用 `data/sample_note.txt`，等处理完成后选中它提问，点引用查看原文。
 
 ## 一眼看懂
 
@@ -90,7 +123,7 @@ graph LR
 - 评测：`eval/run_baseline.py`（问答，汇总 refuse / cite_ok）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf/rrf_rerank 金标页召回对比）
 - **Badcase 册（5g）：** [`eval/badcases.md`](eval/badcases.md) — 检索/切块/生成等失败案例（症状 / 根因 / 状态 / 复现）
 - 表格窄路径：对成本构成表若干行（原材料 / 人工工资 / 折旧 / 能源）的同比或金额问法，从 PDF 抽数后计算或直接回报
-- **压测（P3）：** `loadtest/` 下 Locust 场景压「登录态 + 书库 + 会话列表」读路径，不把外部 LLM 算进 QPS；30 并发实测约 **403 req/s、P95 150ms**（本机 compose，详见 `loadtest/README.md`）
+- **压测（P3）：** `loadtest/` 下 Locust 场景压「登录态 + 书库 + 会话列表」读路径，不把外部 LLM 算进 QPS；30 并发实测约 **403 req/s、P95 150ms**（本机 compose，详见 `loadtest/LOADTEST.md`）
 - 成本与首字延迟（P2-4）：`metrics.py` 记每次模型调用的 token 用量（provider 回传）、模型首字延迟、整轮耗时与成本估算；`GET /stats` 看总量与 p50/p95。口径同 OpenTelemetry GenAI 的 `gen_ai.usage.*`，字段名与 LangSmith `usage_metadata` 对齐
 
 ## Stack
@@ -100,8 +133,8 @@ Python 3.13+ · FastAPI · LangChain · Chroma · PyMuPDF · MySQL/Redis · MCP�
 
 ## Requirements
 
-- Python `>=3.13`（本机 venv 路径）或 **Docker Desktop**（Compose 路径）
-- LLM API Key（DeepSeek 或兼容 OpenAI Chat Completions 的服务）
+- **完整应用**：按本文在宿主机预检需 Python 3.13+、项目 `.venv` 和项目依赖，使用 Compose 另需 Docker Desktop。按首次部署要求备好配置文件和 MySQL 后，可先不填默认模型密钥，登录后进入设置。调用真实模型时需有效连接。
+- **离线三问**：需本机 Python 3.13+、项目静态资源、回放数据和浏览器。使用预设回答，无需 Docker、登录或模型密钥。
 - 可选：将年报 PDF 放到 `data/2025年美的财务报告.pdf`（该路径已加入 `.gitignore`）
 
 ## Setup
@@ -140,7 +173,7 @@ CI：GitHub Actions（`.github/workflows/tests.yml`）只装**被 import 的最�
 
 ## Configuration
 
-复制 `env.example` 为 `.env` 并填写密钥（`.env` 不会进入 Git）：
+先看[首次部署与启动](#首次部署与启动)。下方仅示意配置格式，已有文件请按字段修改，不要覆盖文件或在末尾重复追加。共享环境不要填私人密钥。
 
 ```text
 DEEPSEEK_API_KEY=your_key
@@ -207,10 +240,10 @@ LANGSMITH_PROJECT=finrag-tutor
 - `list_docs`：看有哪些书（`doc_id` = 文件名）
 - `search_filings(query, doc_id?, top_k?)`：检索片段，带 `page`
 
-**1）先确认本机能直接调通（不经过 Cursor）：**
+**1）先确认本机能直接调通（不经过 Cursor）：** 先将下方两段示例中的 `<PROJECT_ROOT>` 替换为你本机包含 `mcp_server.py` 的项目根目录，不带末尾分隔符。PowerShell 路径用单反斜杠（`\`），JSON 路径用双反斜杠（`\\`）。
 
 ```powershell
-cd "D:\obsidian\试用\ai应用开发\finrag_min_hand"
+cd "<PROJECT_ROOT>"
 .\.venv\Scripts\python.exe -c "from mcp_server import list_docs, search_filings; print(list_docs()); print(search_filings('营业收入', top_k=2))"
 ```
 
@@ -224,11 +257,11 @@ cd "D:\obsidian\试用\ai应用开发\finrag_min_hand"
 {
   "mcpServers": {
     "finrag-search": {
-      "command": "D:\\obsidian\\试用\\ai应用开发\\finrag_min_hand\\.venv\\Scripts\\python.exe",
+      "command": "<PROJECT_ROOT>\\.venv\\Scripts\\python.exe",
       "args": [
-        "D:\\obsidian\\试用\\ai应用开发\\finrag_min_hand\\mcp_server.py"
+        "<PROJECT_ROOT>\\mcp_server.py"
       ],
-      "cwd": "D:\\obsidian\\试用\\ai应用开发\\finrag_min_hand"
+      "cwd": "<PROJECT_ROOT>"
     }
   }
 }
@@ -271,13 +304,13 @@ python eval/demo_query_rewrite.py
 
 ### Docker Compose（推荐演示「能一键起」）
 
-先装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，保证 `.env` 已填密钥，`data/` 里有年报 PDF（或至少有样例 TXT/MD）。
+先装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，按[首次部署与启动](#首次部署与启动)在宿主机完成配置预检。若希望在前台查看日志，可改用以下命令启动。
 
 ```powershell
 docker compose up --build
 ```
 
-浏览器打开 <http://127.0.0.1:8001/> ，问一题；右侧应出现原文页码。  
+等 MySQL 可用后打开 <http://127.0.0.1:8001/>，按 Ctrl+F5 刷新，登录并核对[模型服务](#设置模型服务)后再用非敏感样例提问。
 `chroma_db` 与 HuggingFace 模型缓存在 named volume 里，重建容器不丢索引/缓存。停服务：`Ctrl+C` 或另开终端 `docker compose down`。
 
 注意：`./data` 已改为**读写挂载**，网页「导入书籍 / 删除书籍」在容器里可用。首次构建会装 PyTorch / sentence-transformers，体积与耗时都偏大，属本地 embedding 演示的代价。
@@ -314,7 +347,7 @@ uv pip install -r loadtest/requirements.txt
 .\loadtest\run.ps1 -Users 30 -SpawnRate 5 -Seconds 40 -Tag my_run
 ```
 
-2026-12-08 本机结果：30 并发 **403 req/s、P95 150ms、0 失败**；基线（无连接池/无书库缓存）24.5 req/s、P95 1700ms。CSV 在 `loadtest/results/`，方法、边界和排障见 [`loadtest/README.md`](loadtest/README.md)。  
+2026-12-08 本机结果：30 并发 **403 req/s、P95 150ms、0 失败**；基线（无连接池/无书库缓存）24.5 req/s、P95 1700ms。CSV 在 `loadtest/results/`，方法、边界和排障见 [`loadtest/LOADTEST.md`](loadtest/LOADTEST.md)。  
 注意：这是单 API 容器、单 uvicorn 进程的本地数字，不是生产集群承诺；`wait_time=0` 测的是服务上限。
 
 端到端验收清单（Docker / LangSmith / 三条演示路径）：[`eval/demo_acceptance_B.md`](eval/demo_acceptance_B.md)。
@@ -521,7 +554,7 @@ python table_yoy_demo.py 人工工资
 
 ## Limitations
 
-当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，连不上自动降级为内存 + 目录扫描，demo 不受影响）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；多轮/歧义 9/9（m007 是 judge 证据截断，修后 9/9）；T4 五配置矩阵：rrf/bm25/k=1 20/20，vector 修索引后 18/20 → 换 bge 后 20/20；judge 尚未做人工一致率校准。正式问答分 **34/34**（`eval/runs/20261210_025746.jsonl`），这是覆盖/回归集，不是通用难度基准。间接提示注入只做**提示级缓解**（证据声明为不可信数据 + 冲突并列呈现）+ 7 道注入题的回归，**不是硬防护**；证据清洗、输入侧分类模型、输出侧二次校验都没做。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
+当前版本不包含：通用表格解析、注册/改密/OAuth2、以及生产级多副本部署。业务数据库已进 N2：`users` / `documents` / `sessions` 三张薄表（`FINRAG_DB=auto`，部分读取可回退到内存和目录扫描，正常首次登录仍需 MySQL）。Redis 已进 N3：会话缓存 + 限流（`FINRAG_REDIS=auto`，连不上自动退回 MySQL 并放行，问答不中断）。N4 起 `/ask`、`/tutor`、会话、书库、原文、笔记、上传都要 JWT；demo 单用户，生产要换 `FINRAG_JWT_SECRET` 并补吊销/注册。P1 上传走 Redis 队列 + 单 worker；大文件索引不阻塞页面，但 worker 不做多副本。P3 压测只覆盖读路径：30 并发约 403 req/s / P95 150ms（本机单容器），不是 `/ask` 的 LLM 吞吐，也不是生产集群承诺；60 并发开始饱和。Tutor 评测 20 题偏基础（首轮 19/20，校准后 20/20）；难题集 20 题首轮 15/20（拒答 gate 误伤），修后 20/20；多轮/歧义 9/9（m007 是 judge 证据截断，修后 9/9）；T4 五配置矩阵：rrf/bm25/k=1 20/20，vector 修索引后 18/20 → 换 bge 后 20/20；judge 尚未做人工一致率校准。正式问答分 **34/34**（`eval/runs/20261210_025746.jsonl`），这是覆盖/回归集，不是通用难度基准。间接提示注入只做**提示级缓解**（证据声明为不可信数据 + 冲突并列呈现）+ 7 道注入题的回归，**不是硬防护**；证据清洗、输入侧分类模型、输出侧二次校验都没做。网页导入与混合检索（向量 + BM25 + RRF）已包含；可选 CrossEncoder Rerank（本集无增益，默认关）。Compose 为 api + worker + mysql + redis 单机演示，不是云上生产方案。
 
 ## License
 
