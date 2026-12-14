@@ -18,7 +18,7 @@
 |---|---|---|---|
 | R1 | 产品代码不得出现具体书名、文件名、专有章节词 | `tests/test_no_book_hardcode.py` | CI 红 |
 | R2 | 检索范围必须显式；默认只有当前书；全库必须由用户显式发起 | `tests/test_scope.py` | CI 红 |
-| R3 | 前端契约：`#` 触发选书、跨书引用只跳右栏不动中间栏、`hidden` 必须真隐藏 | `tests/test_frontend_contract.py` | CI 红 |
+| R3 | 前端原生模块通过 Node 语法校验。选书、证据定位、登录卡片、遮罩与静态资源引用通过契约测试 | `tests/test_frontend_contract.py` | CI 红 |
 | R4 | 检索无果只许用固定拒答句 `无法从书中确认这个问题` | `tests/test_doc_contract.py::test_refusal_sentence_exact` | CI 红 |
 | R5 | 用户可见提示里不得出现内部核对词（疑似 / 未采信 / 需并列说明） | `tests/test_generate_prompt.py` | CI 红 |
 | R6 | 仓库文本面向用户：不得引用 vault 专属产物（`[[...]]`、面试口述、排障故事、待决清单、简历） | `tests/test_doc_contract.py::test_repo_docs_are_user_facing` | CI 红 |
@@ -29,6 +29,10 @@
 | R11 | 成本构成表只处理"文档存在 + 是 PDF + 问句点名支持行"，不许当通用表格引擎 | `tests/test_table_calc.py` | CI 红 |
 | R12 | EPUB 正文顺序按 `spine`，不按 `manifest`；入库与阅读区必须同源 | `tests/test_epub_order.py` | CI 红 |
 | R13 | 遇到"该用哪种做法"的纠结，先查行业主流做法，结论写进 `DECISIONS.md`（含来源与日期） | `tests/test_decisions.py` | CI 红 |
+| R14 | Python 必须通过 Ruff 静态检查 | `.github/workflows/tests.yml` | CI 红 |
+| R15 | main.py 与 index.html 各不超过 250 行，JS 模块不超过 600 行，其他文件与函数遵守体积基线 | `tests/test_harness_guards.py::test_product_size_budgets` | CI 红 |
+| R16 | 产品代码不得新增无行为的空壳透传函数 | `tests/test_harness_guards.py::test_no_empty_product_wrappers` | CI 红 |
+| R17 | 受保护 API 显式鉴权，路径、方法、版本响应及缓存契约均须稳定 | `tests/test_api_contract.py` | CI 红 |
 
 ## 无法机械化的（留在 AGENTS.md，靠判断）
 
