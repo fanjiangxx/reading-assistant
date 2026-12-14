@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from unicodedata import normalize
 
+from source_identity import unique_start
+
 
 def _compact(value: str) -> str:
     return "".join(c for c in normalize("NFKC", value).casefold() if c.isalnum())
@@ -12,6 +14,39 @@ def _compact(value: str) -> str:
 
 def _cells(line: str) -> list[str]:
     return [c.strip() for c in re.split(r"[|｜\t]", line.strip(" |｜\t"))]
+
+
+def units(text: str) -> list[str]:
+    parts = re.split(r"(?<=[。！？!?])|(?<=\.)(?=\s|$)|[\r\n]+", text)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def source_units(text: str) -> list[str]:
+    return [
+        unit for unit in units(text)
+        if 4 <= len(unit) <= 220 and not unit.endswith(("，", ",", "；", ";", "：", ":", "…", "..."))
+        and any(c.isalnum() for c in unit) and unique_start(text, unit) is not None
+    ]
+
+
+def _data_row(unit: str) -> bool:
+    cells = _cells(unit)
+    if len(cells) == 1:
+        cells = unit.split()
+    return sum(bool(re.fullmatch(r"[-+−]?\d[\d,.，]*[%％]?", c)) for c in cells[1:]) >= 2
+
+
+def evidence(material: dict, *, question: bool) -> dict[str, str]:
+    """Only the current selection supplies text. IDs are local to this request."""
+    text = material["text"]
+    available = source_units(text)
+    rows = {line for line in units(text) if _data_row(line)}
+    preferred = [line for line in available if line in rows] if rows else available
+    targets = {material.get("criterion"), material.get("companion")}
+    if not question:
+        # Legacy cards may predate the preference for numeric rows.
+        preferred = preferred + [line for line in available if line in targets and line not in preferred]
+    return {f"E{i}": line for i, line in enumerate(preferred, 1) if question or line in targets}
 
 
 @dataclass(frozen=True)
