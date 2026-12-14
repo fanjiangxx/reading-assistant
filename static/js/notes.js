@@ -85,7 +85,7 @@ export async function refreshNotes() {
     if (!notes.length) {
       const li = document.createElement("li");
       li.innerHTML =
-        '<p class="empty">还没有笔记。答完后点「存成笔记」，或让 Tutor 记下来。</p>';
+        '<p class="empty">还没有笔记。回答完成后，点击问答栏右上角的「将回答存为笔记」。</p>';
       notesList.appendChild(li);
       return;
     }

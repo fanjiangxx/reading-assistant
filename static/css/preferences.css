@@ -153,7 +153,7 @@
   width: auto;
   max-width: 100%;
   height: auto;
-  background: var(--card);
+  background: var(--white);
 }
 .page-structure {
   width: 100%;
@@ -199,9 +199,7 @@ dialog header,dialog footer {padding:14px 22px;flex:none}
 dialog header {border-bottom:1px solid var(--line)}
 dialog footer {font-size:12px;color:var(--muted);border-top:1px solid var(--line)}
 dialog footer button,.pref-body button {color:var(--mark);padding:6px 0;font-weight:600}
-.pref-body {padding:20px 24px;overflow:auto}
-.pref-body h3 {font:600 14px var(--sans);color:var(--mark);margin-bottom:12px}
-.pref-body h3:not(:first-child) {border-top:1px solid var(--line);margin-top:16px;padding-top:20px}
+.pref-body {padding:16px 22px;overflow:auto;overscroll-behavior:contain}
 .sample {font:var(--reading-size)/var(--leading) var(--reading-font);border-radius:8px;padding:12px 14px;background:var(--paper);border:1px solid var(--line);margin:8px 0 12px}
 .pref-body label {min-height:46px}
 .pref-body input[type=range] {flex:1;margin-left:18px}
@@ -219,7 +217,7 @@ dialog footer button,.pref-body button {color:var(--mark);padding:6px 0;font-wei
 }
 .settings-tabs button {flex:1;min-height:36px;color:var(--muted);font-weight:600}
 .settings-tabs button[aria-pressed=true] {background:var(--card);color:var(--mark);box-shadow:var(--soft-shadow)}
-#reading-panel,#model-panel {display:flex;flex-direction:column;min-height:0}
+#model-panel {display:flex;flex-direction:column;min-height:0}
 .model-scroll {overflow:auto;overscroll-behavior:contain;padding:16px 22px}
 #model-current {padding:14px 16px;border-radius:12px;background:var(--paper);border:1px solid var(--line)}
 .model-heading,.model-actions,.model-bottom,.model-secret,.model-location {display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -281,4 +279,77 @@ dialog footer button,.pref-body button {color:var(--mark);padding:6px 0;font-wei
   .settings-tabs button {min-height:32px}
   #model-status {flex-basis:125px;font-size:12px}
   .model-bottom .btn {padding:8px}
+}
+
+dialog#reading-panel {
+  width:min(376px,calc(100vw - 24px));max-height:calc(var(--height) - 100px);
+  margin:76px 20px auto auto;border-radius:18px 6px 18px 18px
+}
+#reading-panel::backdrop {background:color-mix(in srgb,var(--veil) 28%,transparent)}
+#reading-panel header {padding-block:12px}
+#reading-heading {font:700 18px/1.5 var(--display);letter-spacing:.06em;display:flex;align-items:center;gap:10px}
+#reading-heading::before {
+  content:"";width:12px;height:21px;background:var(--mark);
+  clip-path:polygon(0 0,100% 0,100% 100%,50% 74%,0 100%)
+}
+#reading-close {padding:7px 16px;background:var(--mark);color:var(--card);font-size:13px;font-weight:600}
+.papers {margin:0;padding:0;border:0;min-width:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.papers legend {padding:0;margin-bottom:10px;font-size:13px;color:var(--muted)}
+.papers label {display:grid;position:relative;cursor:pointer;min-height:64px;gap:4px;color:var(--muted);font-size:12px;text-align:center;justify-content:stretch}
+.papers input {margin:0;padding:0;appearance:none;width:100%;height:46px;border-radius:7px 3px 7px 3px;box-shadow:var(--soft-shadow);border:1px solid #8b887d70}
+.papers input[value=paper] {background:#f6e9ce}
+.papers input[value=white] {background:#f3f6f6}
+.papers input[value=night] {background:#191d1e}
+.papers input[value=custom] {background:linear-gradient(140deg,transparent 68%,#db986e 68% 80%,#839bb2 80% 91%,#729e87 91%),var(--custom-paper)}
+.papers input:checked {outline:2px solid var(--mark);outline-offset:1px}
+.papers input:checked+span {color:var(--mark);font-weight:700}
+.papers input:checked+span::before {
+  content:"✓";font:700 12px/18px var(--sans);color:var(--card);background:var(--mark);
+  position:absolute;width:18px;top:5px;right:5px;border-radius:50%
+}
+.papers input:focus-visible {outline:2px dashed var(--mark);outline-offset:4px}
+#custom-row {margin-top:8px}
+#custom-row input {cursor:pointer;width:64px;height:32px;padding:1px 3px}
+#custom-row small,#font-note {font-size:12px;color:var(--muted)}
+#reading-panel .paper-grain {font-size:13px;min-height:40px}
+#reading-panel .sample {margin:4px 0 8px;padding:10px 14px;box-shadow:inset 4px 0 var(--fold)}
+#reading-panel .sample span {letter-spacing:.025em}
+#reading-panel input[type=range] {margin:0 0 0 6px;height:32px}
+#reading-panel .font-pair {display:grid;min-width:0;grid-template-columns:1fr 1fr;gap:14px}
+#reading-panel .font-pair label {gap:4px;white-space:nowrap;font-size:13px}
+.font-pair select {flex:1;width:0;font-size:14px}
+#font-note {min-height:20px;margin-top:5px;overflow-wrap:anywhere}
+.focus-row {display:flex;align-items:flex-start;justify-content:space-between;gap:10px;border-top:1px solid var(--line);margin-top:14px;padding-top:10px}
+.focus-row details {flex:1}
+.focus-row summary {list-style:none;text-align:right;color:var(--mark);padding:6px 0}
+.focus-row summary::after {content:"⌄";margin-left:6px}
+.focus-row details[open] summary::after {content:"⌃"}
+.focus-row label {font-size:13px}
+#reading-panel footer {padding:11px 22px;gap:12px;flex-wrap:wrap}
+#pref-status {margin-right:auto}
+#reading-panel footer button {font-size:13px}
+@media(max-width:1023px) {
+  dialog#reading-panel {margin:auto auto 12px;max-height:min(86vh,calc(var(--height) - 24px));border-radius:18px 18px 10px 10px}
+  #reading-panel header,#reading-panel footer {padding:8px 16px}
+  .focus-row details {display:none}
+  #reading-focus {width:100%}
+}
+@media(max-width:360px) {
+  #reading-panel .pref-body {padding:12px}
+  #reading-panel footer {font-size:11px;gap:6px;padding:8px 12px}
+  #reading-panel .font-pair {gap:8px}
+  .font-pair select {padding:5px 2px}
+}
+@media(max-height:640px) and (min-width:1024px) {
+  dialog#reading-panel {margin:12px 16px auto auto;max-height:calc(var(--height) - 24px)}
+}
+
+#account-panel {padding:24px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 16px;overflow:auto}
+#account-panel p {font-size:13px;color:var(--muted)}
+#settings-account {overflow-wrap:anywhere;font-size:17px}
+#settings-logout {grid-area:1/2/3;padding:8px 12px;font-size:13px}
+#reading-panel .pref-body label {cursor:pointer}
+@media(max-width:360px) {
+  #reading-panel .sample {padding-inline:9px}
+  #account-panel {padding:16px}
 }

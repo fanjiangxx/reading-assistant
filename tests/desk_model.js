@@ -5,7 +5,7 @@ const {randomUUID} = require("node:crypto");
 exports.label = "Model";
 const addresses = ["https://first.example.test/v1", "https://second.example.test/v1"];
 const defaults = {source:"default",base_url:addresses[0],model:"paper",has_key:true,
-  allowed_base_urls:addresses,persistence:"session",scopes:["ask","tutor"]};
+  allowed_base_urls:addresses,persistence:"session",scopes:["ask","tutor","practice"]};
 const calls = [];
 const secret = "sample-"+randomUUID();
 let current = defaults, next, release, username="林川";
@@ -136,6 +136,8 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   assert.match(await active(),/默认/);
   assert.match(await active(),/paper/);
   assert.match(await active(),/问答.*导师/);
+  assert.match(await active(),/问答.*深入查证.*读后练习/);
+  assert.doesNotMatch(await active(),/其他服务/);
   assert.match(await active(),/同一账号.*1 小时.*重启/);
   assert.equal(await js("document.querySelector('#model-choices').options.length"),3);
   assert(await js("(()=>{const tip=document.querySelector('#model-probe'),area=document.querySelector('.model-scroll');return tip.getBoundingClientRect().bottom<=area.getBoundingClientRect().bottom})()"),"点击测试前应可见费用提示");
@@ -224,9 +226,13 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   await clear();
   assert.equal(calls.at(-1),"PUT");
   await fill("model-key",secret);
-  await click("#reading-tab");
+  await click("#account-tab");
   await clear();
+  await press("Escape");
+  await click("#type-settings");
   assert(await js("!!document.querySelector('#reset-prefs').offsetHeight"));
+  await press("Escape");
+  await click("#open-settings");
   await click("#model-tab");
   await until("!"+q("model-save")+".disabled");
   await clear();
@@ -254,6 +260,7 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   assert.match(await active(),/私人密钥/);
   assert(await js(q("model-test")+".disabled"));
   assert.doesNotMatch(await active(),/导师/);
+  assert.doesNotMatch(await active(),/深入查证|读后练习/);
   await layout(320,700);
   await shot("model320");
   await size(320,440);
@@ -368,11 +375,15 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   await click("#type-settings");
   assert(await js("!!document.querySelector('[name=size]').offsetWidth"));
   const n=calls.length;
+  await press("Escape");
+  await click("#open-settings");
   await click("#model-tab");
   await kind("error");
   assert.equal(calls.length,n+1);
   await clean();
-  await click("#reading-tab");
+  await click("#account-tab");
+  await press("Escape");
+  await click("#type-settings");
   await click("#reset-prefs");
   await press("Escape");
   for(let i=1;i<=3;i++) {

@@ -4,7 +4,8 @@ import { accountChanged } from "./auth.js";
 const endpoint = "/settings/model";
 const switchHint = "测试通过后才切换。后续问题和相关书摘将发往所选服务。";
 const scopeNames = new Map([
-  ["ask","普通问答"], ["tutor","导师"], ["feynman","费曼讲解"], ["quiz","费曼小测"], ["rewrite","问题改写"]
+  ["ask","普通问答"], ["tutor","深入查证与导师讲解"], ["practice","读后练习"],
+  ["feynman","讲解练习"], ["quiz","小测"], ["rewrite","问题改写"]
 ]);
 
 function isAddress(value) {

@@ -1,4 +1,4 @@
-import { bindDivider, defaults, fit, maxWidth, panel, readPrefs, savePrefs, toggleFocus } from "./layout.js";
+import { syncReading, bindReading, bindDivider, fit, maxWidth, panel, readPrefs, savePrefs, toggleFocus } from "./layout.js";
 import { icon, landscape, populateIcons } from "./illustrations.js";
 import { bindPosition } from "./position.js";
 import { bindModelSettings } from "./model-settings.js";
@@ -14,7 +14,6 @@ const prefs = readPrefs();
 const width = () => root.clientWidth;
 let view = "desk", tab = "reader", sideTab = "chat";
 let shelf = "books";
-let opener;
 let maximized = false;
 let fixedProof = false;
 let previousCite;
@@ -35,10 +34,7 @@ function paint() {
   const fitted = fit(prefs, width());
   const visible = panel(view, tab, width());
   root.dataset.panel = visible;
-  root.dataset.theme = prefs.theme;
-  root.style.setProperty("--reading-font","var(--" + prefs.font + ")");
-  root.style.setProperty("--reading-size",prefs.size + "px");
-  root.style.setProperty("--leading",prefs.line);
+  syncReading(prefs);
   for (const side of ["left","right"]) {
     const name = side === "left" ? "书库" : "问答";
     const divider = $("#split-"+side);
@@ -65,12 +61,7 @@ function paint() {
   all("#assistant [data-go]").forEach(btn=>btn.setAttribute("aria-pressed",btn.dataset.go===sideTab));
   all(".mobile-tabs button").forEach(btn=>btn.setAttribute("aria-pressed",btn.dataset.go===visible));
   $(".app").classList.toggle("focused",prefs.focus);
-  all("#reading-panel [name]").forEach(field=>{
-    if (field.type==="checkbox") field.checked = !prefs[field.name];
-    else field.value = prefs[field.name];
-    const output = field.parentNode.querySelector("output");
-    if (output) output.value = field.value + (field.name === "size" ? " px" : "");
-  });
+
 }
 
 function navigate(target) {
@@ -185,74 +176,50 @@ function bindShelf() {
 }
 
 function bindSettings() {
+  bindReading(prefs,paint,save);
   const box = $("#settings");
   box.innerHTML = `
     <header><h2 id="settings-title">设置</h2><button title="关闭设置" class="icon-btn" id="close-settings"><i data-icon="close"></i></button></header>
     <div class="settings-tabs" role="group" aria-label="设置类别">
-      <button id="reading-tab" aria-controls="reading-panel" aria-pressed="true"><i data-icon="book"></i>阅读偏好</button>
+      <button id="account-tab" aria-controls="account-panel" aria-pressed="true"><i data-icon="user"></i>账号</button>
       <button id="model-tab" aria-controls="model-panel" aria-pressed="false"><i data-icon="settings"></i>模型服务</button>
     </div>
-    <section id="reading-panel" aria-labelledby="reading-tab">
-    <div class="pref-body">
-      <div class="sample">读到这里，停下来想一想。<br>在文字之间，留一点空白。</div>
-      <label>正文字体<select name="font"><option value="serif">宋体 · 衬线</option><option value="sans">黑体 · 无衬线</option></select></label>
-      <label>字号<input name="size" type="range" min="14" max="24"><output></output></label>
-      <label>行距<input name="line" type="range" min="1.5" max="2.3" step="0.1"><output></output></label>
-      <label>配色<select name="theme"><option value="paper">暖纸</option><option value="white">素白</option><option value="night">夜读</option></select></label>
-      <h3>桌面布局</h3>
-      <label>显示书库<input type="checkbox" name="hideLeft"></label>
-      <label>显示问答与引证<input type="checkbox" name="hideRight"></label>
-      <button id="reset-layout">还原栏宽与布局</button>
-    </div>
-    <footer><span id="pref-status">偏好仅保存在此浏览器</span><button id="reset-prefs">恢复默认</button></footer>
+    <section id="account-panel" aria-labelledby="account-tab">
+      <p>当前账号</p><strong id="settings-account"></strong>
+      <button id="settings-logout" class="btn secondary">退出登录</button>
     </section>
     <section id="model-panel" aria-labelledby="model-tab" hidden></section>`;
   const model = bindModelSettings($("#model-panel"));
   function switchPanel(showModel) {
-    if ($("#reading-panel").hidden === showModel) return;
-    $("#reading-panel").hidden = showModel;
-    $("#model-panel").hidden = !showModel;
-    $("#reading-tab").setAttribute("aria-pressed",String(!showModel));
+    if ($("#account-panel").hidden === showModel) return;
+    $("#account-panel").hidden=showModel;
+    $("#model-panel").hidden=!showModel;
+    $("#account-tab").setAttribute("aria-pressed",String(!showModel));
     $("#model-tab").setAttribute("aria-pressed",String(showModel));
     if (showModel) model.open();
     else model.clear();
   }
-  $("#model-tab").onclick = () => switchPanel(true);
-  $("#reading-tab").onclick = () => switchPanel(false);
-  $("#reading-panel").addEventListener("input",({target:field})=>{
-    if (field.type === "checkbox") {
-      prefs.focus = false;
-      prefs[field.name] = !field.checked;
-    } else prefs[field.name] = field.type==="range" ? field.valueAsNumber : field.value;
-    paint();
-    document.dispatchEvent(new Event("type-changed"));
-    save();
-  });
-  for (const id of ["open-settings","type-settings"]) $("#"+id).onclick = e=>{
-    opener=e.currentTarget;
+  $("#model-tab").onclick=()=>switchPanel(true);
+  $("#account-tab").onclick=()=>switchPanel(false);
+  $("#settings-logout").onclick=()=>{
+    box.close();
+    $("#logout-btn").click();
+  };
+  const opener=$("#open-settings");
+  opener.onclick=()=>{
+    $("#settings-account").textContent=$("#current-user").textContent;
     box.showModal();
-    $(".pref-body").scrollTop=0;
     $("#close-settings").focus();
   };
   box.onclick = e=>{if (e.target === box) box.close();};
   $("#close-settings").onclick = () => box.close();
   box.onclose = () => {
     switchPanel(false);
-    if (!$("#auth-gate").classList.contains("open")) opener?.focus();
+    $("#settings-account").textContent="";
+    if (!$("#auth-gate").classList.contains("open")) opener.focus();
   };
   window.addEventListener("pagehide",()=>{if (box.open) box.close(); switchPanel(false);});
   new MutationObserver(()=>{if (box.open) box.close();}).observe($("#current-user"),{childList:true});
-  $("#reset-prefs").onclick = () => {
-    Object.assign(prefs,defaults);
-    paint();
-    document.dispatchEvent(new Event("type-changed"));
-    save();
-  };
-  $("#reset-layout").onclick = () => {
-    for(const name of ["left","right","hideLeft","hideRight","focus"]) prefs[name]=defaults[name];
-    paint();
-    save();
-  };
 }
 
 function bindOverlays() {

@@ -12,7 +12,10 @@ exports.check=async ({size,navigate,until,js,click,press,text})=>{
   await click("#model-tab");
   await until("document.querySelector('#model-status').dataset.kind==='error'");
   assert(await js("document.querySelector('#model-editor').hidden && document.querySelector('#model-save').hidden"));
-  await click("#reading-tab");
+  await click("#account-tab");
+  await press("Escape");
+  await click("#type-settings");
+  assert(await js("document.querySelector('#reading-panel').open"));
   await press("Escape");
   for(const [i,turn] of turns.entries()) {
     if(i===1) {

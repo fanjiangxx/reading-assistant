@@ -1,18 +1,18 @@
 :root {
   color-scheme: light;
-  --ink: #242e2b;
-  --muted: #626c66;
-  --paper: #fcfaf4;
-  --card: #fffefb;
-  --sidebar: #f3f2eb;
-  --line: #dedfd5;
-  --mark: #166359;
+  --ink: #302c24;
+  --muted: #58513f;
+  --paper: #f6e9ce;
+  --card: #fcf4e3;
+  --sidebar: #ebe0ca;
+  --line: #d8c9af;
+  --mark: #175b4e;
   --deep: #104b44;
   --mark-soft: #dcebe4;
   --ok: #246049;
-  --err: #a13428;
-  --amber: #935b10;
-  --glow: #fae6b2;
+  --err: #972e26;
+  --amber: #784809;
+  --glow: #f3d993;
   --sun: #dfa752;
   --white: #fff;
   --cover-ink: #fff2d5;
@@ -41,25 +41,85 @@
   --leading:1.9;
 }
 :root[data-theme=white] {
-  --paper: #fff;
-  --card: #fff;
-  --sidebar: #f4f7f7;
-  --line: #dce3e2;
+  --ink:#222e32;
+  --muted:#4a5a60;
+  --paper:#f3f6f6;
+  --card:#f9fbfa;
+  --sidebar:#e8efee;
+  --line:#cedbd9;
 }
-:root[data-theme=night] {
-  color-scheme: dark;
-  --ink: #e2e6db;
-  --muted: #adbdb6;
-  --paper: #192320;
-  --card: #202d2a;
-  --sidebar: #16201d;
-  --line: #3b4b45;
-  --mark: #91d9c3;
-  --mark-soft: #294840;
-  --deep: #b3e7d9;
-  --ok: #a4d7ac;
-  --err: #ffb5aa;
-  --amber: #f1c577;
-  --glow: #604b26;
-  --veil: #01080799;
+:root[data-theme=night],:root[data-low-light] {
+  color-scheme:dark;
+  --ink:#e4dfd1;
+  --muted:#bac1ba;
+  --paper:#191d1e;
+  --card:#212829;
+  --sidebar:#161c1c;
+  --line:#394440;
+  --mark:#93d7bf;
+  --mark-soft:#29433e;
+  --deep:#bde9db;
+  --ok:#a4d7ac;
+  --err:#ffb6a8;
+  --amber:#ffd28b;
+  --glow:#57431f;
+  --veil:#01080799;
+  --shadow:0 15px 55px #0108077a;
+  --soft-shadow:0 2px 6px #01080744;
+}
+:root[data-theme=custom] {
+  --paper:var(--custom-paper);
+  --card:color-mix(in srgb,var(--paper) 68%,#fff);
+  --sidebar:color-mix(in srgb,var(--paper) 94%,#536560);
+  --line:color-mix(in srgb,var(--paper) 78%,var(--ink));
+}
+:root[data-theme=custom][data-low-light] {
+  --card:color-mix(in srgb,var(--paper) 82%,#464e49);
+  --sidebar:color-mix(in srgb,var(--paper) 80%,#161c1c);
+}
+
+:root {
+  --grain:none;
+  --cloth:none;
+  --fold:color-mix(in srgb,var(--ink) 7%,transparent);
+}
+:root[data-texture=on] {
+  --fibre:color-mix(in srgb,var(--ink) 2.5%,transparent);
+  --grain:radial-gradient(ellipse 2.6px .7px at 13px 9px,var(--fibre),transparent),
+    radial-gradient(ellipse 1px 2px at 24px 31px,var(--fibre),transparent),
+    repeating-linear-gradient(114deg,transparent 0 3px,color-mix(in srgb,var(--ink) 1.5%,transparent) 3px 3.8px,transparent 4px 7px),
+    repeating-linear-gradient(8deg,transparent 0 4px,color-mix(in srgb,var(--ink) 1.8%,transparent) 4px 5px,transparent 5px 9px);
+  --cloth:repeating-linear-gradient(90deg,var(--fibre) 0 1px,transparent 1px 4px),
+    repeating-linear-gradient(0deg,transparent 0 2px,var(--fibre) 2px 3px);
+}
+#reader {
+  background-image:linear-gradient(90deg,var(--fold),transparent 12px,transparent calc(100% - 6px),var(--fold));
+}
+#reader-body,#reading-panel .sample {
+  background-image:var(--grain);
+  background-size:37px 29px,53px 43px,auto,auto;
+}
+#shelf {background-image:var(--cloth)}
+:root #reader-body .opening {font-family:var(--reading-font)}
+#reader-body .opening::before {
+  width:47px;height:8px;margin-bottom:18px;
+  background:linear-gradient(90deg,var(--mark) 0 73%,transparent 73% 81%,var(--amber) 81%) center / 100% 2px no-repeat;
+}
+#reader .progress-bar {box-shadow:inset 0 2px var(--paper),inset 0 3px var(--fold)}
+:root #reader .bar #type-settings {font-family:Georgia,serif;letter-spacing:.025em;color:var(--mark);min-height:36px}
+:root #reader .bar #type-settings:hover {background:var(--mark-soft)}
+#focus-mode span {font-weight:600;white-space:nowrap}
+#focus-mode {padding-inline:9px;color:var(--mark);margin-left:5px}
+@media(max-width:1023px) {
+  [data-panel=reader][data-texture] .tools .desk-tools {display:flex;padding:0;border:none}
+  [data-panel=reader] .desk-tools #toggle-left,[data-panel=reader] .desk-tools #toggle-right {display:none}
+  [data-panel=reader] .focused .mobile-tabs {display:none}
+}
+@media(max-width:390px) {
+  #focus-mode .glyph {display:none}
+  #focus-mode {padding-inline:3px;margin-left:0}
+}
+@media(max-width:340px) {
+  [data-panel=reader] .masthead {padding-inline:10px}
+  [data-panel=reader] .tools {gap:8px}
 }
