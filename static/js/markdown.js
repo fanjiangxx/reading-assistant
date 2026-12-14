@@ -2,7 +2,7 @@ import { selectTurnHits } from "./chat-render.js";
 import { citeChipLabel, hitLocator, openEvidence, resolveCitations } from "./evidence.js";
 import { closeNoteSheet } from "./notes.js";
 import { shortBookName } from "./scope.js";
-import { state } from "./state.js";
+import { state, turnProofs } from "./state.js";
 
 export function stripCiteNote(raw) {
   return String(raw || "").replace(/\n\n【引用校验】[\s\S]*$/, "");
@@ -141,6 +141,7 @@ function citationSlots(text, items) {
 function renderCitation(slot, item, opts) {
   const { hit, raw, id, page, tag } = item;
   const rejected = opts.warning?.cites?.some(cite => cite === tag || cite.startsWith(tag + "（实际 p."));
+  item.rejected=!!rejected;
   if (!hit || rejected || opts.streaming) {
     slot.textContent = raw;
     if (!hit || rejected) {
@@ -154,18 +155,24 @@ function renderCitation(slot, item, opts) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "cite";
-  button.title = raw + " · " + hitLocator(hit);
+  button.title = raw + " · " + hit.doc_id + " · " + hitLocator(hit);
   button.setAttribute("aria-label", raw);
   button.dataset.citeId = id;
   button.dataset.citePage = page;
   button.textContent = state.selectedBook && hit.doc_id !== state.selectedBook
     ? shortBookName(hit.doc_id) + " p." + page
     : citeChipLabel(hit, opts.hits);
+  const entry=()=>turnProofs.get(button.closest(".turn"))?.sources.find(s=>s.hit===hit);
+  const show=()=>previewCitation(button,hit,entry(),item.link);
+  button.onpointerenter=e=>{if (e.pointerType==="mouse") show();};
+  button.onfocus=show;
+  button.onpointerleave=button.onblur=queueHide;
   button.addEventListener("click", () => {
+    hidePreview();
     if (opts.closeNoteOnCite) closeNoteSheet();
     const turn = button.closest(".turn");
     if (turn) selectTurnHits(turn, opts.hits);
-    openEvidence(hit);
+    openEvidence(hit,item.link);
   });
   slot.replaceWith(button);
 }
@@ -174,6 +181,7 @@ export function paintRich(el, raw, opts = {}) {
   if (!el) return;
   const text = opts.streaming ? raw : stripCiteNote(raw);
   const report = resolveCitations(text, opts.hits);
+  report.text=text;
   el.classList.add("md-body");
   if (opts.streaming && !report.items.length) {
     el.textContent = text;
@@ -185,4 +193,73 @@ export function paintRich(el, raw, opts = {}) {
     renderCitation(slot, report.items[slot.dataset.citeSlot], opts);
   });
   return report;
+}
+
+let previewButton, timer;
+const preview = () => document.querySelector("#cite-preview");
+
+function hidePreview() {
+  clearTimeout(timer);
+  previewButton?.removeAttribute("aria-describedby");
+  previewButton=null;
+  preview().hidden=true;
+  preview().replaceChildren();
+}
+
+function queueHide() {
+  clearTimeout(timer);
+  timer=setTimeout(()=>{
+    if (!preview().matches(":hover") && !previewButton?.matches(":hover,:focus") &&
+        !preview().contains(document.getSelection()?.anchorNode)) hidePreview();
+  },200);
+}
+
+function previewCitation(button,hit,entry,link) {
+  if (previewButton===button) return;
+  hidePreview();
+  const box=preview();
+  const title=document.createElement("strong");
+  const excerpt=document.createElement("p");
+  title.textContent=(entry?.info?.title || hit.doc_id)+" · "+hitLocator(hit);
+  const focus=link || (entry?.links.length===1?entry.links[0]:null);
+  const text=focus?.quote || entry?.info?.text || hit.text;
+  excerpt.textContent=text ? text.slice(0,210)+(text.length>210?"…":"") : "未记录原文短摘";
+  box.append(title,excerpt);
+  previewButton=button;
+  button.setAttribute("aria-describedby",box.id);
+  box.hidden=false;
+  positionPreview();
+}
+
+function positionPreview() {
+  const box=preview();
+  const r=previewButton.getBoundingClientRect();
+  const left=Math.min(innerWidth-box.offsetWidth-10,Math.max(10,r.left+r.width/2-box.offsetWidth/2));
+  const top=r.top>box.offsetHeight+12 ? r.top-box.offsetHeight-4 : r.bottom+4;
+  box.style.left=left+"px";
+  box.style.top=Math.max(6,Math.min(top,innerHeight-box.offsetHeight-6))+"px";
+}
+
+export function bindCitationPreview() {
+  const box=preview();
+  box.onpointerenter=()=>clearTimeout(timer);
+  box.onpointerleave=queueHide;
+  for (const name of ["proof-clear","proof-reset","book-changed","dismiss-preview"]) document.addEventListener(name,hidePreview);
+  document.addEventListener("keydown",e=>{
+    if (e.key==="Escape" && !box.hidden) {
+      hidePreview();
+      e.preventDefault();
+    }
+  },true);
+  document.addEventListener("pointerdown",e=>{
+    if (!box.contains(e.target) && !e.target.closest(".cite")) hidePreview();
+  });
+  document.addEventListener("scroll",e=>{
+    if (box.hidden || box.contains(e.target)) return;
+    const panel=previewButton?.closest("#thread")?.getBoundingClientRect();
+    const rect=previewButton?.getBoundingClientRect();
+    if (panel && previewButton.matches(":focus") && rect.top>=panel.top && rect.bottom<=panel.bottom) positionPreview();
+    else hidePreview();
+  },true);
+  window.addEventListener("resize",hidePreview);
 }

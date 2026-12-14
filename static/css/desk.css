@@ -94,3 +94,36 @@ summary::-webkit-details-marker {display:none}
 @media(prefers-reduced-motion:reduce) {
   * {transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
+
+.workspace-main {position:relative}
+.brand {letter-spacing:.12em;font-weight:750}
+.brand [data-icon=brand] {border-radius:11px 4px 11px 4px}
+#assistant.full-chat {position:absolute;inset:0;grid-column:1/-1;z-index:6}
+#assistant.proof-open #sources {background:var(--card);box-shadow:-8px 0 25px #142d2414}
+@media(min-width:1024px) {
+  #assistant.proof-open:not(.full-chat) {position:absolute;inset:0 0 0 auto;grid-column:1/-1;z-index:3;display:grid;
+    width:calc(2 * var(--right));grid-template-columns:1fr 1fr;grid-template-rows:auto minmax(0,1fr);
+    box-shadow:-4px 0 24px #142d241a,-1px 0 var(--line)}
+  #assistant.proof-open:not(.full-chat) #sources {grid-column:1;grid-row:1/-1}
+  #assistant.proof-open:not(.full-chat) :is(.bar,#chat-panel) {grid-column:2}
+}
+@media(min-width:740px) and (max-width:1023px) {
+  #assistant.proof-open {display:grid;grid-template-columns:46% 54%;grid-template-rows:auto minmax(0,1fr)}
+  #assistant.proof-open .bar {grid-column:1/-1}
+  #assistant.proof-open #sources {grid-row:2;grid-column:1}
+  #assistant.proof-open #chat-panel {grid-row:2;grid-column:2}
+}
+@media(min-width:740px) {
+  #assistant.full-chat.proof-open {display:grid;grid-template-columns:45% 55%;grid-template-rows:auto minmax(0,1fr)}
+  #assistant.full-chat.proof-open .bar {grid-column:1/-1}
+  #assistant.full-chat.proof-open #sources {grid-row:2;grid-column:1}
+  #assistant.full-chat.proof-open #chat-panel {grid-row:2;grid-column:2}
+}
+@media(max-width:739px) {
+  #assistant.proof-open .ask-block {display:none}
+  #assistant.proof-open #chat-panel {flex:0 0 clamp(86px,30%,240px)}
+  #assistant.proof-open #sources {border-top:1px solid var(--line)}
+  #assistant.proof-open #thread {padding:10px 15px}
+  #assistant.full-chat {position:fixed}
+  .app:has(#assistant.full-chat) :is(.masthead,.mobile-tabs) {display:none}
+}

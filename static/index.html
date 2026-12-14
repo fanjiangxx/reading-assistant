@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <title>读书助手</title>
+  <title>知页</title>
   <link rel="stylesheet" href="/static/tokens.css?v=desk1" />
   <link rel="stylesheet" href="/static/app.css?v=desk1" />
 </head>
 <body>
   <div class="app" inert>
     <header class="masthead">
-      <h1 class="brand"><i data-icon="brand"></i>读书助手</h1>
+      <h1 class="brand"><i data-icon="brand"></i>知页</h1>
       <nav class="primary" aria-label="主导航">
         <button data-go="library"><i data-icon="shelf"></i>书库</button>
         <button data-go="reader"><i data-icon="book"></i>研读台</button>
@@ -70,6 +70,7 @@
           <button data-go="chat"><i data-icon="chat"></i>问答</button>
           <button data-go="sources"><i data-icon="quote"></i>引证 <span id="hit-count"></span></button>
           <button id="new-session" class="icon-btn" title="新建会话"><i data-icon="new"></i></button>
+          <button id="maximize-chat" class="icon-btn" title="最大化问答" aria-pressed="false"><i data-icon="expand"></i></button>
           <button id="save-note-btn" class="icon-btn" title="将回答存为笔记"><i data-icon="save"></i></button>
         </header>
         <section id="chat-panel" aria-label="问答">
@@ -84,15 +85,16 @@
                 <button type="button" id="clear-passage">清除</button>
               </div>
               <div class="scope-row">
-                <i data-icon="book"></i><span id="scope-name">当前书籍</span>
-                <button id="add-book" title="输入 # 也可以加书"><i data-icon="plus"></i>本轮加书</button>
+                <span class="scope-label">当前</span><span id="scope-name">当前书籍</span>
+                <button id="add-book" title="输入 # 也可以加书"><i data-icon="plus"></i>添加资料</button>
               </div>
               <div class="scope-chips" id="scope-chips" hidden></div>
             </div>
             <form id="ask-form">
+              <div id="question-edge" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="上下拖动或按方向键调整问题框高度" aria-controls="problem"></div>
               <textarea id="problem" name="problem" rows="3" aria-label="问题" placeholder="向这本书提问，输入 # 添加其他书…" autocomplete="off"></textarea>
               <div class="mode-row">
-                <label title="可多轮查阅书中内容"><input type="checkbox" id="tutor-mode">导师 Tutor</label>
+                <label title="可多轮查阅书中内容"><input type="checkbox" id="tutor-mode">导师</label>
                 <label title="先讲再批，也可以让导师出题"><input type="checkbox" id="feynman-mode">费曼小测</label>
                 <button type="button" id="question-size" aria-controls="problem" aria-expanded="false">展开</button>
                 <button class="btn" id="go" type="submit" title="发送问题（Enter）"><i data-icon="send"></i></button>
@@ -101,12 +103,34 @@
           </div>
         </section>
         <section id="sources" aria-label="引证" hidden>
+          <div class="proof-bar">
+            <strong>原文对照</strong>
+            <button id="relation-toggle" aria-expanded="false" aria-controls="relations" hidden>关系图</button>
+            <button id="pin-proof" aria-pressed="false">固定</button>
+            <button id="close-proof" title="关闭原文对照" aria-label="关闭原文对照"><i data-icon="close"></i></button>
+          </div>
+          <section id="relations" aria-label="结论与来源" hidden></section>
           <div id="sources-list"><p class="empty">回答引用的原文会列在这里。</p></div>
+          <div id="relation-status"></div>
           <div class="evidence-toolbar">
             <p class="reader-meta" id="evidence-meta">原文对照</p>
             <button type="button" id="sync-to-mid" disabled>同步到正文</button>
           </div>
-          <div class="book-stream empty" id="evidence-body">选择一条引证查看原文。</div>
+          <div class="book-stream empty" id="evidence-body" tabindex="0">选择一条引证查看原文。</div>
+          <section id="evidence-actions" aria-label="围绕原回答追问" hidden>
+            <div class="proof-tools">
+              <button id="add-excerpt" type="button">加选文</button>
+              <button id="add-paragraph" type="button">加整段</button>
+              <button id="challenge" type="button">质疑</button>
+              <button id="ask-proof" type="button" aria-expanded="false">追问</button>
+            </div>
+            <div id="chosen-evidence"></div>
+            <div id="proof-hint" role="status"></div>
+            <form id="followup-form" hidden>
+              <textarea id="evidence-question" aria-label="追问原回答" rows="2" placeholder="补充问题…" required></textarea>
+              <button class="btn" id="send-followup">发送</button>
+            </form>
+          </section>
         </section>
       </aside>
     </main>
@@ -116,6 +140,7 @@
       <button data-go="chat"><i data-icon="chat"></i>问答</button>
       <button data-go="sources"><i data-icon="quote"></i>引证</button>
     </nav>
+    <aside id="cite-preview" role="tooltip" hidden></aside>
   </div>
   <dialog id="settings" aria-labelledby="settings-title"></dialog>
 
@@ -172,7 +197,7 @@
 
   <div class="auth-gate" id="auth-gate" aria-hidden="true">
       <form class="auth-card" id="auth-form">
-        <div class="brand"><i data-icon="brand"></i>读书助手</div>
+        <div class="brand"><i data-icon="brand"></i>知页</div>
         <p class="auth-sub">登录后，继续阅读和提问。</p>
         <label class="auth-field">
           用户名

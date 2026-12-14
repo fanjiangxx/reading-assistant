@@ -165,6 +165,7 @@ export const state = {
   liveSelection: "",
   bookLoadToken: 0,
   bookFullText: "",
+  proof: null,
   evidenceToken: 0,
   evidenceDoc: "",
   evidenceText: "",
@@ -200,6 +201,8 @@ export function clearAccountState() {
   }
   runs.clear();
   drafts.clear();
+  followDrafts.clear();
+  document.dispatchEvent?.(new Event("proof-reset"));
   bookTextCache.clear();
   state.bookSwitchToken++;
   state.bookLoadToken++;
@@ -243,6 +246,8 @@ export function restoreDraft() {
 }
 
 export function clearEvidence() {
+  state.proof=null;
+  document.dispatchEvent?.(new Event("proof-clear"));
   state.evidenceToken++;
   state.lastLocate = null;
   state.evidenceText = state.evidenceDoc = "";
@@ -251,4 +256,70 @@ export function clearEvidence() {
   evidenceMeta.textContent = "原文对照";
   evidenceBody.className = "book-stream empty";
   evidenceBody.textContent = "选择一条引证，在这里对照书中原文。";
+}
+
+export const turnProofs = new WeakMap();
+const followDrafts = new Map();
+
+function followKey(sid, turn) {
+  return JSON.stringify([sid, turn]);
+}
+
+export function followDraft(proof) {
+  const key=followKey(proof.sid,proof.turn);
+  if (!followDrafts.has(key)) followDrafts.set(key,{text:"",selections:[],expanded:false});
+  return followDrafts.get(key);
+}
+
+export function discardFollowDraft(sid,turn) {
+  followDrafts.delete(followKey(sid,turn));
+}
+
+export function uniqueQuote(text, quote) {
+  return typeof text==="string" && typeof quote==="string" && !!quote.trim() &&
+    text.includes(quote) && text.indexOf(quote)===text.lastIndexOf(quote);
+}
+
+function sourceForHit(sources,hit) {
+  const candidates=sources.filter(s=>s?.doc_id===hit.doc_id && String(s.page)===String(hit.page)
+    && typeof s.id==="string" && s.id && typeof s.chunk_id==="string" && s.chunk_id);
+  const exact=candidates.filter(s=>s.id===hit.id);
+  const matches=exact.length?exact:candidates.filter(s=>s.chunk_id===hit.id);
+  const source=matches[0];
+  return matches.length===1 && sources.filter(s=>s?.id===source.id).length===1 ? source : null;
+}
+
+export function proofForAnswer(record,hits,report) {
+  const valid=record?.version===1 && typeof record.turn_id==="string" && record.turn_id &&
+    Array.isArray(record.sources) && Array.isArray(record.claims);
+  const sources=hits.map((hit,index)=>({
+    hit,index,info:valid?sourceForHit(record.sources,hit):null,links:[]
+  }));
+  const claims=[];
+  const raw=report?.text || "";
+  const body=raw.trimStart();
+  const points=Array.from(body);
+  for (const claim of valid?record.claims:[]) {
+    if (!claim?.text || !Array.isArray(claim.refs)) continue;
+    const range=Number.isInteger(claim.start) && Number.isInteger(claim.end) && claim.start>=0 &&
+      claim.end<=points.length && points.slice(claim.start,claim.end).join("")===claim.text;
+    const from=range ? raw.length-body.length+points.slice(0,claim.start).join("").length : -1;
+    const node={text:String(claim.text).replace(CITE_RE,"").trim() || "相关原文",links:[]};
+    for (const ref of claim.refs) {
+      const entry=sources.find(item=>item.info && item.info.id===ref?.source_id);
+      if (!entry || entry.info.cited===false) continue;
+      const tags=report?.items.filter(item=>item.hit===entry.hit && !item.rejected &&
+          (!ref.label || item.raw===ref.label) &&
+          (!range || (item.index>=from && item.index<from+claim.text.length)));
+      if (!tags?.length) continue;
+      const quote=uniqueQuote(entry.info.text,ref.quote)?ref.quote:null;
+      const link={source:entry,claim:node,quote,support:ref.support};
+      if (range) for (const item of tags) item.link=link;
+      entry.links.push(link);
+      node.links.push(link);
+    }
+    if (node.links.length) claims.push(node);
+  }
+  return {sid:state.currentSessionId,turn:valid?record.turn_id:null,sources,claims,
+    parent:valid?record.parent_turn_id:null,selections:valid?record.selections:null};
 }

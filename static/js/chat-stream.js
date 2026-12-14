@@ -12,7 +12,7 @@ import {
 import { showToast } from "./library.js";
 import { refreshNotes } from "./notes.js";
 import { refreshSessionTree } from "./sessions.js";
-import { input, runs, state } from "./state.js";
+import { discardFollowDraft, input, runs, state } from "./state.js";
 
 function stopUrl(run) {
   return "/sessions/stop?session_id=" + encodeURIComponent(run.sid) +
@@ -98,7 +98,11 @@ async function verifiedAnswer(run) {
     if (row?.role !== "assistant" || typeof row.content !== "string") continue;
     const hash = await crypto.subtle.digest("SHA-256", encoder.encode(row.content));
     const hex = Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, "0")).join("");
-    if (hex === run.digest) return row.content;
+    if (hex === run.digest) {
+      run.evidence=row.meta?.evidence_v1;
+      if (Array.isArray(row.hits) && !row.meta?.hits_source) run.hits=row.hits;
+      return row.content;
+    }
   }
   return null;
 }
@@ -147,7 +151,8 @@ function finalizeRun(run, status) {
   run.done = true;
   run.endedAt = Date.now();
   run.phase = status;
-  if (status === "stopped" && !run.answer) {
+  if (status==="done" && run.parent) discardFollowDraft(run.sid,run.parent);
+  if (status === "stopped" && !run.answer && !run.parent) {
     run.answer = "（已停止：这一轮还没有生成内容）";
     if (run.sid === state.currentSessionId && !input.value.trim()) {
       input.value = run.question || "";
@@ -173,8 +178,8 @@ function finalizeRun(run, status) {
   pruneRuns();
 }
 
-export function bindRun(run, url) {
-  const es = openStream(url);
+export function bindRun(run, url, payload) {
+  const es = openStream(url, payload);
   run.es = es;
   const isCurrent = () => run.sid === state.currentSessionId;
   const listen = (name, handler) => {
@@ -265,6 +270,17 @@ export function bindRun(run, url) {
     const m = String(meta.method || "").trim();
     run.rewriteNote = (m === "rewrite" ? "检索改写： " : "检索问句： ") + q;
     if (isCurrent()) renderSourcesFor(run);
+  });
+  listenJson("evidence", data=>{run.evidence=data;});
+  listen("rejected", status=>{
+    const messages={
+      404:"没有找到原回答，请重新打开会话。",
+      409:"依据已变化，请重新打开原回答并选择材料。",
+      422:"材料无法核对，请重新选取完整段落。",
+      429:"追问次数较多，请稍后重新尝试。"
+    };
+    run.answer=messages[status] || "追问未能发送，请重新打开原回答重试。";
+    finalizeRun(run,"error");
   });
   listenJson("sources", (hits) => {
     run.hits = Array.isArray(hits) ? hits : [];

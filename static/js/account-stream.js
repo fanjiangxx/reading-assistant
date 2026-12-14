@@ -28,10 +28,19 @@ function eventReader(target,signal) {
   };
 }
 
-async function receive(url,target,signal) {
-  const response=await fetch(url,{
-    headers:{Accept:"text/event-stream"},cache:"no-store",signal
-  });
+async function receive(url,target,signal,payload) {
+  const headers={Accept:"text/event-stream"};
+  const init={headers,cache:"no-store",signal};
+  if (payload) {
+    headers["Content-Type"]="application/json";
+    init.method="POST";
+    init.body=JSON.stringify(payload);
+  }
+  const response=await fetch(url,init);
+  if (payload && !response.ok) {
+    target.dispatchEvent(new MessageEvent("rejected",{data:response.status}));
+    return;
+  }
   if (response.status!==200 || !/^text\/event-stream(?:;|$)/i.test(response.headers.get("Content-Type"))) return;
   const reader=response.body.getReader();
   target.dispatchEvent(new Event("open"));
@@ -48,14 +57,14 @@ async function receive(url,target,signal) {
   }
 }
 
-export function openStream(url) {
+export function openStream(url,payload) {
   const controller=new AbortController();
   const events=new EventTarget();
   events.close=()=>controller.abort();
   function disconnected() {
     if (!controller.signal.aborted) events.dispatchEvent(new Event("error"));
   }
-  receive(url,events,controller.signal).then(disconnected,disconnected);
+  receive(url,events,controller.signal,payload).then(disconnected,disconnected);
   return events;
 }
 

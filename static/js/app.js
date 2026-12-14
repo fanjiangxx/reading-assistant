@@ -1,3 +1,4 @@
+import { bindCitationPreview } from "./markdown.js";
 import { bindDesk } from "./desk.js";
 import { bindAuth } from "./auth.js";
 import { bindComposer, bindComposerMode } from "./chat.js";
@@ -12,6 +13,7 @@ import { bindScopePicker } from "./scope.js";
 import { bindImportDrawer, bindImportFiles } from "./upload.js";
 
 bindDesk();
+bindCitationPreview();
 bindComposerMode();
 bindThreadScroll();
 bindReaderScroll();

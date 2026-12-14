@@ -18,7 +18,7 @@ export function renderScopeChips() {
   scopeChips.hidden = false;
   const hint = document.createElement("span");
   hint.className = "scope-hint";
-  hint.textContent = "本轮额外检索：";
+  hint.textContent = "仅这次 · 发出后恢复当前书";
   scopeChips.appendChild(hint);
   state.scopeBooks.forEach((name) => {
     const chip = document.createElement("span");
@@ -28,11 +28,12 @@ export function renderScopeChips() {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "×";
-    remove.title = "移出本轮范围";
+    remove.title = "移除 " + name;
     remove.addEventListener("click", () => {
       state.scopeBooks = state.scopeBooks.filter((n) => n !== name);
       renderScopeChips();
     });
+    remove.setAttribute("aria-label",remove.title);
     chip.appendChild(remove);
     scopeChips.appendChild(chip);
   });
@@ -62,15 +63,15 @@ function paintMentionPicker(query, trigger = null) {
     const empty = document.createElement("div");
     empty.className = "mention-empty";
     empty.textContent = query
-      ? "没有匹配的书（不会自动检索未点选的书）"
-      : "没有别的书可以加入本轮范围";
+      ? "未找到匹配的资料"
+      : "没有其他可添加的资料";
     state.mentionPicker.appendChild(empty);
   } else {
     names.slice(0, 30).forEach((name, idx) => {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "mention-item" + (idx === 0 ? " active" : "");
-      item.textContent = name;
+      item.textContent = name.replace(/\.(epub|pdf|docx|pptx|txt|md|markdown)$/i, "");
       item.title = name;
       item.addEventListener("mousedown", (ev) => ev.preventDefault());
       item.addEventListener("click", () => pickMention(name, trigger));

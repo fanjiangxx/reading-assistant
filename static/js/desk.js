@@ -15,6 +15,10 @@ const width = () => root.clientWidth;
 let view = "desk", tab = "reader", sideTab = "chat";
 let shelf = "books";
 let opener;
+let maximized = false;
+let fixedProof = false;
+let previousCite;
+let priorScroll;
 
 function save() {
   $("#pref-status").textContent = savePrefs(null,prefs)
@@ -51,7 +55,10 @@ function paint() {
   $("#shelf").hidden = visible !== "library" && !(visible === "all" && fitted.left);
   $("#reader").hidden = !["all","reader"].includes(visible);
   $("#assistant").hidden = visible === "all" ? !fitted.right : !["chat","sources"].includes(visible);
-  $("#chat-panel").hidden = sideTab !== "chat";
+  const assistant = $("#assistant");
+  assistant.classList.toggle("full-chat", maximized && !assistant.hidden);
+  assistant.classList.toggle("proof-open", sideTab === "sources");
+  $("#chat-panel").hidden = false;
   $("#sources").hidden = sideTab !== "sources";
   $(".primary [data-go=reader]").setAttribute("aria-pressed",view==="desk");
   $(".primary [data-go=library]").setAttribute("aria-pressed",view==="library");
@@ -67,6 +74,13 @@ function paint() {
 }
 
 function navigate(target) {
+  if (target !== "sources" && sideTab === "sources") {
+    sideTab="chat";
+    fixedProof=false;
+    $("#pin-proof").setAttribute("aria-pressed","false");
+    $("#pin-proof").textContent="固定";
+  }
+  if (!["chat","sources"].includes(target) && maximized) maximize(false);
   view = target === "library" ? "library" : "desk";
   if (view === "desk") tab = target;
   if (["chat","sources"].includes(target)) {
@@ -133,7 +147,14 @@ function bindShelf() {
     if (e.target.closest(".choose-import")) $("#open-import").click();
   });
   document.addEventListener("book-changed", bookChanged);
-  document.addEventListener("desk-go", e=>navigate(e.detail));
+  document.addEventListener("desk-go", e=>{
+    if (e.detail==="sources" && sideTab!=="sources") {
+      priorScroll = $("#thread").scrollTop;
+    }
+    if (e.detail==="sources" && document.activeElement?.matches(".cite,.explore-turn")) previousCite=document.activeElement;
+    navigate(e.detail);
+    if (e.detail==="sources" && width()<740 && previousCite?.isConnected) previousCite.scrollIntoView({block:"center"});
+  });
   document.addEventListener("draft-changed", e=>{
     setPendingPassage(e.detail);
     renderScopeChips();
@@ -269,6 +290,7 @@ function bindOverlays() {
 
 export function bindDesk() {
   bindSettings();
+  bindWorkspace();
   bindOverlays();
   $(".auth-card").insertAdjacentHTML("afterbegin",landscape);
   populateIcons(document);
@@ -280,7 +302,11 @@ export function bindDesk() {
     button.textContent = expand ? "收起" : "展开";
     input.focus({preventScroll:true});
   };
-  all("[data-go]").forEach(btn=>btn.onclick=()=>navigate(btn.dataset.go));
+  all("[data-go]").forEach(btn=>btn.onclick=()=>{
+    if (btn.dataset.go==="sources") document.dispatchEvent(new CustomEvent("desk-go",{detail:"sources"}));
+    else if (btn.dataset.go==="chat" && sideTab==="sources") closeProof(false);
+    else navigate(btn.dataset.go);
+  });
   for (const side of ["left","right"]) {
     const name = side==="left"?"hideLeft":"hideRight";
     $("#toggle-"+side).onclick = () => {
@@ -310,4 +336,90 @@ export function bindDesk() {
     resize();
   }
   paint();
+}
+
+function maximize(value) {
+  maximized=value;
+  const btn=$("#maximize-chat");
+  btn.innerHTML=icon(value?"restore":"expand");
+  buttonLabel(btn,value?"还原问答":"最大化问答",value);
+  paint();
+}
+
+function closeProof(restore=true) {
+  if (sideTab!=="sources") return;
+  navigate("chat");
+  if (priorScroll!=null && width()<740) $("#thread").scrollTop=priorScroll;
+  if (restore && previousCite?.isConnected) {
+    previousCite.focus({preventScroll:true});
+    document.dispatchEvent(new Event("dismiss-preview"));
+  }
+  previousCite=null;
+  priorScroll=null;
+}
+
+function bindWorkspace() {
+  bindQuestionHeight();
+  $("#maximize-chat").onclick=()=>maximize(!maximized);
+  $("#pin-proof").onclick=e=>{
+    fixedProof=!fixedProof;
+    e.currentTarget.setAttribute("aria-pressed",String(fixedProof));
+    e.currentTarget.textContent=fixedProof?"取消固定":"固定";
+  };
+  $("#close-proof").onclick=()=>closeProof();
+  document.addEventListener("pointerdown",e=>{
+    if (sideTab!=="sources" || fixedProof || e.target.closest("#sources,.cite,.explore-turn,.divider,.mobile-tabs,#assistant .bar,#cite-preview")) return;
+    if (e.target.closest(".app")) closeProof(false);
+  });
+  document.addEventListener("keydown",e=>{
+    if (e.key!=="Escape" || e.defaultPrevented || $(".app").inert || $("#settings").open || !$("#cite-preview").hidden) return;
+    if (sideTab==="sources") closeProof();
+    else if (maximized) maximize(false);
+    else return;
+    e.preventDefault();
+  });
+  document.addEventListener("draft-changed",()=>closeProof(false));
+  document.addEventListener("proof-reset",()=>{
+    closeProof(false);
+    previousCite=null;
+    if (!state.currentUser && maximized) maximize(false);
+  });
+}
+
+function bindQuestionHeight() {
+  const edge=$("#question-edge");
+  let drag;
+  function resize(height) {
+    const max=Math.max(44,Math.min($("#chat-panel").clientHeight-226,320));
+    const value=Math.max(44,Math.min(height,max))+"px";
+    if (width()<1024) {
+      input.style.setProperty("--compact-height",value);
+      $("#question-size").setAttribute("aria-expanded","false");
+      $("#question-size").textContent="展开";
+    } else input.style.height=value;
+  }
+  new ResizeObserver(()=>{
+    if (!input.offsetHeight) return;
+    edge.setAttribute("aria-valuenow",input.offsetHeight);
+    edge.setAttribute("aria-valuemin","44");
+    const panel=$("#chat-panel").clientHeight;
+    edge.setAttribute("aria-valuemax",Math.max(44,Math.round(Math.min(panel-226,320,panel*.42))));
+  }).observe(input);
+  edge.onpointerdown=e=>{
+    if (e.button!==0) return;
+    edge.setPointerCapture(e.pointerId);
+    drag={id:e.pointerId,top:e.clientY,height:input.offsetHeight};
+    e.preventDefault();
+  };
+  edge.onpointermove=e=>{
+    if (drag?.id===e.pointerId) resize(drag.height+drag.top-e.clientY);
+  };
+  edge.onlostpointercapture=()=>{drag=null;};
+  edge.ondblclick=()=>{input.style.height="";input.style.removeProperty("--compact-height");};
+  edge.onkeydown=e=>{
+    const delta={ArrowUp:18,ArrowDown:-18,Home:-500,End:500}[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    resize(input.offsetHeight+delta);
+  };
 }

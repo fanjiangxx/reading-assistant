@@ -1,5 +1,5 @@
 import { stopRun } from "./chat-stream.js";
-import { renderHits } from "./evidence.js";
+import { openEvidence, renderHits } from "./evidence.js";
 import { paintRich, stripCiteNote } from "./markdown.js";
 import {
   MAX_CACHED_RUNS,
@@ -10,7 +10,9 @@ import {
   runs,
   sourcesList,
   state,
-  thread
+  thread,
+  proofForAnswer,
+  turnProofs
 } from "./state.js";
 
 export function defaultSourcesHtml() {
@@ -70,7 +72,7 @@ export function updateJumpButton() {
 
 function messageTurn(role, text) {
   const row = document.createElement("div");
-  row.className = "turn";
+  row.className = role === "user" ? "turn user-turn" : "turn assistant-turn";
   const roleEl = document.createElement("div");
   roleEl.className = "role";
   roleEl.textContent = role === "user" ? "你" : "助手";
@@ -98,7 +100,7 @@ function paintCitationWarning(node, report, meta, warning) {
 
 export function historyTurn(m) {
   const row = document.createElement("div");
-  row.className = "turn";
+  row.className = m.role === "user" ? "turn user-turn" : "turn assistant-turn";
   const roleEl = document.createElement("div");
   roleEl.className = "role";
   roleEl.textContent = m.role === "user" ? "你" : "助手";
@@ -109,17 +111,18 @@ export function historyTurn(m) {
     body.textContent = m.content || "";
     return row;
   }
-  row.classList.add("assistant-turn");
   const meta = m.meta || {};
-  const hits = meta.hits_source === "citations" ? [] : m.hits;
+  const candidates = Array.isArray(m.hits) ? m.hits : [];
+  const hits = meta.hits_source === "citations" ? [] : candidates;
   const report = paintRich(body, m.content || "", { hits });
+  attachProof(row, hits, report, meta.interrupted || meta.stopped ? null : meta.evidence_v1);
   const warn = document.createElement("div");
   if (paintCitationWarning(warn, report, meta)) body.appendChild(warn);
-  if ((m.hits || []).length) {
+  if (candidates.length) {
     row.classList.add("has-hits");
     row.addEventListener("click", (ev) => {
-      if (ev.target.closest(".cite, .cite-invalid")) return;
-      selectTurnHits(row, m.hits);
+      if (ev.target.closest("button, .cite-invalid, summary")) return;
+      selectTurnHits(row, candidates);
     });
   }
   return row;
@@ -133,6 +136,8 @@ export function selectTurnHits(row, hits) {
   });
   if (row) row.classList.add("active");
   state.lastHits = pool;
+  state.proof=turnProofs.get(row) || null;
+  document.dispatchEvent?.(new Event("proof-change"));
   if (pool.length) {
     renderHits(pool);
     sourcesList.scrollTop = 0;
@@ -141,7 +146,7 @@ export function selectTurnHits(row, hits) {
 
 function buildAssistantTurn(run) {
   const turn = document.createElement("div");
-  turn.className = "turn";
+  turn.className = "turn assistant-turn";
   const role = document.createElement("div");
   role.className = "role";
   role.textContent = run.label;
@@ -284,18 +289,19 @@ export function paintRun(run, scroll) {
   const phase = run.phase;
   const labels = {
     starting: "正在检索",
-    thinking: "思考中",
-    answering: "思考过程",
-    done: "思考过程",
+    thinking: "正在整理",
+    answering: "生成记录",
+    done: "生成记录",
     error: "出错了",
     stopped: "已停止",
   };
+  ui.turn.dataset.phase = phase;
   ui.role.textContent = run.label;
-  ui.label.textContent = labels[phase] || "思考中";
+  ui.label.textContent = labels[phase] || "正在整理";
   const thinking = phase === "starting" || phase === "thinking";
   const hasThink = !!(run.think || "").trim();
   if (hasThink && (phase === "answering" || phase === "done")) {
-    ui.label.textContent = "思考过程 · " + run.think.trim().length + " 字";
+    ui.label.textContent = "生成记录 · " + run.think.trim().length + " 字";
   }
   ui.dots.style.display = thinking ? "inline-flex" : "none";
   const showThink = hasThink || thinking;
@@ -317,6 +323,12 @@ export function paintRun(run, scroll) {
       streaming: !run.done,
     });
     paintCitationWarning(ui.warning, run.done ? report : null, {}, run.citeWarning);
+    if (run.done) {
+      attachProof(ui.turn,run.hits || [],report,phase==="done"?run.evidence:null);
+      if (run.sid===state.currentSessionId && state.lastHits===run.hits) {
+        renderSourcesFor(run);
+      }
+    }
     ui.painted = run.done;
   }
   if (scroll) {
@@ -335,7 +347,7 @@ export function renderRun(run) {
   thread.appendChild(ui.turn);
   run.ui = ui;
   ui.turn.addEventListener("click", (ev) => {
-    if (ev.target.closest(".cite, .cite-invalid")) return;
+    if (ev.target.closest("button, .cite-invalid, summary")) return;
     selectTurnHits(ui.turn, run.hits || []);
   });
   paintRun(run, false);
@@ -348,12 +360,16 @@ export function renderRun(run) {
 
 export function renderSourcesFor(run) {
   if (!run || !run.hits || !run.hits.length) {
+    state.proof=null;
+    document.dispatchEvent?.(new Event("proof-clear"));
     state.lastHits = [];
     sourcesList.innerHTML = defaultSourcesHtml();
     if (run && run.nearMiss && run.nearMiss.length) {
       sourcesList.appendChild(nearMissBlock(run.nearMiss));
     }
   } else {
+    state.proof=turnProofs.get(run.ui?.turn) || null;
+    document.dispatchEvent?.(new Event("proof-change"));
     renderHits(run.hits);
     sourcesList.scrollTop = 0;
   }
@@ -426,4 +442,64 @@ export function bindThreadScroll() {
       updateJumpButton();
     });
   }
+}
+
+function attachProof(row,hits,report,record) {
+  const proof=proofForAnswer(record,hits,report);
+  turnProofs.set(row,proof);
+  if (!proof.turn) return;
+  const actions=document.createElement("div");
+  actions.className="turn-tools";
+  if (proof.sources.length) {
+    const explore=document.createElement("button");
+    explore.className="explore-turn";
+    explore.textContent="查看依据与追问";
+    explore.onclick=()=>{
+      selectTurnHits(row,hits);
+      const first=proof.sources.find(s=>s.links.length);
+      if (first) openEvidence(first.hit);
+      else document.dispatchEvent(new CustomEvent("desk-go",{detail:"sources"}));
+    };
+    actions.append(explore);
+  }
+  if (proof.parent) {
+    const parent=document.createElement("button");
+    parent.className="parent-link";
+    const count=Array.isArray(proof.selections)?proof.selections.length:0;
+    parent.textContent="回看原答"+(count?" · 选了 "+count+" 段":"");
+    parent.onclick=()=>{
+      const other=[...thread.querySelectorAll(".assistant-turn")].find(r=>turnProofs.get(r)?.turn===proof.parent);
+      if (!other) {
+        parent.textContent="原答未载入";
+        return;
+      }
+      other.tabIndex=-1;
+      other.focus({preventScroll:true});
+      other.scrollIntoView({block:"center"});
+    };
+    actions.append(parent);
+    if (count) {
+      const details=document.createElement("details");
+      details.className="saved-selections";
+      details.ontoggle=()=>{
+        if (details.open) details.scrollIntoView({block:"nearest"});
+      };
+      const summary=document.createElement("summary");
+      summary.textContent="本次选文";
+      details.append(summary);
+      const sourceRow=[...thread.querySelectorAll(".assistant-turn")].find(r=>turnProofs.get(r)?.turn===proof.parent);
+      const origin=turnProofs.get(sourceRow);
+      for (const selection of proof.selections) {
+        if (typeof selection?.quote!=="string") continue;
+        const source=origin?.sources.find(item=>item.info?.id===selection.source_id)?.info;
+        const el=document.createElement("blockquote");
+        const title=document.createElement("strong");
+        title.textContent=source ? (source.title || source.doc_id)+" · 第 "+source.page+" 页" : "原资料未载入";
+        el.append(title,selection.quote);
+        details.append(el);
+      }
+      actions.append(details);
+    }
+  }
+  row.append(actions);
 }

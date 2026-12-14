@@ -2,11 +2,13 @@ import { activeRunCount, isRunActive, renderRun, syncComposer } from "./chat-ren
 import { bindRun } from "./chat-stream.js";
 import { showToast } from "./library.js";
 import { setPendingPassage } from "./reader.js";
-import { renderScopeChips } from "./scope.js";
+import { renderScopeChips, shortBookName } from "./scope.js";
 import { createSessionForBook, fetchMessages, rememberSession } from "./sessions.js";
 import {
   MAX_ACTIVE_RUNS,
   clearEvidence,
+  followDraft,
+  uniqueQuote,
   feynmanMode,
   form,
   input,
@@ -26,6 +28,7 @@ function newRequestId() {
 }
 
 export function bindComposerMode() {
+  bindFollowups();
   if (feynmanMode && tutorMode) {
     feynmanMode.addEventListener("change", () => {
       if (feynmanMode.checked) tutorMode.checked = true;
@@ -36,7 +39,9 @@ export function bindComposerMode() {
 export function bindComposer() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const problem = input.value.trim();
+    const follow=event.detail?.proof;
+    const problem = follow ? event.detail.question : input.value.trim();
+    if (follow && (state.proof!==follow || follow.sid!==state.currentSessionId || !follow.turn)) return;
     if (!problem) {
       showToast("先写一个问题再发", "err");
       input.focus();
@@ -67,8 +72,8 @@ export function bindComposer() {
 
     const useFeynman = !!(feynmanMode && feynmanMode.checked);
     if (useFeynman && tutorMode) tutorMode.checked = true;
-    const useTutor = !!(tutorMode && tutorMode.checked) || useFeynman;
-    const label = useFeynman ? "Tutor·费曼" : useTutor ? "Tutor" : "助手";
+    const useTutor = !follow && (!!(tutorMode && tutorMode.checked) || useFeynman);
+    const label = follow ? "助手 · 追问" : useFeynman ? "导师 · 费曼" : useTutor ? "导师" : "助手";
     const passageToSend =
       !useTutor && state.pendingPassage ? state.pendingPassage.slice(0, 800) : "";
 
@@ -97,7 +102,14 @@ export function bindComposer() {
       // 先取这轮之前的消息做底稿：服务端会马上把新问题落库，底稿不能重复。
       const base = await fetchMessages(sid);
       if (book !== state.selectedBook || sid !== state.currentSessionId || version !== state.bookSwitchToken) return;
-      if (input.value.trim() !== problem) return;
+      if (follow) {
+        if (state.proof!==follow || state.currentSessionId!==sid) return;
+        if (!base.some(m=>m.role==="assistant" && m.meta?.evidence_v1?.turn_id===follow.turn)) {
+          showToast("原回答未载入，请重新打开会话。","err");
+          return;
+        }
+      } else if (input.value.trim() !== problem) return;
+      document.dispatchEvent?.(new Event("proof-reset"));
       clearEvidence();
       if (oldRun) runs.delete(sid);
 
@@ -106,6 +118,7 @@ export function bindComposer() {
         rid: newRequestId(),
         docId: state.selectedBook,
         question: problem,
+        parent:follow?.turn,
         base,
         think: "",
         answer: "",
@@ -129,6 +142,12 @@ export function bindComposer() {
       renderRun(run);
       sourcesList.innerHTML = "<p class='empty'>正在查找原文…</p>";
       state.lastHits = [];
+      if (follow) {
+        bindRun(run,"/ask/evidence",{
+          sid,turn_id:follow.turn,question:problem,selections:event.detail.selections,rid:run.rid
+        });
+        return;
+      }
       input.value = "";
       setPendingPassage("");
 
@@ -170,4 +189,116 @@ export function bindComposer() {
       syncComposer();
     }
   });
+}
+
+function bindFollowups() {
+  const get=id=>document.getElementById(id);
+  const actions=get("evidence-actions"), question=get("evidence-question"), chosen=get("chosen-evidence");
+  const hint=get("proof-hint"), followup=get("followup-form"), ask=get("ask-proof");
+  const whole=get("add-paragraph"), excerpt=get("add-excerpt");
+  let selected="";
+  function active() {
+    const proof=state.proof;
+    return proof?.turn && proof.sid===state.currentSessionId ? proof : null;
+  }
+  function paint() {
+    const proof=active();
+    actions.hidden=!proof;
+    question.value="";
+    chosen.replaceChildren();
+    hint.textContent="";
+    if (!proof) return;
+    const draft=followDraft(proof);
+    question.value=draft.text;
+    followup.hidden=!draft.expanded;
+    ask.setAttribute("aria-expanded",String(draft.expanded));
+    ask.textContent=draft.expanded?"收起":"追问";
+    for (const selection of draft.selections) {
+      const source=proof.sources.find(s=>s.info?.id===selection.source_id);
+      const remove=document.createElement("button");
+      remove.type="button";
+      const name=source ? shortBookName(source.info.title || source.hit.doc_id)+" · 第 "+source.hit.page+" 页" : "来源未载入";
+      remove.textContent=name+" · "+selection.quote.slice(0,12)+(selection.quote.length>12?"…":"")+" ×";
+      remove.title="移除选段 · "+selection.quote;
+      remove.onclick=()=>{
+        draft.selections=draft.selections.filter(item=>item!==selection);
+        paint();
+      };
+      chosen.append(remove);
+    }
+    hint.textContent=draft.selections.length
+      ? "仅用所选 "+draft.selections.length+" 段与原回答"
+      : "选取高亮文字，或直接追问原回答";
+    whole.disabled=!proof.current?.located;
+    excerpt.disabled=whole.disabled || !selected;
+  }
+  function resetSelection() {
+    selected="";
+    paint();
+  }
+  for (const event of ["proof-change","proof-clear","proof-located"]) document.addEventListener(event,resetSelection);
+  document.addEventListener("selectionchange",()=>{
+    const mark=get("evidence-hit"), range=document.getSelection();
+    if (!active() || !mark || !range?.rangeCount) return;
+    selected=mark.contains(range.anchorNode) && mark.contains(range.focusNode) ? range.toString() : "";
+    excerpt.disabled=whole.disabled || !selected.trim();
+  });
+  excerpt.onmousedown=e=>e.preventDefault();
+  function add(all) {
+    const proof=active();
+    const source=proof?.current;
+    if (!source?.located) return;
+    const info=source.info, quote=all ? info.text : selected;
+    if (!uniqueQuote(info.text,quote)) {
+      hint.textContent="这段文字无法唯一定位，请加整段。";
+      return;
+    }
+    const draft=followDraft(proof);
+    if (draft.selections.some(s=>s.source_id===info.id && s.quote===quote)) {
+      hint.textContent="这段文字已经添加。";
+      return;
+    }
+    const size=draft.selections.reduce((n,s)=>n+Array.from(s.quote).length,Array.from(quote).length);
+    if (draft.selections.length>=12 || size>24000) {
+      hint.textContent="最多选择 12 段，共 24000 字。";
+      return;
+    }
+    draft.selections.push({source_id:info.id,quote});
+    paint();
+  }
+  whole.onclick=()=>add(true);
+  excerpt.onclick=()=>add(false);
+  function expand(challenge) {
+    const draft=followDraft(active());
+    draft.expanded=challenge || !draft.expanded;
+    if (challenge && !draft.text.trim()) draft.text="这些依据是否足以支持原回答？请指出反例，并说明应保留还是修正原结论。";
+    paint();
+    if (draft.expanded) question.focus();
+  }
+  ask.onclick=()=>expand(false);
+  get("challenge").onclick=()=>expand(true);
+  question.oninput=()=>{
+    const proof=active();
+    if (proof) followDraft(proof).text=question.value;
+  };
+  followup.onsubmit=e=>{
+    e.preventDefault();
+    const proof=active();
+    if (!proof) return;
+    if (!question.value.trim()) {
+      hint.textContent="请先写下追问。";
+      question.focus();
+      return;
+    }
+    if (Array.from(question.value).length>4000) {
+      hint.textContent="请将问题缩短至 4000 字以内。";
+      return;
+    }
+    const selections=followDraft(proof).selections.slice();
+    if (!selections.length && !proof.sources.some(s=>s.info?.provided===true)) {
+      hint.textContent="原答没有已记录的可用材料，请先选择原文。";
+      return;
+    }
+    form.dispatchEvent(new CustomEvent("submit",{cancelable:true,detail:{proof,question:question.value.trim(),selections}}));
+  };
 }

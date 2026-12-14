@@ -11,7 +11,8 @@ import {
   readerMeta,
   sourcesList,
   state,
-  syncToMidBtn
+  syncToMidBtn,
+  uniqueQuote
 } from "./state.js";
 
 export function resolveCitations(text, hits) {
@@ -61,53 +62,6 @@ export function hitLocator(hit) {
   return "第 " + page + " 页";
 }
 
-function questionTerms(q) {
-  const s = String(q || "").replace(
-    /[\s，。；：！？、“”’（）()《》〈〉【】\[\]0-9.,;:!?"'()\-]/g,
-    ""
-  );
-  const grams = new Set();
-  for (let i = 0; i + 2 <= s.length; i += 1) grams.add(s.slice(i, i + 2));
-  return Array.from(grams).slice(0, 40);
-}
-
-function sentenceHighlight(data, question, fullText) {
-  const start = Number(data && data.start);
-  const end = Number(data && data.end);
-  const source = typeof fullText === "string" ? fullText : state.bookFullText;
-  if (!source || !Number.isFinite(start) || !Number.isFinite(end)) {
-    return data;
-  }
-  if (end <= start) return data;
-  const chunk = source.slice(start, end);
-  const grams = questionTerms(question);
-  if (!grams.length || chunk.length < 80) return data;
-  const parts = chunk.split(/(?<=[。！？；\n])/);
-  let best = null;
-  let bestScore = 0;
-  let cursor = 0;
-  parts.forEach((piece) => {
-    const pieceStart = cursor;
-    cursor += piece.length;
-    if (!piece.trim()) return;
-    let hits = 0;
-    grams.forEach((g) => {
-      if (piece.includes(g)) hits += 1;
-    });
-    if (!hits) return;
-    const score = hits / Math.sqrt(Math.max(piece.length, 1));
-    if (score > bestScore) {
-      bestScore = score;
-      best = { from: pieceStart, to: pieceStart + piece.length };
-    }
-  });
-  if (!best) return data;
-  return Object.assign({}, data, {
-    start: start + best.from,
-    end: start + best.to,
-  });
-}
-
 async function bookTextFor(doc) {
   if (!doc) return "";
   if (bookTextCache.has(doc)) return bookTextCache.get(doc);
@@ -148,28 +102,64 @@ function trackEvidence() {
   anchor.height = height;
 }
 
-function jumpEvidenceToLocate(data) {
-  // 段落级 → 句子级：只高亮与问题最相关的那一句，减少"满屏黄底"。
-  const narrowed = sentenceHighlight(data, state.lastQuestionText, state.evidenceText);
+function readerOffsets(data,text) {
+  if (!data.char_count || data.char_count===text.length) return data;
+  let start=0, end=0, n=0;
+  for (const char of text) {
+    if (n>=data.end) break;
+    if (n<data.start) start+=char.length;
+    end+=char.length;
+    n++;
+  }
+  return {...data,start,end};
+}
+
+function jumpEvidenceToLocate(data,entry,link) {
   const sameBook = state.evidenceDoc === state.selectedBook;
-  state.lastLocate = sameBook ? narrowed : null;
+  state.lastLocate = sameBook ? data : null;
   syncToMidBtn.disabled = !(state.lastLocate && state.bookFullText);
-  const cross = state.evidenceDoc && state.evidenceDoc !== state.selectedBook;
   evidenceMeta.className = "reader-meta";
   evidenceMeta.textContent =
-    (cross ? "《" + shortBookName(state.evidenceDoc) + "》· " : "") +
+    "《" + (entry?.info?.title || state.evidenceDoc) + "》· " +
     hitLocator({
       id: data.chunk_id,
       page: data.page,
       doc_id: state.evidenceDoc || state.selectedBook,
     }) +
     " · 原文";
-  const mark = paintBookWindow(evidenceBody, state.evidenceText, {
-    highlight: narrowed,
-    forceWindow: state.evidenceText.length > LARGE_BOOK_CHARS,
+  const info=entry?.info;
+  let text=state.evidenceText, range=data;
+  const chunk=text.slice(data.start,data.end);
+  const offset=info?.text && uniqueQuote(chunk,info.text) ? chunk.indexOf(info.text) : -1;
+  if (offset>=0 && info.text!==chunk) {
+    range={start:data.start+offset,end:data.start+offset+info.text.length};
+    state.lastLocate=sameBook ? range : null;
+    evidenceMeta.textContent+="选段";
+  } else if (info?.text && info.boundary==="page_window" && offset<0) {
+    text=info.text;
+    range={start:0,end:text.length};
+    evidenceMeta.textContent="《"+(info.title || info.doc_id)+"》· "+hitLocator(entry.hit)+" · 回答时的同页摘录";
+    syncToMidBtn.textContent="定位原段";
+  }
+  const mark = paintBookWindow(evidenceBody, text, {
+    highlight: range,
+    forceWindow: text.length > LARGE_BOOK_CHARS,
     markId: "evidence-hit",
   });
-  anchor = mark && {mark, doc:state.evidenceDoc, token:state.evidenceToken, visible:true};
+  const quote=link?.quote;
+  let focus=mark;
+  if (mark && uniqueQuote(mark.textContent,quote) && uniqueQuote(entry?.info?.text,quote)) {
+    const text=mark.textContent, start=text.indexOf(quote);
+    focus=document.createElement("mark");
+    focus.textContent=quote;
+    mark.replaceChildren(text.slice(0,start),focus,text.slice(start+quote.length));
+  }
+  if (entry) {
+    entry.located=!!mark && info?.provided===true && !!info.text && mark.textContent===info.text;
+    state.proof.current=entry;
+    document.dispatchEvent(new Event("proof-located"));
+  }
+  anchor = mark && {mark:focus, doc:state.evidenceDoc, token:state.evidenceToken, visible:true};
   if (mark) trackEvidence();
   else evidenceBody.scrollTop = 0;
   // 右栏的职责是"不打断阅读"：中间阅读区停在用户自己读到的地方，
@@ -180,8 +170,18 @@ function jumpEvidenceToLocate(data) {
   }
 }
 
-export async function openEvidence(hit) {
+export async function openEvidence(hit,link) {
   if (!hit) return;
+  const entry=state.proof?.sources.find(source=>source.hit===hit);
+  if (state.proof) state.proof.current=null;
+  if (entry) {
+    if (!link && entry.links.length===1) link=entry.links[0];
+    entry.located=false;
+    selectRelation(entry,link);
+  }
+  document.dispatchEvent?.(new Event("proof-located"));
+  const chunkId=entry?.info?.chunk_id || hit.id;
+  syncToMidBtn.textContent="同步到正文";
   const ticket = ++state.evidenceToken;
   state.lastLocate = null;
   syncToMidBtn.disabled = true;
@@ -189,7 +189,7 @@ export async function openEvidence(hit) {
   evidenceBody.textContent = "";
   evidenceBody.className = "book-stream empty";
   document.querySelectorAll(".hit").forEach((el) => {
-    el.classList.toggle("active", el.dataset.hitId === String(hit.id || ""));
+    el.classList.toggle("active", el.dataset.hitId === String(hit.id || "") && el.dataset.doc===String(hit.doc_id || ""));
   });
   const doc = hit.doc_id || state.selectedBook;
   if (!doc || !hit.id) {
@@ -223,30 +223,31 @@ export async function openEvidence(hit) {
       "/book/locate?doc_id=" +
         encodeURIComponent(doc) +
         "&chunk_id=" +
-        encodeURIComponent(hit.id)
+        encodeURIComponent(chunkId)
     );
     const data = await res.json();
     if (ticket !== state.evidenceToken) return;
     if (!res.ok || !data || !data.ok) {
       evidenceMeta.className = "reader-meta empty";
       evidenceMeta.textContent =
-        (data && data.error) || "定位失败（HTTP " + res.status + "）";
+        "未能定位该段原文，请重新打开资料。";
       return;
     }
-    if (String(data.chunk_id || "").trim() !== String(hit.id).trim() ||
+    if (String(data.chunk_id || "").trim() !== String(chunkId).trim() ||
         (data.doc_id != null && data.doc_id !== doc) ||
         (hit.page != null && String(data.page ?? "").trim() !== String(hit.page).trim())) {
       evidenceMeta.className = "reader-meta empty";
       evidenceMeta.textContent = "原文位置与出处不符，未能核实。";
       return;
     }
-    jumpEvidenceToLocate(data);
+    if (entry && state.proof?.selected!==entry) return;
+    jumpEvidenceToLocate(readerOffsets(data,state.evidenceText),entry,link);
     if (doc === state.selectedBook) state.bookPageCurrent = Number(data.page) || state.bookPageCurrent;
   } catch (err) {
     if (ticket !== state.evidenceToken) return;
     evidenceMeta.className = "reader-meta empty";
     evidenceMeta.textContent =
-      "定位失败：" + (err && err.message ? err.message : String(err));
+      "暂时无法加载原文，请稍后再试。";
   }
 }
 
@@ -284,6 +285,7 @@ export function renderHits(hits) {
     const box = document.createElement("div");
     box.className = "hit";
     box.dataset.hitId = String(hit.id || "");
+    box.dataset.doc = String(hit.doc_id || "");
     const toggle = document.createElement("button");
     toggle.type = "button";
     // 与正文里的引用角标同号，用户才对得上「第 3 条」是哪段。
@@ -292,15 +294,161 @@ export function renderHits(hits) {
     const preview = document.createElement("p");
     preview.className = "preview";
     preview.textContent = hit.text || "";
-    box.addEventListener("click", () => openEvidence(hit));
+    box.addEventListener("click", () => {
+      const selection=document.getSelection();
+      if (!selection?.toString() || !box.contains(selection.anchorNode)) openEvidence(hit);
+    });
     box.append(toggle, preview);
+    const entry=state.proof?.sources.find(s=>s.hit===hit);
+    const status=document.createElement("small");
+    status.className="source-status";
+    status.textContent=sourceStatus(entry);
+    box.appendChild(status);
     sourcesList.appendChild(box);
   });
   // 不自动抢走中间阅读位置；仅在右侧列表就绪
 }
 
 export function bindEvidenceSync() {
+  bindRelations();
   new ResizeObserver(trackEvidence).observe(evidenceBody);
   evidenceBody.addEventListener("scroll",trackEvidence);
   syncToMidBtn.addEventListener("click", () => applyLocateToMid());
+}
+
+function sourceStatus(entry) {
+  const s=entry?.info;
+  if (!s) return "未记录资料使用情况";
+  return [
+    s.retrieved===true?"检索命中":s.retrieved===false?"另选材料":"检索未记录",
+    s.provided===true?"已提供给助手":s.provided===false?"未提供":"提供未记录",
+    s.cited===true?"已引用":s.cited===false?"未引用":"引用未记录"
+  ].join(" · ");
+}
+
+const relations=()=>document.querySelector("#relations");
+const relationToggle=()=>document.querySelector("#relation-toggle");
+let graphMode=true;
+
+function selectRelation(entry,link) {
+  const proof=state.proof;
+  proof.selected=entry;
+  proof.link=link;
+  const panel=relations();
+  panel.querySelectorAll("[data-source]").forEach(el=>{
+    const active=el.dataset.source===String(entry.index);
+    el.setAttribute("aria-pressed",String(active));
+  });
+  panel.querySelectorAll("[data-claim]").forEach(el=>{
+    el.setAttribute("aria-pressed",String(proof.claims[Number(el.dataset.claim)]===link?.claim));
+  });
+  const status=document.querySelector("#relation-status");
+  status.textContent=(link?.quote?"原句逐字匹配":"仅定位到段")+
+    " · "+(link?.support===true?"支持该结论":link?.support===false?"不支持该结论":"尚未评估是否支持结论");
+  drawLinks();
+}
+
+function relationButton(parent,label,action) {
+  const button=document.createElement("button");
+  button.type="button";
+  button.textContent=label;
+  button.onclick=action;
+  parent.append(button);
+  return button;
+}
+
+function drawLinks() {
+  const board=relations().querySelector(".relation-map");
+  if (!board || !board.offsetWidth) return;
+  const svg=board.querySelector("svg");
+  svg.replaceChildren();
+  const proof=state.proof;
+  const claims=board.querySelectorAll(".claim-node");
+  const nodes=board.querySelectorAll(".source-node");
+  proof.claims.forEach((claim,i)=>{
+    for (const link of claim.links) {
+      const a=claims[i], b=nodes[link.source.index];
+      const x=a.offsetLeft+a.offsetWidth, y=a.offsetTop+a.offsetHeight/2;
+      const mid=(x+b.offsetLeft)/2, end=b.offsetTop+b.offsetHeight/2;
+      const path=document.createElementNS(svg.namespaceURI,"path");
+      path.setAttribute("d","M"+x+" "+y+" C"+mid+" "+y+" "+mid+" "+end+" "+b.offsetLeft+" "+end);
+      if (link.claim===proof.link?.claim || link.source===proof.selected) path.classList.add("related");
+      svg.append(path);
+    }
+  });
+}
+
+function sourceName(entry) {
+  return (entry.index+1)+" · "+(entry.info?.title || shortBookName(entry.hit.doc_id))+" · "+hitLocator(entry.hit);
+}
+
+function renderRelations() {
+  const panel=relations(), proof=state.proof;
+  panel.replaceChildren();
+  const toggle=relationToggle();
+  const many=proof?.claims.length>1 || proof?.claims[0]?.links.length>1;
+  toggle.hidden=!many;
+  if (!many) toggle.setAttribute("aria-expanded","false");
+  panel.hidden=toggle.getAttribute("aria-expanded")!=="true";
+  sourcesList.hidden=!panel.hidden;
+  toggle.textContent=panel.hidden?"关系图":"收起";
+  if (panel.hidden) return;
+  const head=document.createElement("div");
+  head.className="relation-head";
+  head.textContent="回答结论与原文";
+  relationButton(head,graphMode?"看列表":"看图",()=>{
+    graphMode=!graphMode;
+    renderRelations();
+  });
+  const board=document.createElement("div");
+  board.className=graphMode?"relation-map":"relation-list";
+  const left=document.createElement("div");
+  const right=document.createElement("div");
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("aria-hidden","true");
+  if (graphMode) board.append(svg,left,right);
+  proof.claims.forEach((claim,index)=>{
+    if (graphMode) {
+      const node=relationButton(left,claim.text,()=>openEvidence(claim.links[0].source.hit,claim.links[0]));
+      node.className="claim-node";
+      node.dataset.claim=index;
+      node.title=claim.text;
+      node.setAttribute("aria-label",claim.text+"。来源 "+claim.links.map(link=>link.source.index+1).join("、"));
+    } else {
+      const summary=document.createElement("p");
+      summary.textContent=claim.text;
+      board.append(summary);
+      for (const link of claim.links) {
+        const node=relationButton(board,sourceName(link.source),()=>openEvidence(link.source.hit,link));
+        node.dataset.source=link.source.index;
+      }
+    }
+  });
+  if (graphMode) {
+    for (const entry of proof.sources) {
+      const node=relationButton(right,sourceName(entry),()=>openEvidence(entry.hit,
+        entry.links.find(link=>link.claim===proof.link?.claim)));
+      node.className="source-node";
+      node.dataset.source=entry.index;
+      node.title=sourceStatus(entry);
+    }
+  }
+  panel.append(head,board);
+  if (proof.selected) selectRelation(proof.selected,proof.link);
+  requestAnimationFrame(drawLinks);
+}
+
+function bindRelations() {
+  const button=relationToggle();
+  button.onclick=()=>{
+    button.setAttribute("aria-expanded",String(relations().hidden));
+    renderRelations();
+  };
+  const refresh=()=>{
+    document.querySelector("#relation-status").textContent="";
+    renderRelations();
+  };
+  document.addEventListener("proof-change",refresh);
+  document.addEventListener("proof-clear",refresh);
+  new ResizeObserver(drawLinks).observe(relations());
 }
