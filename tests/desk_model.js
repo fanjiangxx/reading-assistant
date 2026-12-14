@@ -78,6 +78,11 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   const active=()=>js(q("model-active")+".innerText");
   const status=()=>js(q("model-status")+".innerText");
   const kind=type=>until(q("model-status")+".dataset.kind==='"+type+"'");
+  const clickForStatus=async (expected,...selectors)=>{
+    for(const selector of selectors)
+      await click(selector);
+    await kind(expected);
+  };
   const fill=async (id,value)=>{
     await click("#"+id);
     await js(q(id)+".select()");
@@ -144,8 +149,7 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   await layout(1280,800);
   await shot("model");
   assert.equal(await js("document.querySelector('#reader-body').scrollTop"),237);
-  await click("#model-save");
-  await kind("error");
+  await clickForStatus("error","#model-save");
   await fill("model-address","https://another.example.test/v1");
   await fill("model-key",secret);
   await click("#model-save");
@@ -159,23 +163,20 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   await click("#model-see");
   assert(await js(q("model-key")+".type==='text'"));
   await js("document.querySelector('#model-address').value=document.querySelector('#model-choices').options[2].value");
-  await click("#model-save");
-  await kind("error");
+  await clickForStatus("error","#model-save");
   await clear();
   await fill("model-address",draft.base_url);
   await clear();
   await fill("model-name",draft.model);
   await fill("model-key","••••••");
-  await click("#model-save");
-  await kind("error");
+  await clickForStatus("error","#model-save");
   assert.deepEqual(calls,["GET"]);
   await fill("model-key",secret);
   const prefs=await js("localStorage.getItem('reading-desk-v1')");
   assert.equal(await js("window.preferenceEvents"),0);
   assert.equal(await js("document.querySelector('#reader-body').scrollTop"),237);
   await size(1024,768);
-  await click("#model-test");
-  await kind("success");
+  await clickForStatus("success","#model-test");
   assert.match(await status(),/当前.*(连通|正常|可用|成功)/);
   assert.doesNotMatch(await status(),/已保存/);
   assert.match(await active(),/paper/);
@@ -184,8 +185,7 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   await clean();
   await fill("model-key",secret);
   next=403;
-  await click("#model-save");
-  await kind("error");
+  await clickForStatus("error","#model-save");
   assert.match(await active(),/paper/);
   await clear();
   await clean();
@@ -193,8 +193,7 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   assert.equal(await js("localStorage.getItem('reading-desk-v1')"),prefs);
   await fill("model-key",secret);
   next="hold";
-  await click("#model-save");
-  await kind("busy");
+  await clickForStatus("busy","#model-save");
   await clear();
   assert(await js(q("model-save")+".disabled && "+q("model-test")+".disabled"));
   await js("document.querySelector('#model-editor').requestSubmit()");
@@ -242,12 +241,9 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   assert(!calls.includes("DELETE"));
   await click("#model-reset");
   next=503;
-  await click("#model-restore");
-  await kind("error");
+  await clickForStatus("error","#model-restore");
   assert.match(await active(),/leaf-2/);
-  await click("#model-reset");
-  await click("#model-restore");
-  await kind("success");
+  await clickForStatus("success","#model-reset","#model-restore");
   assert.match(await active(),/默认/);
   await clear();
   await press("Escape");
@@ -282,9 +278,7 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   await press("ArrowDown");
   await clear();
   await shot("modelShort");
-  await click("#model-reset");
-  await click("#model-restore");
-  await kind("success");
+  await clickForStatus("success","#model-reset","#model-restore");
   await clean();
   assert.match(await active(),/默认/);
   console.log("Reload, cancel, restore, keyboard and short viewport passed.");
@@ -293,8 +287,7 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   for(const scenario of ["invalid","mismatch"]) {
     await edit();
     next=scenario;
-    await click("#model-save");
-    await kind("error");
+    await clickForStatus("error","#model-save");
     assert.doesNotMatch(await status(),/已保存/);
     await clear();
     await press("Escape");
@@ -303,8 +296,7 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   next="hold";
   await js("window.realTimer=window.setTimeout;window.setTimeout=(fn,ms,...args)=>realTimer(fn,ms>=5000?120:ms,...args)");
   await edit();
-  await click("#model-save");
-  await kind("error");
+  await clickForStatus("error","#model-save");
   await js("window.setTimeout=realTimer");
   assert.match(await status(),/超时/);
   release();
@@ -323,9 +315,7 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   await clean();
 
   next=503;
-  await click("#open-settings");
-  await click("#model-tab");
-  await kind("error");
+  await clickForStatus("error","#open-settings","#model-tab");
   assert(await js(q("model-editor")+".hidden"));
   await click("#model-retry");
   await until("!"+q("model-save")+".disabled");
@@ -376,9 +366,7 @@ exports.check=async ({send,js,load,click,settle,size,until,text,shot,asks,press}
   assert(await js("!!document.querySelector('[name=size]').offsetWidth"));
   const n=calls.length;
   await press("Escape");
-  await click("#open-settings");
-  await click("#model-tab");
-  await kind("error");
+  await clickForStatus("error","#open-settings","#model-tab");
   assert.equal(calls.length,n+1);
   await clean();
   await click("#account-tab");
