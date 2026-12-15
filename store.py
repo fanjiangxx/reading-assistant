@@ -5,10 +5,19 @@ from __future__ import annotations
 import json
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
+from typing import TYPE_CHECKING
 
-from ingest_pdf import Chunk, ingest_path, list_data_files
+from ingest_pdf import Chunk, _pdf_tables_enabled, ingest_path, list_data_files
+from page_coordinates import checked_origin, checked_position
+from source_identity import digest
+from vlm_caption import _policy as caption_policy
 from vlm_caption import caption_version
+
+if TYPE_CHECKING:
+    from inventory_view import BookIndex
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +111,147 @@ def _read_disk(sig_json: list) -> list[Chunk] | None:
     return chunks
 
 
+@dataclass(frozen=True, slots=True)
+class _Resident:
+    signature: tuple | None
+    rows: list[Chunk] | None
+    index: BookIndex | None
+
+
+_lock = RLock()
+_published: _Resident | None = None
+
+
+def _layout():
+    return _CODE_FILES, _ENV_KEYS
+
+
+def _capture(sig, rows):
+    from inventory_view import BookIndex
+
+    if rows is None and sig is None:
+        return None
+    try:
+        index = BookIndex.build(sig, rows, _layout())
+    except KeyError:
+        index = None
+    return _Resident(sig, rows, index)
+
+
+def _publish(sig, rows):
+    global _chunks, _sig, _published
+    snapshot = _capture(sig, rows)
+    with _lock:
+        _sig, _chunks, _published = sig, rows, snapshot
+    return rows
+
+
+def resident_chunks() -> _Resident | None:
+    global _published
+    with _lock:
+        if _published is None or _published.rows is not _chunks or _published.signature is not _sig:
+            _published = _capture(_sig, _chunks)
+        return _published
+
+
+def _disk_inventory():
+    try:
+        _CACHE_FILE.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise KeyError("无法检查库存") from exc
+    try:
+        data = json.loads(_CACHE_FILE.read_text(encoding="utf-8"))
+        return data["sig"], data["chunks"]
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise KeyError("库存不可读") from exc
+
+
+def _pdf_versions(rows):
+    versions = {}
+    for row in rows:
+        position = checked_position(row)
+        origin = checked_origin(row)
+        if ("page_span" in row) != bool(position) or ("page_origin" in row) != bool(origin):
+            raise KeyError("库存页记录已损坏")
+        if position and origin:
+            raise KeyError("库存页标记冲突")
+        version = position.version if position else origin["version"] if origin else None
+        if versions.setdefault(row["page"], version) != version:
+            raise KeyError("库存页版本冲突")
+    return versions
+
+
+def _retired(target, cid, current_page, historical):
+    versions = _pdf_versions(target.values())
+    if historical and not all(versions.values()):
+        raise KeyError("旧库存缺少页版本")
+    if not all(versions.values()) or (not historical and _pdf_tables_enabled()):
+        return False
+    changed = set()
+    for page, version in versions.items():
+        text = current_page(page)
+        if not text or not text.strip():
+            raise KeyError("资料页无法核对")
+        if digest(text) != version:
+            changed.add(page)
+    if changed and (historical or target[cid]["page"] not in changed):
+        raise KeyError("切块位置与当前书页不一致")
+    return bool(changed)
+
+
+def book_inventory(resident, name: str, cid: str, current_page, resolve, replay):
+    """A prior parser can prove an exact location, never authorize native fallback."""
+    from inventory_view import BookIndex, parser_profile, target_rows
+
+    if isinstance(resident, list):
+        target = target_rows((r for r in resident if isinstance(r, dict) and r.get("doc_id") == name), name, cid)
+        return resolve(target[cid])
+
+    active = parser_profile(_code_signature(), _env_signature(), _layout())
+
+    def lookup(index):
+        if index is None:
+            raise KeyError("库存来源不明")
+        code, settings = parser_profile(*index.profile, _layout())
+        if settings != active[1]:
+            raise KeyError("库存与当前解析设置不符")
+        historical = code != active[0]
+        target = target_rows(index.books.get(name, ()), name, cid)
+        if Path(name).suffix.lower() == ".pdf":
+            if historical and all("page_span" not in r and "page_origin" not in r for r in target.values()):
+                if index.plain_pdfs.get(name) != caption_policy():
+                    raise KeyError("无法核对旧版文档伴随记录")
+                return replay(target, dict(settings)), True
+            if _retired(target, cid, current_page, historical):
+                return None, False
+        elif historical:
+            raise KeyError("旧库存缺少可核页版本")
+        return resolve(target[cid], historical), historical
+
+    unknown = previous = None
+    if resident is not None:
+        try:
+            previous, historical = lookup(resident.index)
+        except KeyError as exc:
+            unknown = exc
+        else:
+            if previous is not None and not historical:
+                return previous
+    disk = _disk_inventory()
+    if disk is not None:
+        location, historical = lookup(BookIndex.build(*disk, _layout()))
+        if location is not None and not historical:
+            return location
+        if resident is not None and previous != location:
+            raise KeyError("两份库存位置不一致")
+        previous = location
+    if unknown is not None:
+        raise unknown
+    return previous
+
+
 def _write_disk(sig_json: list, chunks: list[Chunk]) -> None:
     try:
         _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -117,20 +267,17 @@ def _write_disk(sig_json: list, chunks: list[Chunk]) -> None:
 
 def clear_chunks() -> None:
     """上传/重建前清空进程内切块缓存。"""
-    global _chunks, _sig
-    _chunks = None
-    _sig = None
+    _publish(None, None)
 
 
 def drop_doc_from_cache(doc_id: str) -> list[Chunk] | None:
     """缓存已热时就地去掉该书切块并返回新列表；未加载则返回 None（调用方再 load）。"""
-    global _chunks, _sig
     want = (doc_id or "").strip()
-    if _chunks is None or not want:
-        return None
-    _chunks = [c for c in _chunks if str(c.get("doc_id") or "") != want]
-    _sig = None
-    return _chunks
+    with _lock:
+        if _chunks is None or not want:
+            return None
+        retained = [c for c in _chunks if str(c.get("doc_id") or "") != want]
+        return _publish(None, retained)
 
 
 def load_chunks(*, enhance: bool = False) -> list[Chunk]:
@@ -140,38 +287,35 @@ def load_chunks(*, enhance: bool = False) -> list[Chunk]:
     默认 PDF 若存在，本来就会被 list_data_files 扫到；空目录应明确失败。
     单本解析失败（如坏 EPUB）跳过并打日志，不拖垮整库加载/删书重建。
     """
-    global _chunks, _sig
     sig = _signature()
     sig_json = _sig_json(sig)
-    if not enhance and _chunks is not None and sig == _sig:
-        return _chunks
-    if not enhance and _chunks is None:
+    with _lock:
+        if not enhance and _chunks is not None and sig == _sig:
+            return _chunks
+        cold = _chunks is None
+    if not enhance and cold:
         cached = _read_disk(sig_json)
         if cached:
-            _chunks = cached
-            _sig = sig
-            return _chunks
-    if enhance or _chunks is None or sig != _sig:
-        files = list_data_files()
-        if not files:
-            raise FileNotFoundError(
-                "在 data/ 下没有找到可入库的 .pdf/.txt/.md/.epub。"
-                "请在网页导入书籍，或把文档放进 data/ 后再提问。"
-            )
-        merged: list[Chunk] = []
-        for path in files:
-            try:
-                merged.extend(ingest_path(path, enhance=enhance))
-            except Exception as exc:
-                logger.warning("跳过无法解析的书 %s：%s", path.name, exc)
-        if not merged:
-            raise FileNotFoundError(
-                "data/ 下的文件都无法解析成切块。请检查 EPUB/PDF 是否损坏后重新导入。"
-            )
-        _chunks = merged
-        _sig = sig
-        _write_disk(sig_json, merged)
-    return _chunks
+            return _publish(sig, cached)
+    files = list_data_files()
+    if not files:
+        raise FileNotFoundError(
+            "在 data/ 下没有找到可入库的 .pdf/.txt/.md/.epub。"
+            "请在网页导入书籍，或把文档放进 data/ 后再提问。"
+        )
+    merged: list[Chunk] = []
+    for path in files:
+        try:
+            merged.extend(ingest_path(path, enhance=enhance))
+        except Exception as exc:
+            logger.warning("跳过无法解析的书 %s：%s", path.name, exc)
+    if not merged:
+        raise FileNotFoundError(
+            "data/ 下的文件都无法解析成切块。请检查 EPUB/PDF 是否损坏后重新导入。"
+        )
+    _publish(sig, merged)
+    _write_disk(sig_json, merged)
+    return merged
 
 
 if __name__ == "__main__":
