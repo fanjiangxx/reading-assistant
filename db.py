@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +170,63 @@ def ensure() -> bool:
     return True
 
 
+def _connection_pool():
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                import pymysql
+                from dbutils.pooled_db import PooledDB
+
+                _pool = PooledDB(
+                    creator=pymysql,
+                    maxconnections=_pool_max(),
+                    mincached=2,
+                    maxcached=10,
+                    blocking=True,
+                    ping=1,
+                    database=_dbname(),
+                    **_cfg(),
+                )
+    return _pool
+
+
+class TransactionUnavailable(RuntimeError):
+    """权威库不可用，禁止降级写入。"""
+
+
+class CommitUnknown(TransactionUnavailable):
+    """提交回执未知，必须在主库核对。"""
+
+
+@contextmanager
+def transaction():
+    """在显式迁移过的主库上执行，独占连接，禁止在事务内透明重连。"""
+    if mode() == "off":
+        raise TransactionUnavailable
+    try:
+        conn = _connection_pool().connection(shareable=False)
+    except Exception as exc:
+        raise TransactionUnavailable from exc
+    try:
+        conn.begin()
+        with conn.cursor() as cur:
+            yield cur
+        try:
+            conn.commit()
+        except Exception as exc:
+            raise CommitUnknown from exc
+    except BaseException:
+        with suppress(Exception):
+            conn.rollback()
+        raise
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            logger.warning("归还事务连接失败")
+
+
 @contextmanager
 def cursor():
     """yield 一个 cursor；数据库不可用时 yield None（调用方走降级分支）。
@@ -178,28 +235,11 @@ def cursor():
     认证），30 个浏览用户就能把 P95 拖到 1.7s。这里改为 DBUtils 的线程安全
     连接池：借出/归还，不再每请求握手。
     """
-    global _pool
     if not ensure():
         yield None
         return
     try:
-        if _pool is None:
-            with _pool_lock:
-                if _pool is None:
-                    import pymysql
-                    from dbutils.pooled_db import PooledDB
-
-                    _pool = PooledDB(
-                        creator=pymysql,
-                        maxconnections=_pool_max(),
-                        mincached=2,
-                        maxcached=10,
-                        blocking=True,
-                        ping=1,
-                        database=_dbname(),
-                        **_cfg(),
-                    )
-        conn = _pool.connection()
+        conn = _connection_pool().connection()
     except Exception as exc:  # noqa: BLE001
         logger.exception("取数据库连接失败，本轮降级：%s", exc)
         yield None
