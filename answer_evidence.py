@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from cite_check import CITE_RE, find_cite_hit
 from evidence_spans import claim_spans
+from page_coordinates import boundaries, chunk_proof, continuous
 from source_identity import digest, identity, key, unique_start
 
 MAX_EXCERPT = 6000
@@ -28,6 +29,12 @@ def source_window(
         "boundary": "page_window" if raw and raw["text"] != text else "chunk",
         "version": digest(text), "chunk_version": digest((raw or hit)["text"]),
     }
+    cuts = hit.get("window_breaks") or boundaries(text)
+    result["window_breaks"] = [cut - start for cut in cuts if start <= cut < end]
+    if stamp := hit.get("fragment_proof"):
+        result["fragment_proof"] = stamp
+    if result["boundary"] == "chunk" and (proof := chunk_proof(hit)):
+        result["chunk_proof"] = proof
     if hit.get("ambiguous"):
         result["ambiguous"] = True
     if result["boundary"] == "page_window":
@@ -51,6 +58,10 @@ def ask_windows(hits: list[dict], meta: dict) -> list[dict]:
             hit, origin="search" if raw else "previous_page", raw=raw,
             retrieved=raw is not None, provided=True,
         ))
+        if hit.get("fragment_proof"):
+            # Legacy hit rows stay unchanged. Only evidence_v1 owns the fragment map.
+            hit.pop("fragment_proof")
+            hit.pop("window_breaks", None)
     return windows
 
 
@@ -59,6 +70,8 @@ def _ref(label: str, source: dict, prose: str, text: str) -> dict:
     phrases = sorted((s.strip() for s in _PHRASE.split(prose)), key=len, reverse=True)
     for quote in phrases:
         if 4 <= len(quote) <= 180 and quote in text and (start := unique_start(source["text"], quote)) is not None:
+            if not continuous(source.get("window_breaks", ()), start, start + len(quote)):
+                continue
             ref.update(quote=quote, start=start, end=start + len(quote), alignment="posthoc_exact")
             break
     return ref

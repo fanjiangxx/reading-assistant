@@ -1,15 +1,15 @@
-"""Request-local coordinates in the ordered, newline-joined page chunks."""
+"""Request-local coordinates for exact slices of a single assembled reading window."""
 
 from __future__ import annotations
 
 import json
-from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
+from page_coordinates import Layout, boundaries, checked_origin
 from source_identity import digest
 
-_CHUNK = {"id", "doc_id", "page", "text", "kind", "chunk_version"}
+_CHUNK = {"id", "doc_id", "page", "text", "kind", "chunk_version", "page_span", "page_origin"}
 _HIT = _CHUNK | {"distance", "bm25_score", "rrf_score", "rerank_score", "score"}
 
 
@@ -28,29 +28,30 @@ def _known(row: dict, fields: set[str]) -> bool:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Page:
-    chunks: tuple[str, ...]
+    text: str
     offsets: tuple[int, ...]
     version: object = field(default_factory=object)
 
-    def covers(self, start: int, text: str) -> bool:
-        if start < 0 or not text:
-            return False
-        first = bisect_right(self.offsets, start) - 1
-        last = bisect_right(self.offsets, start + len(text) - 1)
-        region = "\n".join(self.chunks[first:last])
-        return region.startswith(text, start - self.offsets[first])
 
-
-def page_index(chunks: list[dict]) -> Page | None:
+def page_index(chunks: list[dict], plan: Layout | None = None) -> Page | None:
     if not all(_known(c, _CHUNK) for c in chunks):
         return None
     if len({c["id"] for c in chunks}) != len(chunks):
         return None
+    if plan is not None:
+        if any("page_origin" in c for c in chunks):
+            origins = [checked_origin(c) for c in chunks]
+            if not all(origins) or len({o["version"] for o in origins if o}) != 1:
+                return None
+        elif any("page_span" in c for c in chunks):
+            if not all(plan.positions) or len({p.version for p in plan.positions if p}) != 1:
+                return None
+        return Page(plan.text, tuple(plan.offsets))
     offsets, cursor = [], 0
     for c in chunks:
         offsets.append(cursor)
         cursor += len(c["text"]) + 1
-    return Page(tuple(c["text"] for c in chunks), tuple(offsets))
+    return Page("\n".join(c["text"] for c in chunks), tuple(offsets))
 
 
 class WindowHit(dict):
@@ -59,16 +60,18 @@ class WindowHit(dict):
     __slots__ = ("source", "start", "original")
 
 
-def bind_window(hit: dict, expanded: dict, page: Page | None, index: int, left: str) -> dict:
+def bind_window(hit: dict, expanded: dict, page: Page | None, index: int, left: str, *,
+                start: int | None = None) -> dict:
     if page is None or not _known(hit, _HIT):
         return expanded
-    start = page.offsets[index]
-    if left.strip():
-        start -= 1 + len(left.lstrip())
-    else:
-        start += len(hit["text"]) - len(hit["text"].lstrip())
+    if start is None:
+        start = page.offsets[index]
+        if left.strip():
+            start -= 1 + len(left.lstrip())
+        else:
+            start += len(hit["text"]) - len(hit["text"].lstrip())
     text = expanded["text"]
-    if not page.covers(start, text):
+    if start < 0 or not text or not page.text.startswith(text, start):
         return expanded
     bound = WindowHit(expanded)
     bound.source, bound.start, bound.original = page.version, start, expanded
@@ -112,10 +115,27 @@ def _smaller(packed: list[str], original: list[str]) -> bool:
     return len(json.dumps(after, ensure_ascii=False).encode()) < len(json.dumps(before, ensure_ascii=False).encode())
 
 
+def _fragment_note(hits):
+    breaks = []
+    for i, hit in enumerate(hits, 1):
+        cuts = hit.get("window_breaks") or boundaries(hit["text"])
+        if cuts:
+            intervals = []
+            start = 0
+            for cut in [*cuts, len(hit["text"])]:
+                if cut > start:
+                    intervals.append(f"[{start},{cut})")
+                start = cut + 1
+            breaks.append(f"第{i}项第{','.join(map(str, cuts))}位，独立范围{'、'.join(intervals)}")
+    if not breaks:
+        return []
+    return ["分段边界（各项按码点从0计，右端不含）：" + "；".join(breaks) + "。不可跨段连读、引用。"]
+
+
 def evidence_lines(hits: list[dict], labels: list[str]) -> list[str]:
     lines = [f"{label} {hit['text']}" for label, hit in zip(labels, hits, strict=True)]
     if any("共享正文" in line for line in lines):
-        return lines
+        return lines + _fragment_note(hits)
     for group, left, body in _groups(hits, labels):
         name = group[0][0] + 1
         packed = [
@@ -128,4 +148,4 @@ def evidence_lines(hits: list[dict], labels: list[str]) -> list[str]:
             continue
         for (i, _, _), text in zip(group, packed, strict=True):
             lines[i] = text
-    return lines
+    return lines + _fragment_note(hits)

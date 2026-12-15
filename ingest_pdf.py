@@ -21,8 +21,10 @@ from bs4 import (
 from ebooklib import epub
 
 from epub_order import ordered_documents
+from page_coordinates import fragment_record, record
 from pdf_input import pdf_pages
 from pdf_preview import ensure_preview
+from source_identity import digest, unique_start
 
 _ROOT = Path(__file__).resolve().parent
 logger = logging.getLogger(__name__)
@@ -42,6 +44,8 @@ class Chunk(TypedDict, total=False):
     page: int
     text: str
     kind: str
+    page_span: dict
+    page_origin: dict
 
 
 def chunk_settings() -> tuple[str, int, int]:
@@ -113,6 +117,31 @@ def split_pieces(
     return split_text(text or "", size=use_size, overlap=use_overlap)
 
 
+def _append_page(chunks: list[Chunk], doc: str, page: int, text: str, kind: str = "") -> None:
+    mode, size, overlap = chunk_settings()
+    version = digest(text)
+    if mode == "recursive":
+        spans = []
+        for piece in split_pieces(text, mode=mode, size=size, overlap=overlap):
+            offset = unique_start(text, piece)
+            start = offset if offset is not None else -1
+            spans.append((start, start + len(piece), piece))
+    else:
+        spans = split_spans(text, size, overlap)
+    previous = -1
+    for ordinal, (start, end, piece) in enumerate(spans):
+        chunk = Chunk(id=f"{doc}_{len(chunks) + 1:03d}", doc_id=doc, page=page, text=piece)
+        if kind:
+            chunk["kind"] = kind
+        if start >= 0:
+            gap = text[previous:start] if 0 <= previous < start else ""
+            chunk["page_span"] = record(chunk, version, start, end, gap if gap.isspace() else "")
+        else:
+            chunk["page_origin"] = fragment_record(chunk, version, ordinal)
+        previous = end if start >= 0 else -1
+        chunks.append(chunk)
+
+
 def _table_markdown(rows: list[list[str | None]]) -> str:
     """把 PyMuPDF 抽出的二维表转成 Markdown；保留行列，空单元格留空。"""
 
@@ -158,7 +187,6 @@ def ingest_pdf(
     if doc_id is None:
         doc_id = path.name
     result: list[Chunk] = []
-    n = 0
     use_tables = _pdf_tables_enabled()
     with pdf_pages(path, captions=captions, enhance=enhance) as pages:
         for page_idx, (page, (page_text, used_ocr)) in enumerate(pages):
@@ -178,17 +206,7 @@ def ingest_pdf(
                 if table_mds:
                     # 表格不单独成 chunk：附在该页文本后，避免新候选挤掉正文页。
                     page_text += "\n\n【表格】\n" + "\n\n".join(table_mds)
-            for piece in split_pieces(page_text):
-                n = n + 1
-                result.append(
-                    {
-                        "id": f"{doc_id}_{n:03d}",
-                        "doc_id": doc_id,
-                        "page": page_idx + 1,
-                        "text": piece,
-                        "kind": "ocr" if used_ocr else "text",
-                    }
-                )
+            _append_page(result, doc_id, page_idx + 1, page_text, "ocr" if used_ocr else "text")
     return result
 
 
@@ -204,17 +222,8 @@ def ingest_text(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
         doc_id = file_path.name
     # utf-8-sig：兼容带 BOM 的 Windows 记事本文件
     text = file_path.read_text(encoding="utf-8-sig")
-    pieces = split_pieces(text)
     result: list[Chunk] = []
-    for n, piece in enumerate(pieces, start=1):
-        result.append(
-            {
-                "id": f"{doc_id}_{n:03d}",
-                "doc_id": doc_id,
-                "page": 1,
-                "text": piece,
-            }
-        )
+    _append_page(result, doc_id, 1, text)
     return result
 
 
@@ -292,7 +301,6 @@ def ingest_epub(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
             ) from exc
         raise
     result: list[Chunk] = []
-    n = 0
     chapter = 0
     for item in ordered_documents(book):
         raw = item.get_content()
@@ -304,16 +312,7 @@ def ingest_epub(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
         if not text.strip():
             continue
         chapter += 1
-        for piece in split_pieces(text):
-            n += 1
-            result.append(
-                {
-                    "id": f"{doc_id}_{n:03d}",
-                    "doc_id": doc_id,
-                    "page": chapter,
-                    "text": piece,
-                }
-            )
+        _append_page(result, doc_id, chapter, text)
     if not result:
         raise ValueError(f"EPUB 未解析出正文: {file_path.name}")
     return result
@@ -323,19 +322,8 @@ def _chunks_from_sections(
     doc_id: str, sections: list[tuple[int, str]], *, label: str = "节"
 ) -> list[Chunk]:
     result: list[Chunk] = []
-    n = 0
     for page, text in sections:
-        for piece in split_pieces(text):
-            n += 1
-            result.append(
-                {
-                    "id": f"{doc_id}_{n:03d}",
-                    "doc_id": doc_id,
-                    "page": page,
-                    "text": piece,
-                    "kind": "text",
-                }
-            )
+        _append_page(result, doc_id, page, text, "text")
     return result
 
 

@@ -15,8 +15,9 @@ import gateway
 import session_store
 import store
 from answer_evidence import MAX_EXCERPT, digest, unique_start
-from expand_hits import expand_hits_same_page
+from expand_hits import PageWindows
 from generate import build_prompt
+from page_coordinates import continuous
 from pipeline import response_pieces
 
 MAX_SELECTED = 24000
@@ -37,6 +38,9 @@ class StoredSource(BaseModel):
     chunk_version: str
     clipped: bool
     provided: bool | None
+    window_breaks: list[int] | None = None
+    fragment_proof: str | None = None
+    chunk_proof: str | None = None
 
 
 class Selection(BaseModel):
@@ -68,9 +72,27 @@ class Review:
     doc_id: str
     windows: list[dict]
     parent: dict
+    proofs: dict
+    breaks: dict
 
     def hits(self) -> list[dict]:
-        return [{k: w[k] for k in ("id", "doc_id", "page", "text")} for w in self.windows]
+        result = []
+        for window in self.windows:
+            hit = {k: window[k] for k in ("id", "doc_id", "page", "text")}
+            if proof := _proof(self.proofs, window, "parent_source_id"):
+                hit["window_proof"] = proof
+            if cuts := self.breaks.get(window["id"]):
+                hit["window_breaks"] = cuts
+            result.append(hit)
+        return result
+
+
+def _proof(proofs, source, field="id"):
+    for cid in (source[field], source["chunk_id"]):
+        proof = proofs.get((source["doc_id"], source["page"], cid))
+        if proof is not None:
+            return proof
+    return None
 
 
 def _original(uid, body):
@@ -89,28 +111,32 @@ def _original(uid, body):
         if (not answer or graph.get("version") != 1 or digest(answer) != graph.get("answer_version")
                 or meta.get("interrupted") or meta.get("stopped")):
             raise missing
-        return answer, graph
+        proofs = {
+            (h.get("doc_id"), h.get("page"), h.get("id")): h["window_proof"]
+            for h in row.get("hits") or [] if isinstance(h, dict) and h.get("window_proof")
+        }
+        return answer, dict(graph, _proofs=proofs)
     raise missing
 
 
-def _verified_text(source, chunks):
-    stale = HTTPException(409, "原资料已变更或不可用，请重新提问。")
-    matches = [c for c in chunks if c.get("doc_id") == source["doc_id"]
+def _conflict(message, reason="stale"):
+    return HTTPException(409, message, headers={"X-FinRAG-Evidence-Error": reason})
+
+
+def _verify(source, resolver, proof, *, group):
+    stale = _conflict("原资料已变更或不可用，请重新提问。")
+    matches = [c for c in resolver.chunks if c.get("doc_id") == source["doc_id"]
                and c.get("page") == source["page"] and c.get("id") == source["chunk_id"]]
     if len(matches) != 1 or digest(matches[0]["text"]) != source["chunk_version"]:
         raise stale
-    current = matches[0]
-    if source["boundary"] == "page_window":
-        current, = expand_hits_same_page(matches, chunks=chunks)
-    full = current["text"]
-    text = full[source["start"]:source["end"]]
-    if digest(full) != source["version"] or not text or text != source["text"]:
+    cuts = resolver.verified_breaks(source, matches[0], proof, group=group)
+    if cuts is None:
         raise stale
-    return text
+    return cuts
 
 
 def _reviewable(graph):
-    invalid = HTTPException(409, "原回答的来源记录不完整，请重新提问。")
+    invalid = _conflict("原回答的来源记录不完整，请重新提问。")
     if not isinstance(graph.get("sources"), list):
         raise invalid
     sources = {}
@@ -126,7 +152,26 @@ def _reviewable(graph):
     return sources
 
 
-def _selected(graph, selections):
+def _verified_range(source, resolver, proof, start, end, *, group):
+    saved = source.get("window_breaks")
+    if saved is not None and (proof or source.get("fragment_proof") or source["boundary"] == "chunk"):
+        if saved != sorted(set(saved)) or any(
+            cut < 0 or cut >= len(source["text"]) or source["text"][cut] != "\n" for cut in saved
+        ):
+            raise _conflict("原回答的来源记录不完整，请重新提问。")
+        original = [source["start"] + cut for cut in saved]
+    else:
+        original = []
+    split = _conflict("这段文字跨越了无法核对的原文边界，请分段选择。", "discontinuous")
+    if not group and not continuous(original, start, end):
+        raise split
+    current = _verify(source, resolver, proof, group=group)
+    if not group and not continuous(current, start, end):
+        raise split
+    return sorted({cut - start for cut in original + current if start <= cut < end})
+
+
+def _selected(graph, selections, *, groups=None):
     sources = _reviewable(graph)
     requested = [(s.source_id, s.quote) for s in selections] or [(s["id"], s["text"]) for s in sources.values()]
     if not requested or sum(len(quote) for _, quote in requested) > MAX_SELECTED:
@@ -137,21 +182,31 @@ def _selected(graph, selections):
     for source_id, _ in requested:
         source = sources.get(source_id)
         if not source or (allowed is not None and source["doc_id"] not in allowed):
-            raise HTTPException(409, "该来源不在原回答的范围内。")
+            raise _conflict("该来源不在原回答的范围内。")
     try:
         chunks = store.load_chunks()
     except (OSError, RuntimeError, ValueError) as exc:
-        raise HTTPException(409, "原资料不可用，请重新提问。") from exc
+        raise _conflict("原资料不可用，请重新提问。") from exc
     result = []
+    resolver = PageWindows(chunks)
     for source_id, quote in requested:
         source = sources[source_id]
-        text = _verified_text(source, chunks)
+        text = source["text"]
         index = unique_start(text, quote)
         if index is None or not quote.strip():
-            raise HTTPException(409, "选文不匹配或有重复，请重新选择完整段落。")
+            raise _conflict("选文不匹配或有重复，请重新选择完整段落。", "ambiguous")
         start = source["start"] + index
+        proof = _proof(graph.get("_proofs", {}), source)
+        cuts = _verified_range(source, resolver, proof, start, start + len(quote),
+                               group=not selections and groups is not None)
+        if cuts:
+            groups[source_id] = cuts
         window = {k: source[k] for k in ("id", "chunk_id", "doc_id", "title", "page",
                                          "boundary", "version", "chunk_version")}
+        window["window_breaks"] = cuts
+        for field in ("fragment_proof", "chunk_proof"):
+            if source[field]:
+                window[field] = source[field]
         if any(w["id"] == source_id for w in result):
             window["id"] = uuid4().hex
         result.append(dict(window, origin="selection", parent_source_id=source_id, retrieved=False,
@@ -166,10 +221,11 @@ def resolve_review(request: Request, body: ReviewRequest) -> Review:
             or (origin is not None and origin != str(request.base_url).rstrip("/"))):
         raise HTTPException(403, "请从当前页面追问。")
     answer, graph = _original(request.state.user["id"], body)
-    windows = _selected(graph, body.selections)
+    groups = {}
+    windows = _selected(graph, body.selections, groups=groups)
     selections = [{"source_id": w["parent_source_id"], "quote": w["text"]} for w in windows]
     parent = {"parent_turn_id": body.turn_id, "selections": selections if body.selections else []}
-    return Review(body, answer, graph.get("doc_id") or "", windows, parent)
+    return Review(body, answer, graph.get("doc_id") or "", windows, parent, graph.get("_proofs", {}), groups)
 
 
 def review_stream(review: Review, hits: list[dict], model):
