@@ -295,9 +295,17 @@ def test_missing_defaults_still_allow_login_and_model_settings(source, monkeypat
     client.close()
 
 
-def test_web_launcher_checks_before_stopping_existing_process():
+def test_web_launcher_preflights_before_foreground_start_and_propagates_both_codes():
     script = (ROOT / "start_web.ps1").read_text(encoding="utf-8-sig")
-    assert script.index("project_env.py") < script.index("$LASTEXITCODE") < script.index("Stop-Process")
+    forbidden = (
+        "get-ciminstance get-wmiobject win32_process get-process stop-process "
+        "taskkill tasklist start-sleep start-process invoke-expression"
+    )
+    for command in forbidden.split():
+        assert command not in script.casefold()
+    check = script.index("project_env.py")
+    start = script.index("main.py")
+    assert check < script.index("$LASTEXITCODE") < start < script.rindex("$LASTEXITCODE")
 
 
 @pytest.mark.parametrize("from_file", [True, False])
