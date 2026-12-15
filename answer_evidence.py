@@ -7,14 +7,11 @@ from collections import Counter
 from uuid import uuid4
 
 from cite_check import CITE_RE, find_cite_hit
+from evidence_spans import claim_spans
 from source_identity import digest, identity, key, unique_start
 
 MAX_EXCERPT = 6000
-_BREAK = re.compile(
-    r"(?:[。！？；!?;]+|\.(?=\s|$))[ \t]*(?:(?:[、，,][ \t]*)?" + CITE_RE.pattern
-    + r"[ \t]*)*|(?<=\])[，,](?![ \t]*\[)|\n+"
-)
-_PHRASE = re.compile(r"""[，,。！？；;：:、\n“”'"《》]+""")
+_PHRASE = re.compile(r"""[，。！？；;：:、\n“”'"《》「」『』]+|(?<!\d),|,(?!\d)""")
 
 
 def source_window(
@@ -57,11 +54,11 @@ def ask_windows(hits: list[dict], meta: dict) -> list[dict]:
     return windows
 
 
-def _ref(label: str, source: dict, prose: str) -> dict:
+def _ref(label: str, source: dict, prose: str, text: str) -> dict:
     ref = {"source_id": source["id"], "label": label, "support": None}
     phrases = sorted((s.strip() for s in _PHRASE.split(prose)), key=len, reverse=True)
     for quote in phrases:
-        if 4 <= len(quote) <= 180 and (start := unique_start(source["text"], quote)) is not None:
+        if 4 <= len(quote) <= 180 and quote in text and (start := unique_start(source["text"], quote)) is not None:
             ref.update(quote=quote, start=start, end=start + len(quote), alignment="posthoc_exact")
             break
     return ref
@@ -69,26 +66,20 @@ def _ref(label: str, source: dict, prose: str) -> dict:
 
 def _claims(answer: str, sources: list[dict]) -> list[dict]:
     claims = []
-    cursor = 0
-    for end in [*(m.end() for m in _BREAK.finditer(answer)), len(answer)]:
-        block = answer[cursor:end]
-        start = cursor + len(block) - len(block.lstrip())
-        cursor = end
-        text = block.strip()
-        if not text:
-            continue
+    for span in claim_spans(answer):
         refs, unknown = [], []
-        prose = CITE_RE.sub(" ", text)
-        for label in CITE_RE.finditer(text):
+        for label in CITE_RE.finditer(span.visible):
+            if label[0] != span.text[label.start():label.end()]:
+                continue
             source, _ = find_cite_hit(label[1].strip(), sources)
             if not source or str(source["page"]) != label[2]:
                 unknown.append(label[0])
                 continue
             source["cited"] = True
             if not any(ref["source_id"] == source["id"] for ref in refs):
-                refs.append(_ref(label[0], source, prose))
-        claims.append(dict(id=f"c{len(claims) + 1}", text=text, start=start, end=start + len(text),
-                           refs=refs, unresolved=unknown))
+                refs.append(_ref(label[0], source, span.prose(label.start()), span.text))
+        claims.append(dict(id=f"c{len(claims) + 1}", text=span.text, start=span.start,
+                           end=span.start + len(span.text), refs=refs, unresolved=unknown))
     return claims
 
 
