@@ -15,6 +15,7 @@ from session_backend import (
     TurnAnchor,
     access,
     cursor,
+    load_json,
     lock_session,
     record,
     session_document,
@@ -60,18 +61,6 @@ def _verify(sid, owner_id):
         raise SessionError("missing")
 
 
-def _load_json(raw):
-    """MySQL JSON 列可能返回 str，也可能已被驱动解成对象。"""
-    if raw is None:
-        return None
-    if isinstance(raw, (list, dict)):
-        return raw
-    try:
-        return json.loads(raw)
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def _select(cur, sid, limit):
     if limit:
         cur.execute(
@@ -91,8 +80,8 @@ def _select(cur, sid, limit):
         {
             "role": r[0],
             "content": r[1],
-            "hits": _load_json(r[2]) or [],
-            "meta": _load_json(r[3]) or {},
+            "hits": load_json(r[2]) or [],
+            "meta": load_json(r[3]) or {},
         }
         for r in rows
     ]
@@ -128,8 +117,14 @@ def _verify_memory(sid, doc_id, parent=None):
         doc_id and _mem_meta.get(sid) not in (None, "", doc_id)
     ):
         raise SessionError("missing")
-    if parent is not None and _sessions[sid] is not parent:
-        raise SessionError("missing")
+    if parent is not None:
+        rows = _sessions[sid]
+        if rows is not parent.user or not 0 <= parent.offset < len(rows):
+            raise SessionError("missing")
+        question = rows[parent.offset]
+        if question.get("role") != "user":
+            raise SessionError("missing")
+        parent.verify(question.get("meta"))
 
 
 def _append_memory(
@@ -163,7 +158,10 @@ def _commit_memory(
         history.extend(_sessions.get(sid, [])[-_MAX_MESSAGES:])
     book = session_document(_mem_meta.get(sid), doc_id, history, explicit_scope)
     _append_memory(sid, role, text, book, hits, meta)
-    return TurnAnchor(book, _sessions[sid]) if history is not None else None
+    if history is not None:
+        rows = _sessions[sid]
+        return TurnAnchor(book, rows, (meta or {}).get("question_id", ""), len(rows) - 1)
+    return None
 
 
 def append(
@@ -186,8 +184,12 @@ def append(
     if role not in ("user", "assistant"):
         raise ValueError("role 须是 user 或 assistant")
     doc = (doc_id or "").strip()
-    if isinstance(parent, TurnAnchor):
-        doc, parent = parent.doc_id, parent.user
+    if role == "user" and history is not None and owned_session(sid, owner_id):
+        meta = {**(meta or {}), "question_id": uuid.uuid4().hex}
+    if parent is not None:
+        doc = parent.doc_id
+        if parent.question_id:
+            meta = {**(meta or {}), "question_id": parent.question_id}
     title = text[:_TITLE_LEN] if role == "user" else ""
     local = storage() == "memory"
     try:
@@ -206,7 +208,9 @@ def append(
             key = record(cur, sid, role, text, doc, title, _encode(hits), _encode(meta))
             if history is not None and not key:
                 raise SessionError("failed")
-            return TurnAnchor(doc, key) if history is not None else None
+            if history is not None:
+                return TurnAnchor(doc, key, (meta or {}).get("question_id", ""))
+            return None
     except (pymysql.err.OperationalError, pymysql.err.InterfaceError):
         if not local:
             raise

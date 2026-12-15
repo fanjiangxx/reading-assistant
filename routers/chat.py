@@ -13,6 +13,7 @@ from answer_contract import REFUSAL_SENTENCE
 from answer_evidence import ask_windows, build_evidence
 from observability import langsmith_tracing_on
 from pipeline import begin_ask
+from round_receipt import start_turn
 from routers.evidence import Review, resolve_review, review_stream
 from routers.security import AUTHENTICATED
 from session_backend import SessionError
@@ -22,9 +23,8 @@ from stream_lifecycle import (
     RunLease,
     StreamRoute,
     finish_answer,
-    finished_digest,
     run_stream,
-    stop_session,
+    stop_result,
     stream_scope,
 )
 from tutor_agent import stream_tutor
@@ -56,10 +56,10 @@ def review_api(request: Request, review: Annotated[Review, Depends(resolve_revie
 
 
 def _review(lease, text, review, model):
-    lease.start(text, meta=review.parent, from_review=True)
-    if lease.issue:
+    if (yield from start_turn(lease, text, meta=review.parent, from_review=True)) is None:
         return
     lease.hits = review.hits()
+    lease.actions.record("review", "selected")
     with closing(review_stream(review, lease.hits, model)) as stream:
         yield from _ask_sources(lease.hits, {})
         if (yield from _answer_tokens(lease, stream)):
@@ -68,8 +68,8 @@ def _review(lease, text, review, model):
 
 def _ask_stream(lease, text, passage, model):
     focus = (passage or "").strip() or None
-    history = lease.start(text)
-    if lease.issue:
+    history = yield from start_turn(lease, text)
+    if history is None:
         return
     scope = lease.scope
     ask_ctx = (
@@ -87,6 +87,7 @@ def _ask_stream(lease, text, passage, model):
         lease.hits, stream, meta = begin_ask(
             text, history=history, doc_id=scope, passage=focus, doc_ids=lease.scopes, connection=model
         )
+        lease.actions.retrieval(meta)
         if close := getattr(stream, "close", None):
             cleanup.callback(close)
         yield from _ask_sources(lease.hits, meta)
@@ -162,8 +163,8 @@ def tutor_api(
 
 
 def _tutor_stream(lease, text, mode, model):
-    history = lease.start(text)
-    if lease.issue:
+    history = yield from start_turn(lease, text)
+    if history is None:
         return
     notes = []
     windows = []
@@ -178,16 +179,7 @@ def _tutor_stream(lease, text, mode, model):
         kind = ev.get("type")
         if kind == "step":
             lease.mark_first()
-            yield ServerSentEvent(
-                event="step",
-                data={
-                    "type": ev.get("step_type"),
-                    "name": ev.get("name"),
-                    "args": ev.get("args") or {},
-                    "preview": ev.get("preview") or "",
-                    "label": ev.get("label") or "",
-                },
-            )
+            yield ServerSentEvent(event="step", data=lease.actions.tutor_step(ev))
         elif kind == "sources":
             lease.hits = ev.get("hits") or []
             yield ServerSentEvent(event="sources", data=list(lease.hits))
@@ -242,12 +234,14 @@ def stats_api():
 @router.post("/sessions/stop")
 def sessions_stop_api(session_id: str = "", rid: str = ""):
     """指定请求只停止该轮。旧客户端省略 rid 时仅匹配唯一活动轮。"""
-    status = stop_session(session_id, rid)
+    result = stop_result(session_id, rid)
+    status = result.status
     if status in {"unavailable", "failed", "unconfirmed", "missing", "invalid"}:
         issue = SessionError(status)
         return JSONResponse(issue.payload(), status_code=issue.code)
     response = JSONResponse({"ok": status in {"stopped", "finished", "idle"}, "status": status})
-    if status == "finished" and rid:
-        if digest := finished_digest(session_id, rid):
-            response.headers["X-Answer-SHA256"] = digest
+    if result.question_id:
+        response.headers["X-Question-Id"] = result.question_id
+    if result.digest and rid:
+        response.headers["X-Answer-SHA256"] = result.digest
     return response

@@ -1,5 +1,6 @@
 """会话存储的事务边界和对外回执。"""
 
+import json
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from threading import Lock, RLock
@@ -30,6 +31,26 @@ class SessionError(RuntimeError):
 class TurnAnchor:
     doc_id: str
     user: int | list
+    question_id: str = ""
+    offset: int = -1
+
+    def verify(self, meta):
+        if self.question_id and (
+            not isinstance(meta, dict) or meta.get("question_id") != self.question_id
+        ):
+            raise SessionError("missing")
+
+
+def load_json(raw):
+    """MySQL JSON 列可能返回 str，也可能已被驱动解成对象。"""
+    if raw is None:
+        return None
+    if isinstance(raw, (list, dict)):
+        return raw
+    try:
+        return json.loads(raw)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def session_document(stored, requested, history, explicit_scope):
@@ -87,12 +108,14 @@ def lock_session(cur, sid, doc_id, *, parent=None):
         raise SessionError("missing")
     if parent is not None:
         cur.execute(
-            "SELECT id FROM sessions WHERE session_id = CAST(%s AS BINARY) "
+            "SELECT id, meta FROM sessions WHERE session_id = CAST(%s AS BINARY) "
             "AND id = %s AND role = 'user' FOR UPDATE",
-            (sid, parent),
+            (sid, parent.user),
         )
-        if not cur.fetchone():
+        question = cur.fetchone()
+        if not question:
             raise SessionError("missing")
+        parent.verify(load_json(question[1]))
     return row[0]
 
 

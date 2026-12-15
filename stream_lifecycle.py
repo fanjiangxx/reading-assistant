@@ -18,6 +18,8 @@ import rate_limit
 from answer_contract import OUTPUT_LIMIT_NOTICE, OutputLimitError
 from cite_check import check_cites
 from model_transport import request_model
+from round_actions import ActionLog
+from round_receipt import StopResult, saved_reply, with_receipt
 from session_backend import SessionError, storage
 from session_store import append, get
 from session_store import session_exists as session_exists
@@ -35,7 +37,7 @@ _RID_DONE: dict[str, float] = {}
 _RID_TTL_SECONDS = 300.0
 _RID_LOCK = Lock()
 _LIVE: dict[str, set[RunLease]] = {}
-_RID_RESULT: dict[str, tuple[str, str, str]] = {}
+_RID_RESULT: dict[str, StopResult] = {}
 
 
 def _rid_expire() -> None:
@@ -59,6 +61,10 @@ def _rid_is_duplicate(rid: str) -> bool:
 
 
 def stop_session(session_id: str, rid: str) -> str:
+    return stop_result(session_id, rid).status
+
+
+def stop_result(session_id: str, rid: str) -> StopResult:
     sid = session_id.strip()
     with _RID_LOCK:
         live = _LIVE.get(sid, ())
@@ -66,24 +72,25 @@ def stop_session(session_id: str, rid: str) -> str:
             lease = next((run for run in live if run.rid == rid), None)
             if lease is None:
                 previous = _RID_RESULT.get(rid)
-                if previous and previous[0] == sid and rid in _RID_DONE and _rid_is_duplicate(rid):
-                    return previous[1]
-                return "not_found"
+                if previous and previous.sid == sid and rid in _RID_DONE and _rid_is_duplicate(rid):
+                    return previous
+                return StopResult(sid, "not_found")
         elif len(live) == 1:
             lease = next(iter(live))
         else:
-            return "ambiguous" if live else "idle"
-    return lease.stop()
+            return StopResult(sid, "ambiguous" if live else "idle")
+    lease.stop()
+    return lease.result
 
 
 def finished_digest(session_id: str, rid: str) -> str:
     with _RID_LOCK:
         result = _RID_RESULT.get(rid)
-        if not result or result[:2] != (session_id.strip(), "finished"):
+        if not result or result.sid != session_id.strip() or result.status != "finished":
             return ""
         if rid in _RID_ACTIVE or rid not in _RID_DONE or not _rid_is_duplicate(rid):
             return ""
-        return result[2]
+        return result.digest
 
 
 class StreamRoute(APIRoute):
@@ -141,6 +148,8 @@ class RunLease:
         self.saved = False
         self.user_saved = False
         self.parent = None
+        self.receipt = None
+        self.actions = ActionLog()
         self.issue = None
         self.answer = ""
         self.hits: list[dict] = []
@@ -220,6 +229,7 @@ class RunLease:
 
     def _save(self, text, **kwargs):
         if self.sid:
+            kwargs = self.actions.attach(self.parent, kwargs)
             try:
                 append(
                     self.sid, "assistant", text, self.scope or "", hits=self.hits,
@@ -229,6 +239,7 @@ class RunLease:
                 self._reject(exc)
                 return False
             self.saved = True
+            self.receipt = saved_reply(self.parent, text, kwargs.get("meta"))
         return True
 
     def complete(self, **kwargs) -> bool:
@@ -280,6 +291,8 @@ class RunLease:
             digest = ""
             if self.rid and self.saved and self._status == "finished":
                 digest = sha256(self.answer.strip().encode("utf-8")).hexdigest()
+            key = self.receipt["question_id"] if self.receipt else ""
+            self.result = StopResult(self.sid, self._status, digest, key)
             with _RID_LOCK:
                 if runs := _LIVE.get(self.sid):
                     runs.discard(self)
@@ -289,7 +302,7 @@ class RunLease:
                     _RID_ACTIVE.discard(self.rid)
                     if self.admitted:
                         _RID_DONE[self.rid] = time.time()
-                        _RID_RESULT[self.rid] = self.sid, self._status, digest
+                        _RID_RESULT[self.rid] = self.result
                         _rid_expire()
 
     def ending(self, message):
@@ -328,7 +341,7 @@ def run_stream(request, problem, lease, stream, extra):
     events = _leased_events(request, text, lease, stream, extra)
     if cleanup := getattr(request.state, "stream_cleanup", None):
         cleanup.callback(events.close)
-    yield from events
+    yield from with_receipt(events, lease)
 
 
 def _leased_events(request, text, lease, stream, extra):
@@ -363,6 +376,8 @@ def _leased_events(request, text, lease, stream, extra):
             return
         if lease.issue:
             data = dict(lease.issue.payload(), session_id=lease.sid, rid=lease.rid)
+            if lease.parent and lease.parent.question_id:
+                data["question_id"] = lease.parent.question_id
             yield ServerSentEvent(event="session_error", data=data)
             yield ServerSentEvent(raw_data="error", event="done")
         elif lease.stopped():
