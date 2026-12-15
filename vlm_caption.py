@@ -24,6 +24,7 @@ from time import time
 
 import pymupdf
 
+import metrics
 from ocr import snapshot_cache_file
 from pdf_input import PdfVersion, open_pdf
 
@@ -215,28 +216,34 @@ def _ask_vlm(png: bytes) -> str | None:
 
 
 def _request(client, b64: str) -> str:
-    resp = client.chat.completions.create(
-        model=_MODEL(),
-        messages=[
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": _PROMPT},
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": "data:image/png;base64," + b64},
-                    },
-                ],
-            }
-        ],
-        max_tokens=400,
-        temperature=0.1,
-    )
-    choice = resp.choices[0]
-    if getattr(choice, "finish_reason", None) not in (None, "stop"):
-        return ""
-    text = (choice.message.content or "").strip()
-    return text[:600]
+    with metrics.ModelCall("vision", _MODEL()) as call:
+        resp = client.chat.completions.create(
+            model=_MODEL(),
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": _PROMPT},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": "data:image/png;base64," + b64},
+                        },
+                    ],
+                }
+            ],
+            max_tokens=400,
+            temperature=0.1,
+        )
+        call.observe(resp)
+        choice = resp.choices[0]
+        if getattr(choice, "finish_reason", None) not in (None, "stop"):
+            if call.outcome == "ok":
+                call.outcome = "error"
+            return ""
+        text = (choice.message.content or "").strip()
+        if not text:
+            call.outcome = "error"
+        return text[:600]
 
 
 def page_caption(

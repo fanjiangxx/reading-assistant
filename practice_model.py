@@ -298,8 +298,11 @@ def _completion(connection, stage, material, choices):
                      {"role": "user", "content": json.dumps(material, ensure_ascii=False)}],
     }
     with _http(connection, 25.0) as client:
-        response = client.post(connection.base_url + "/chat/completions", json=body)
-        return response.json()
+        model = "custom" if connection.custom else connection.model
+        with metrics.ModelCall("practice_" + stage, model) as observed:
+            data = client.post(connection.base_url + "/chat/completions", json=body).json()
+            observed.observe(data)
+            return data
 
 
 def _content(response: dict, call: dict) -> str:
@@ -379,9 +382,6 @@ def generate(uid: int, stage: str, material: dict) -> tuple[dict, dict]:
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
         outcome, reason = "unverified", "envelope"
     elapsed = round((perf_counter() - started) * 1000, 1)
-    if usage:
-        metrics.record_llm_call(model="custom" if connection.custom else connection.model,
-                                usage=usage, ttft_ms=None, total_ms=elapsed)
     metrics.record_request(endpoint="/practice/" + stage, first_token_ms=None, total_ms=elapsed,
                            outcome="ok" if outcome == "ok" else "error")
     call.update(outcome=outcome, reason=reason, elapsed_ms=elapsed, usage=usage)

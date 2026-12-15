@@ -55,20 +55,22 @@ def chat_once(
         raise RuntimeError("缺少环境变量 FINRAG_MODEL，请检查项目根目录 .env")
     client = connection.client if connection else _get_client()
     started = time.perf_counter()
-    response = client.chat.completions.create(
-        model=use_model,
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        stream=False,
-        extra_body=None if connection else {"thinking": {"type": "disabled"}},
-    )
-    elapsed = time.perf_counter() - started
-    text = ""
-    if response.choices:
-        text = (response.choices[0].message.content or "").strip()
-    logger.info("chat_once 耗时 %.3f 秒 chars=%s", elapsed, len(text))
+    with metrics.ModelCall("rewrite", "custom" if connection else use_model) as call:
+        response = client.chat.completions.create(
+            model=use_model,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            stream=False,
+            extra_body=None if connection else {"thinking": {"type": "disabled"}},
+        )
+        call.observe(response)
+        elapsed = time.perf_counter() - started
+        text = ""
+        if response.choices:
+            text = (response.choices[0].message.content or "").strip()
+        logger.info("chat_once 耗时 %.3f 秒 chars=%s", elapsed, len(text))
     return text
 
 
@@ -102,52 +104,41 @@ def chat(
     def chunks() -> Iterator[ChatCompletionChunk]:
         logger.info("开始调用模型")
         started = time.perf_counter()
-        try:
-            response = client.chat.completions.create(
-                model=model,
-                messages=[
-                    {"role": "system", "content": system},
-                    *(history or ()),
-                    {"role": "user", "content": user},
-                ],
-                stream=True,
-                **options,
-            )
-        except Exception:
-            logger.warning("调用失败")
-            raise
+        with metrics.ModelCall("generation", "custom" if connection else model) as call:
+            try:
+                response = client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": system},
+                        *(history or ()),
+                        {"role": "user", "content": user},
+                    ],
+                    stream=True,
+                    **options,
+                )
+            except Exception:
+                logger.warning("调用失败")
+                raise
 
-        usage = None
-        limited = False
-        ttft_ms: float | None = None
-        with response:
-            # 直接消费 SDK 流，避免追踪包装器另建迭代器，在异常退出时二次收尾。
-            while True:
-                try:
-                    chunk = next(response)
-                except StopIteration:
-                    break
-                if chunk.usage:
-                    usage = chunk.usage
-                if not isinstance(chunk.choices, list):
-                    raise TypeError("流式响应的 choices 必须是列表")
-                if chunk.choices:
-                    choice = chunk.choices[0]
-                    limited = limited or choice.finish_reason == "length"
-                    think, answer = delta_text(choice.delta)
-                    if ttft_ms is None and (think or answer):
-                        ttft_ms = (time.perf_counter() - started) * 1000
-                yield chunk
-        elapsed = time.perf_counter() - started
-        logger.info("耗时 %.3f 秒", elapsed)
-        parsed = metrics.usage_from_obj(usage)
-        if parsed:
-            metrics.record_llm_call(
-                model="custom" if connection else model,
-                usage=parsed,
-                ttft_ms=ttft_ms,
-                total_ms=elapsed * 1000,
-            )
+            limited = False
+            with response:
+                # 直接消费 SDK 流，避免追踪包装器另建迭代器，在异常退出时二次收尾。
+                while True:
+                    try:
+                        chunk = next(response)
+                    except StopIteration:
+                        break
+                    call.observe(chunk)
+                    if not isinstance(chunk.choices, list):
+                        raise TypeError("流式响应的 choices 必须是列表")
+                    if chunk.choices:
+                        choice = chunk.choices[0]
+                        limited = limited or choice.finish_reason == "length"
+                        think, answer = delta_text(choice.delta)
+                        if call.ttft_ms is None and (think or answer):
+                            call.ttft_ms = (time.perf_counter() - started) * 1000
+                    yield chunk
+        logger.info("耗时 %.3f 秒", time.perf_counter() - started)
         if limited:
             raise OutputLimitError
 

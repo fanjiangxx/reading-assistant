@@ -18,7 +18,6 @@ from typing import Any, Literal
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
 
 import metrics
 from answer_contract import REFUSAL_SENTENCE
@@ -33,6 +32,7 @@ from source_identity import scoped_hits
 from store import load_chunks
 from tutor_budget import CallLog, TutorBudget
 from tutor_evidence import TutorEvidence, excerpt
+from tutor_usage import TutorChatOpenAI as ChatOpenAI
 from vector_store import ensure_indexed
 
 logger = logging.getLogger(__name__)

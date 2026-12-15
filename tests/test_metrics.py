@@ -92,7 +92,7 @@ def test_record_and_snapshot_totals():
     assert snap["requests"]["endpoints"] == {"ask": 2}
 
 
-def test_cost_is_zero_when_prices_unset():
+def test_cost_is_unknown_when_prices_unset():
     metrics.record_llm_call(
         model="m",
         usage={"input_tokens": 1_000_000, "output_tokens": 1_000_000},
@@ -100,7 +100,7 @@ def test_cost_is_zero_when_prices_unset():
         total_ms=10,
     )
     snap = metrics.snapshot()
-    assert snap["llm"]["cost_usd"] == 0
+    assert snap["llm"]["cost_usd"] is None
     assert snap["pricing"]["configured"] is False
 
 

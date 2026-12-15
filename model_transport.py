@@ -9,6 +9,7 @@ import httpx
 from openai import OpenAI
 from pydantic import SecretStr
 
+import metrics
 from model_settings import ALLOWED_BASE_URLS, Connection, default_connection, sessions
 
 _PROBE_TIMEOUT = 10.0
@@ -177,18 +178,21 @@ def probe(connection: Connection) -> None:
             "stream": False}
     try:
         with _http(connection, _PROBE_TIMEOUT, testing=True) as client:
-            data = client.post(connection.base_url + "/chat/completions", json=body).json()
-        choice = data["choices"][0]
-        message = choice["message"]
-        content = message["content"]
-        if (
-            choice.get("finish_reason") not in {None, "stop"}
-            or message.get("refusal")
-            or message.get("role", "assistant") != "assistant"
-            or not isinstance(content, str)
-            or not content.strip()
-        ):
-            raise ModelUnavailable
+            model = "custom" if connection.custom else connection.model
+            with metrics.ModelCall("probe", model) as call:
+                data = client.post(connection.base_url + "/chat/completions", json=body).json()
+                call.observe(data)
+                choice = data["choices"][0]
+                message = choice["message"]
+                content = message["content"]
+                if (
+                    choice.get("finish_reason") not in {None, "stop"}
+                    or message.get("refusal")
+                    or message.get("role", "assistant") != "assistant"
+                    or not isinstance(content, str)
+                    or not content.strip()
+                ):
+                    raise ModelUnavailable
     except Exception:
         raise ModelUnavailable from None
 
