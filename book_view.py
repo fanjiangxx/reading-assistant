@@ -276,7 +276,7 @@ def book_locate(doc_id: str, chunk_id: str) -> dict:
     preview = loc["text"]
     if len(preview) > 160:
         preview = preview[:160] + "…"
-    return {
+    response = {
         "ok": True,
         "doc_id": name,
         "chunk_id": loc["chunk_id"],
@@ -286,6 +286,12 @@ def book_locate(doc_id: str, chunk_id: str) -> dict:
         "preview": preview,
         "char_count": stream["char_count"],
     }
+    start, end = loc["start"], loc["end"]
+    if Path(name).suffix.lower() == ".pdf" and 0 <= start < end <= len(stream["text"]):
+        span = stream["text"][start:end]
+        if span == loc["text"]:
+            response["span_sha256"] = digest(span)
+    return response
 
 
 # --- 旧 R2 API（保留兼容；新 UI 不再依赖脏 TOC / 邻块碎片） ---
