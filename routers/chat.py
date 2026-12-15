@@ -15,6 +15,7 @@ from observability import langsmith_tracing_on
 from pipeline import begin_ask
 from routers.evidence import Review, resolve_review, review_stream
 from routers.security import AUTHENTICATED
+from session_backend import SessionError
 from session_store import owned_session
 from stream_lifecycle import _STOPPED as _STOPPED
 from stream_lifecycle import (
@@ -55,7 +56,9 @@ def review_api(request: Request, review: Annotated[Review, Depends(resolve_revie
 
 
 def _review(lease, text, review, model):
-    lease.start(text, meta=review.parent)
+    lease.start(text, meta=review.parent, from_review=True)
+    if lease.issue:
+        return
     lease.hits = review.hits()
     with closing(review_stream(review, lease.hits, model)) as stream:
         yield from _ask_sources(lease.hits, {})
@@ -66,6 +69,8 @@ def _review(lease, text, review, model):
 def _ask_stream(lease, text, passage, model):
     focus = (passage or "").strip() or None
     history = lease.start(text)
+    if lease.issue:
+        return
     scope = lease.scope
     ask_ctx = (
         ls_trace(
@@ -158,6 +163,8 @@ def tutor_api(
 
 def _tutor_stream(lease, text, mode, model):
     history = lease.start(text)
+    if lease.issue:
+        return
     notes = []
     windows = []
     yield ServerSentEvent(event="phase", data={"phase": "thinking"})
@@ -236,6 +243,9 @@ def stats_api():
 def sessions_stop_api(session_id: str = "", rid: str = ""):
     """指定请求只停止该轮。旧客户端省略 rid 时仅匹配唯一活动轮。"""
     status = stop_session(session_id, rid)
+    if status in {"unavailable", "failed", "unconfirmed", "missing", "invalid"}:
+        issue = SessionError(status)
+        return JSONResponse(issue.payload(), status_code=issue.code)
     response = JSONResponse({"ok": status in {"stopped", "finished", "idle"}, "status": status})
     if status == "finished" and rid:
         if digest := finished_digest(session_id, rid):

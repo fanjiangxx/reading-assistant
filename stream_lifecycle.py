@@ -7,6 +7,7 @@ from hashlib import sha256
 from threading import Event, Lock
 
 from fastapi import Request
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.sse import ServerSentEvent
 from langsmith import tracing_context
@@ -17,7 +18,9 @@ import rate_limit
 from answer_contract import OUTPUT_LIMIT_NOTICE, OutputLimitError
 from cite_check import check_cites
 from model_transport import request_model
-from session_store import append, get, session_exists
+from session_backend import SessionError, storage
+from session_store import append, get
+from session_store import session_exists as session_exists
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +89,7 @@ def finished_digest(session_id: str, rid: str) -> str:
 class StreamRoute(APIRoute):
     async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
         disconnected = Event()
+        started = False
         scope.setdefault("state", {})["stream_disconnected"] = disconnected
 
         async def observe_receive() -> Message:
@@ -95,13 +99,21 @@ class StreamRoute(APIRoute):
             return message
 
         async def observe_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
             try:
                 await send(message)
             except OSError:
                 disconnected.set()
                 raise
 
-        await super().handle(scope, observe_receive, observe_send)
+        try:
+            await super().handle(scope, observe_receive, observe_send)
+        except SessionError as exc:
+            if started:
+                raise
+            await JSONResponse(exc.payload(), status_code=exc.code)(scope, receive, send)
 
 
 class RunLease:
@@ -115,6 +127,7 @@ class RunLease:
         self.owner_id = None
         self.scope = (doc_id or "").strip() or None
         scopes = [item.strip() for item in (doc_ids or "").split(",") if item.strip()]
+        self.explicit_scope = self.scope in scopes
         if self.scope and self.scope not in scopes:
             scopes.insert(0, self.scope)
         self.scopes = scopes or None
@@ -127,6 +140,8 @@ class RunLease:
         self.limited = False
         self.saved = False
         self.user_saved = False
+        self.parent = None
+        self.issue = None
         self.answer = ""
         self.hits: list[dict] = []
 
@@ -163,14 +178,26 @@ class RunLease:
     def disconnected(self) -> bool:
         return self._disconnected is not None and self._disconnected.is_set()
 
-    def start(self, text, *, meta=None):
+    def start(self, text, *, meta=None, from_review=False):
         if not self.sid:
             return []
         with self._lock:
             with _RID_LOCK:
                 _LIVE.setdefault(self.sid, set()).add(self)
-            history = get(self.sid)
-            append(self.sid, "user", text, self.scope or "", **({"meta": meta} if meta else {}))
+            history = []
+            try:
+                book = "" if from_review else self.scope or ""
+                self.parent = append(
+                    self.sid, "user", text, book, meta=meta,
+                    owner_id=self.owner_id, history=history, explicit_scope=self.explicit_scope,
+                )
+                if self.parent is None:
+                    if storage() != "memory":
+                        raise SessionError("unconfirmed")
+                    history = get(self.sid)
+            except SessionError as exc:
+                self._reject(exc)
+                return []
             self.user_saved = True
             return history
 
@@ -185,16 +212,31 @@ class RunLease:
             self.answer = piece if replace else self.answer + piece
             return True
 
+    def _reject(self, exc):
+        self.issue = exc
+        self._status = exc.status
+        self.outcome = "error"
+        self._retire()
+
     def _save(self, text, **kwargs):
         if self.sid:
-            append(self.sid, "assistant", text, self.scope or "", hits=self.hits, **kwargs)
+            try:
+                append(
+                    self.sid, "assistant", text, self.scope or "", hits=self.hits,
+                    owner_id=self.owner_id, parent=self.parent, **kwargs,
+                )
+            except SessionError as exc:
+                self._reject(exc)
+                return False
             self.saved = True
+        return True
 
     def complete(self, **kwargs) -> bool:
         with self._lock:
             if self._closed or self.disconnected or self.saved:
                 return False
-            self._save(self.answer, **kwargs)
+            if not self._save(self.answer, **kwargs):
+                return False
             self.outcome = "ok"
             return True
 
@@ -206,15 +248,13 @@ class RunLease:
                     _STOPPED.discard(self.sid)
             if legacy:
                 self.stop()
-        return self._status == "stopped"
+        return self._status == "stopped" or self.issue is not None
 
     def stop(self) -> str:
         with self._lock:
             if not self._closed and self.outcome == "aborted" and not self.disconnected:
-                if self.user_saved and session_exists(self.sid):
-                    self._save(self.ending("（已停止）"), meta={"stopped": True})
-                self.saved = True
-                self._status = "stopped"
+                if self.user_saved and self._save(self.ending("（已停止）"), meta={"stopped": True}):
+                    self._status = "stopped"
             self._retire()
             return self._status
 
@@ -263,17 +303,13 @@ class RunLease:
             total_ms=(time.perf_counter() - self.started) * 1000,
             outcome=self.outcome,
         )
-        if self.user_saved and not self.saved:
-            try:
-                if session_exists(self.sid):
-                    message = "（本轮出错，请重试）" if self.outcome == "error" else "（本轮已中断）"
-                    meta: dict[str, bool | str] = {"interrupted": True}
-                    if self.limited:
-                        meta["finish_reason"] = "length"
-                        message = OUTPUT_LIMIT_NOTICE + "\n\n" + message
-                    self._save(self.ending(message), meta=meta)
-            except Exception:
-                logger.exception("中断消息落库失败")
+        if self.user_saved and not self.saved and not self.issue:
+            message = "（本轮出错，请重试）" if self.outcome == "error" else "（本轮已中断）"
+            meta: dict[str, bool | str] = {"interrupted": True}
+            if self.limited:
+                meta["finish_reason"] = "length"
+                message = OUTPUT_LIMIT_NOTICE + "\n\n" + message
+            self._save(self.ending(message), meta=meta)
 
 
 def stream_scope(request: Request):
@@ -316,14 +352,20 @@ def _leased_events(request, text, lease, stream, extra):
         except Exception as exc:
             if lease.disconnected:
                 return
-            if lease.fail(limited=isinstance(exc, OutputLimitError)):
+            if lease.fail(limited=isinstance(exc, OutputLimitError)) and not lease.issue:
                 logger.warning("%s 问答失败", lease.endpoint)
                 prefix = "\n\n" if lease.answer.strip() else ""
                 notice = prefix + OUTPUT_LIMIT_NOTICE if lease.limited else "本轮问答出错，请重试。"
                 yield ServerSentEvent(raw_data=notice, event="token")
                 yield ServerSentEvent(raw_data="error", event="done")
                 return
-        if lease.stopped() and not lease.disconnected:
+        if lease.disconnected:
+            return
+        if lease.issue:
+            data = dict(lease.issue.payload(), session_id=lease.sid, rid=lease.rid)
+            yield ServerSentEvent(event="session_error", data=data)
+            yield ServerSentEvent(raw_data="error", event="done")
+        elif lease.stopped():
             yield ServerSentEvent(raw_data="stopped", event="done")
 
 

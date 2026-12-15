@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from functools import wraps
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from cite_check import CITE_RE, find_cite_hit, strip_cite_note
 from routers.security import AUTHENTICATED, require_session
+from session_backend import SessionError, storage
 from session_store import (
     clear,
     create_session,
@@ -18,42 +21,48 @@ from store import load_chunks
 router = APIRouter(dependencies=AUTHENTICATED)
 
 
+def _receipt(operation):
+    @wraps(operation)
+    def respond(*args, **kwargs):
+        try:
+            result = operation(*args, **kwargs)
+        except SessionError as exc:
+            return JSONResponse(exc.payload(), status_code=exc.code)
+        return JSONResponse({"ok": True, "storage": storage(), **result})
+
+    return respond
+
+
 @router.post("/session/clear")
-def session_clear(session_id: str = ""):
-    """清空多轮会话（前端「新会话」）。"""
-    clear(session_id)
-    return JSONResponse({"ok": True})
+@_receipt
+def session_clear(request: Request, session_id: str = "", doc_id: str = ""):
+    clear(session_id, owner_id=request.state.user["id"], doc_id=doc_id)
+    return {}
 
 
 @router.get("/sessions")
+@_receipt
 def sessions_list_api(request: Request, doc_id: str = ""):
-    """某本书下的会话列表（按最近活跃排序）。"""
+    if not doc_id.strip():
+        raise SessionError("invalid")
     rows = list_sessions(doc_id, owner_id=request.state.user["id"])
-    return JSONResponse({"ok": True, "sessions": rows})
+    return {"sessions": rows}
 
 
 @router.post("/sessions/new")
+@_receipt
 def sessions_new_api(request: Request, doc_id: str = ""):
-    """新建一个空会话（挂在某本书下），点了立刻出现在侧栏。"""
     sid = create_session(doc_id, owner_id=request.state.user["id"])
-    if not sid:
-        return JSONResponse(
-            {"ok": False, "error": "请提供 doc_id（书名）。"},
-            status_code=400,
-        )
-    return JSONResponse({"ok": True, "session_id": sid})
+    return {"session_id": sid}
 
 
 @router.get("/sessions/messages")
+@_receipt
 def sessions_messages_api(session_id: str = "", doc_id: str = ""):
-    """回看某个会话的完整消息（不截断）。
-
-    旧消息没有存 hits：用回答里的出处反查切块，尽量把引用证据补回来。
-    """
-    msgs = session_messages(session_id)
-    return JSONResponse(
-        {"ok": True, "messages": _backfill_message_hits(msgs, doc_id)}
-    )
+    if not session_id.strip():
+        raise SessionError("invalid")
+    msgs = session_messages(session_id, doc_id=doc_id, require=True)
+    return {"messages": _backfill_message_hits(msgs, doc_id)}
 
 
 def _backfill_message_hits(
@@ -107,13 +116,24 @@ def _backfill_message_hits(
 
 
 @router.post("/sessions/rename")
+@_receipt
 def sessions_rename_api(request: Request, payload: dict):
     sid = payload.get("session_id", "")
     require_session(request.state.user, sid)
-    ok = rename_session(sid, payload.get("title", ""))
-    return JSONResponse({"ok": ok})
+    doc_id = payload.get("doc_id", "")
+    if not isinstance(doc_id, str):
+        raise SessionError("invalid")
+    rename_session(
+        sid,
+        payload.get("title"),
+        owner_id=request.state.user["id"],
+        doc_id=doc_id.strip(),
+    )
+    return {}
 
 
 @router.post("/sessions/delete")
-def sessions_delete_api(session_id: str = ""):
-    return JSONResponse({"ok": delete_session(session_id)})
+@_receipt
+def sessions_delete_api(request: Request, session_id: str = "", doc_id: str = ""):
+    delete_session(session_id, owner_id=request.state.user["id"], doc_id=doc_id)
+    return {}
