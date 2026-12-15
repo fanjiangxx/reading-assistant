@@ -62,7 +62,7 @@ export function paintBookWindow(el, full, opts) {
     el.textContent = "（空书）";
     return null;
   }
-  const useWindow = !!opts.forceWindow || (state.bookIsLarge && text.length > LARGE_BOOK_CHARS);
+  const useWindow = opts.forceWindow ?? text.length > LARGE_BOOK_CHARS;
   if (!useWindow) {
     if (!opts.highlight || opts.highlight.start == null || opts.highlight.end == null) {
       el.textContent = text;
@@ -88,7 +88,6 @@ export function paintBookWindow(el, full, opts) {
     center = Math.floor((hs0 + he0) / 2);
   }
   const bounds = windowBounds(text.length, center, BOOK_WINDOW_RADIUS);
-  if (opts.trackMid) state.midWindowCenter = center;
 
   if (bounds.start > 0) {
     const tip = document.createElement("p");
@@ -130,45 +129,51 @@ export function paintBookWindow(el, full, opts) {
   return mark;
 }
 
-export function paintMidPane(center, highlight) {
-  const mark = paintBookWindow(readerBody, state.bookFullText, {
-    center: center != null ? center : state.midWindowCenter,
+export function paintReadingView(body,model,center,highlight) {
+  const mark = paintBookWindow(body, model.bookFullText, {
+    center: center != null ? center : model.midWindowCenter,
     highlight: highlight || null,
-    forceWindow: state.bookIsLarge,
-    trackMid: true,
+    forceWindow: model.bookIsLarge,
     markId: "mid-hit",
   });
-  if (state.midWindowCenter <= BOOK_WINDOW_RADIUS) {
-    const node = readerBody.firstChild;
+  if (model.bookIsLarge) {
+    model.midWindowCenter=highlight ? Math.floor((highlight.start+highlight.end)/2) : center ?? model.midWindowCenter;
+  }
+  if (model.midWindowCenter <= BOOK_WINDOW_RADIUS) {
+    const node = body.firstChild;
     const heading = node?.nodeType === 3 && node.data.match(/^\s*[^\n]{1,36}(?=\n)/);
     if (heading && !/[。！？]$/.test(heading[0])) {
       node.deleteData(0,heading[0].length);
       const title = document.createElement("strong");
       title.className = node.data.startsWith("\n\n") ? "opening spaced" : "opening";
       title.textContent = heading[0];
-      readerBody.prepend(title);
+      body.prepend(title);
     }
   }
   return mark;
 }
 
-function onReaderScrollNearEdge() {
-  if (!state.bookIsLarge || !state.bookFullText || !readerBody.clientHeight) return;
-  const el = readerBody;
+export function paintMidPane(center,highlight) {
+  return paintReadingView(readerBody,state,center,highlight);
+}
+
+export function extendReadingWindow(body,model) {
+  if (!model.bookIsLarge || !model.bookFullText || !body.clientHeight) return;
+  const el = body;
   const nearTop = el.scrollTop < 48;
   const nearBottom =
     el.scrollTop + el.clientHeight > el.scrollHeight - 48;
   if (!nearTop && !nearBottom) return;
   const win = windowBounds(
-    state.bookFullText.length,
-    state.midWindowCenter,
+    model.bookFullText.length,
+    model.midWindowCenter,
     BOOK_WINDOW_RADIUS
   );
-  if ((nearBottom && win.end === state.bookFullText.length) || (nearTop && !win.start)) return;
+  if ((nearBottom && win.end === model.bookFullText.length) || (nearTop && !win.start)) return;
   const fraction = el.scrollTop / Math.max(1,el.scrollHeight-el.clientHeight);
   const offset = win.start + fraction * (win.end - win.start);
-  paintMidPane(offset,null);
-  const next = windowBounds(state.bookFullText.length,offset,BOOK_WINDOW_RADIUS);
+  paintReadingView(body,model,offset,null);
+  const next = windowBounds(model.bookFullText.length,offset,BOOK_WINDOW_RADIUS);
   el.scrollTop = (el.scrollHeight-el.clientHeight)*(offset-next.start)/(next.end-next.start);
 }
 
@@ -192,10 +197,11 @@ export async function loadBook(docId) {
   evidenceBody.className = "book-stream empty";
   evidenceBody.textContent = "加载中…";
   try {
-    const res = await fetch("/book/text?doc_id=" + encodeURIComponent(docId));
+    const res = await fetch("/book/text?doc_id=" + encodeURIComponent(docId),{cache:"no-store"});
     const data = await res.json();
     if (token !== state.bookLoadToken) return;
-    if (!res.ok || !data || !data.ok) {
+    if (!res.ok || !data?.ok || typeof data.text!=="string" ||
+        (data.doc_id!=null && data.doc_id!==docId)) {
       showReaderEmpty(
         "无法打开",
         "暂时无法读取这本书。"
@@ -266,7 +272,7 @@ export function bindReaderScroll() {
   readerBody.addEventListener("scroll", () => {
     if (!state.bookIsLarge) return;
     if (state.readerScrollTimer) clearTimeout(state.readerScrollTimer);
-    state.readerScrollTimer = setTimeout(onReaderScrollNearEdge, 120);
+    state.readerScrollTimer = setTimeout(extendReadingWindow, 120, readerBody, state);
   });
 }
 

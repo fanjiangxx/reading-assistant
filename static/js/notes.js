@@ -8,6 +8,7 @@ import {
   noteSheetBody,
   noteSheetPath,
   noteSheetTitle,
+  noteReference,
   notesList,
   notesStatus,
   saveNoteBtn,
@@ -53,10 +54,12 @@ function openNoteSheet(note) {
 }
 
 async function openNoteById(noteId, activateBtn) {
+  const user=state.currentUser;
   try {
-    const r = await fetch("/notes/" + encodeURIComponent(noteId));
+    const r = await fetch("/notes/" + encodeURIComponent(noteId),{cache:"no-store"});
     const d = await r.json();
-    if (!r.ok || !d.ok) {
+    if (user!==state.currentUser) return;
+    if (!r.ok || !d.ok || (d.note?.id!=null && d.note.id!==noteId)) {
       setNotesStatus((d && d.error) || "读取失败", "err");
       return;
     }
@@ -68,6 +71,7 @@ async function openNoteById(noteId, activateBtn) {
     openNoteSheet(d.note);
     setNotesStatus("正在阅读：" + (d.note.title || noteId), "ok");
   } catch (err) {
+    if (user!==state.currentUser) return;
     setNotesStatus(
       "读取失败：" + (err && err.message ? err.message : err),
       "err"
@@ -75,12 +79,20 @@ async function openNoteById(noteId, activateBtn) {
   }
 }
 
+let notesRequest=0;
+
 export async function refreshNotes() {
   if (!notesList) return;
+  const user=state.currentUser, request=++notesRequest;
+  const current=()=>state.currentUser===user && request===notesRequest;
   try {
-    const res = await fetch("/notes?limit=30");
+    const res = await fetch("/notes?limit=30",{cache:"no-store"});
     const data = await res.json();
-    const notes = (data && data.notes) || [];
+    if (!current()) return;
+    if (!res.ok || !Array.isArray(data?.notes)) throw new Error("请稍后重试");
+    const notes=await Promise.all(data.notes.map(async n=>({...n,ref:await noteReference(user,n.id)})));
+    if (!current()) return;
+    document.dispatchEvent(new CustomEvent("view-catalog",{detail:{kind:"note",items:notes}}));
     notesList.innerHTML = "";
     if (!notes.length) {
       const li = document.createElement("li");
@@ -94,6 +106,7 @@ export async function refreshNotes() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.dataset.noteId = n.id;
+      btn.dataset.noteRef = n.ref;
       btn.innerHTML =
         escapeHtml(n.title || n.id) +
         '<span class="note-meta">' +
@@ -105,11 +118,15 @@ export async function refreshNotes() {
       li.appendChild(btn);
       notesList.appendChild(li);
     });
-  } catch (err) {
+  } catch {
+    if (!current()) return;
     notesList.innerHTML =
-      '<li><p class="empty">笔记加载失败：' +
-      escapeHtml(err && err.message ? err.message : String(err)) +
-      "</p></li>";
+      '<li><p class="empty">笔记加载失败</p><button type="button" class="retry-notes">重新加载</button></li>';
+    const retry=notesList.querySelector(".retry-notes");
+    retry.onclick=()=>{
+      retry.disabled=true;
+      refreshNotes();
+    };
   }
 }
 

@@ -59,9 +59,10 @@ export function pruneRuns() {
 
 export function syncComposer() {
   const run = runs.get(state.currentSessionId);
-  button.disabled = state.starting || isRunActive(run);
+  button.disabled = !!state.starting || !state.sessionReady || isRunActive(run);
   deepAsk.disabled = button.disabled;
-  const tip = isRunActive(run) ? "这一轮还在回答，等它结束或点停止" : "";
+  const tip = !state.sessionReady ? "请先确认会话" :
+    isRunActive(run) ? "这一轮还在回答，等它结束或点停止" : "";
   button.title = tip;
   input.title = tip;
   updateJumpButton();

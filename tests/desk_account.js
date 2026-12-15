@@ -11,7 +11,8 @@ let user=name,waitFor,release,current=config,conflict,failRead,stream;
 const calls=[], missing=[];
 const stopPath="/sessions/stop";
 
-exports.fixture=(url,req,res)=>{
+let emptyHistory=false;
+exports.fixture=(url,req,res,messages)=>{
   const path=url.pathname;
   if (path==="/" || path==="/favicon.ico" || path.startsWith("/static/")) return false;
   const header=req.headers["x-finrag-account"];
@@ -66,7 +67,7 @@ exports.fixture=(url,req,res)=>{
     return true;
   }
   if(path==="/sessions/messages" && path===waitFor) {
-    send({messages:[]});
+    send({messages:emptyHistory?[]:messages.slice()});
     return true;
   }
   if (path==="/ask" || path==="/tutor") {
@@ -178,7 +179,8 @@ exports.check=async ctx=>{
     await js("fetch('/library').catch(()=>null)");
     assert.equal(calls.length,total);
   };
-  async function switched(when) {
+  async function switched(when,empty=false) {
+    emptyHistory=empty;
     await launch();
     const switchUser=await secondTab(ctx);
     await compose();
@@ -208,6 +210,12 @@ exports.check=async ctx=>{
       await until("!!document.querySelector('#auth-gate.open')");
       assert.equal(count("/settings/model").length,0);
       assert(!await js("document.querySelector('#problem').value"));
+    } else if (empty) {
+      await ignored();
+      assert.equal(calls.find(r=>r.changed).path,"/sessions");
+      assert.equal(count("/ask").length,0);
+      assert.equal(count("/tutor").length,0);
+      console.log("empty history rechecked before",when);
     } else {
       const path={ask:"/ask",tutor:"/tutor",new:"/sessions/new",history:"/sessions/messages",save:"/settings/model"}[when];
       await eventually(()=>count(path).length>0,"expected account check absent");
@@ -288,6 +296,9 @@ exports.check=async ctx=>{
   const run=label=>!only.length || only.includes(label);
   if(run("streams")) await streams();
   if(run("reset")) for(const code of ["success","failed"]) await resetRace(code);
-  for(const stage of ["save","history","new","ask","tutor","settings"]) if(run(stage)) await switched(stage);
+  for(const stage of ["save","history","new","ask","tutor","settings"]) if(run(stage)) {
+    await switched(stage);
+    if(stage==="ask" || stage==="tutor")await switched(stage,true);
+  }
   assert.deepEqual([...new Set(missing)],[]);
 };

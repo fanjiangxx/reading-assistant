@@ -10,113 +10,260 @@ import {
   updateJumpButton
 } from "./chat-render.js";
 import { formatWhen, showToast } from "./library.js";
-import { SESSION_MAP_KEY, bookList, clearEvidence, keepDraft, restoreDraft, input, runs, sourcesList, state, thread } from "./state.js";
+import { accountKey, storageDigest, SESSION_MAP_KEY, bookList, clearEvidence, keepDraft, restoreDraft, input, runs, sourcesList, state, thread } from "./state.js";
 
-function readSessionMap() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(SESSION_MAP_KEY) || "{}");
-    return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
-  } catch (err) {
-    return {};
+function clearLegacySessionMaps() {
+  const prefix=SESSION_MAP_KEY+":";
+  for (const name of ["localStorage","sessionStorage"]) {
+    try {
+      const storage=window[name];
+      for (const key of Object.keys(storage)) {
+        if (key===SESSION_MAP_KEY || key.startsWith(prefix) && /^[a-f0-9]{64}$/i.test(key.slice(prefix.length)))
+          storage.removeItem(key);
+      }
+    } catch {}
   }
 }
+clearLegacySessionMaps();
 
-export function rememberSession(docId, sid) {
-  if (!docId || !sid) return;
-  const map = readSessionMap();
-  map[docId] = sid;
-  try { localStorage.setItem(SESSION_MAP_KEY, JSON.stringify(map)); } catch {}
+async function sessionKey(doc) {
+  if (!doc || !state.currentUser?.username) return "";
+  const id=await storageDigest([accountKey("session-v2"),doc]);
+  return id ? "finrag-session-v2:"+id : "";
 }
 
-function recallSession(docId) {
-  if (!docId) return "";
-  return readSessionMap()[docId] || "";
-}
-
-async function fetchSessions(docId) {
-  if (!docId) return [];
+async function rememberSession(choice) {
   try {
-    const res = await fetch(
-      "/sessions?doc_id=" + encodeURIComponent(docId)
-    );
-    const data = await res.json();
-    return (data && data.sessions) || [];
-  } catch (err) {
-    return [];
+    const key=await sessionKey(choice.doc);
+    if (!key) return;
+    const ref=await storageDigest([key,choice.sid]);
+    if (ref && state.ownsChoice(choice) && state.sessionReady) localStorage.setItem(key,ref);
+  } catch {}
+}
+
+async function recallSession(doc,list) {
+  try {
+    const key=await sessionKey(doc);
+    const saved=key && localStorage.getItem(key);
+    if (!saved) return "";
+    const refs=await Promise.all(list.map(row=>storageDigest([key,row.session_id])));
+    const index=refs.indexOf(saved);
+    if (index>=0 && index===refs.lastIndexOf(saved)) return list[index].session_id;
+  } catch {}
+  return "";
+}
+
+async function sessionRequest(path,params,method="GET") {
+  try {
+    const res=await fetch(path+"?"+new URLSearchParams(params),{method,cache:"no-store"});
+    if (!res.ok) return null;
+    const data=await res.json();
+    if (data?.ok===false || data?.doc_id!=null && data.doc_id!==params.doc_id ||
+        params.session_id && data?.session_id!=null && data.session_id!==params.session_id) return null;
+    return data;
+  } catch { return null; }
+}
+
+async function fetchSessions(doc) {
+  const data=await sessionRequest("/sessions",{doc_id:doc});
+  if (!Array.isArray(data?.sessions)) return null;
+  const ids=new Set();
+  for (const row of data.sessions) {
+    const sid=row?.session_id;
+    if (typeof sid!=="string" || !sid || ids.has(sid) || row.doc_id!=null && row.doc_id!==doc) return null;
+    ids.add(sid);
   }
+  return data.sessions;
+}
+
+function beginChoice(mode,sid) {
+  const choice={
+    doc:state.selectedBook,user:state.currentUser,token:state.bookSwitchToken,
+    draftId:mode==="enter"?"":state.sessionChoice?.draftId ?? state.currentSessionId,
+    sid,phase:"checking",list:null,refresh:null,read:0,
+    firstDraft:mode==="first" || mode==="resume"
+  };
+  state.sessionChoice=choice;
+  if (mode!=="first") state.starting=false;
+  state.currentSessionId="";
+  clearEvidence();
+  if (mode==="enter") bookList.querySelectorAll(".session-list").forEach(list=>list.replaceChildren());
+  else bookList.querySelectorAll(".session-item.active").forEach(row=>row.classList.remove("active"));
+  showEmptyThread("正在确认会话…",true);
+  syncComposer();
+  return choice;
+}
+
+function unavailable(choice,message) {
+  if (!state.ownsChoice(choice)) return;
+  choice.phase="blocked";
+  state.currentSessionId="";
+  clearEvidence();
+  if (choice.list) renderSessions(choice.list);
+  showEmptyThread();
+  const panel=document.createElement("section");
+  panel.className="invitation";
+  panel.setAttribute("role","status");
+  const title=document.createElement("h2"), hint=document.createElement("p");
+  title.textContent=message;
+  hint.textContent="请重新选择会话或新建会话，再发送问题。";
+  panel.append(title,hint);
+  if (choice.sid || !choice.list) {
+    const retry=document.createElement("button");
+    retry.type="button";
+    retry.className="session-retry";
+    retry.textContent="重新读取会话";
+    retry.onclick=()=>{
+      if (!state.ownsChoice(choice)) return;
+      if (!choice.sid) chooseSession("retry");
+      else chooseSession(choice.firstDraft?"resume":"switch",choice.sid);
+    };
+    panel.append(retry);
+  }
+  thread.replaceChildren(panel);
+  syncComposer();
+}
+
+function listed(choice) {
+  return choice.list.some(row=>row.session_id===choice.sid);
 }
 
 export async function refreshSessionTree() {
-  const doc = state.selectedBook;
-  const list = await fetchSessions(doc);
-  if (doc !== state.selectedBook) return; // 期间换书了，旧结果别画到新书上
-  renderSessions(list);
+  const choice=state.sessionChoice;
+  if (!choice || !state.ownsChoice(choice) || choice.phase==="checking" && !choice.list) return;
+  const pending=fetchSessions(choice.doc);
+  choice.refresh=pending;
+  const list=await pending;
+  if (!state.ownsChoice(choice) || choice.refresh!==pending) return;
+  choice.refresh=null;
+  if (list) choice.list=list;
+  if (choice.phase!=="blocked" && choice.sid && !isRunActive(runs.get(choice.sid))) {
+    if (!list) return unavailable(choice,"会话列表暂时不可用");
+    if (!listed(choice)) return unavailable(choice,"列表中未找到这段会话");
+  }
+  if (list) renderSessions(list);
 }
 
-export async function createSessionForBook(docId) {
-  if (!docId) return "";
-  try {
-    const res = await fetch(
-      "/sessions/new?doc_id=" + encodeURIComponent(docId),
-      { method: "POST" }
-    );
-    const data = await res.json();
-    return (data && data.session_id) || "";
-  } catch (err) {
-    return "";
+export async function fetchMessages(sid,verifyEmpty=true) {
+  const choice=state.sessionChoice;
+  const read=choice && ++choice.read;
+  const valid=()=>!choice || state.ownsChoice(choice) && choice.read===read &&
+    choice.sid===sid && choice.phase!=="blocked";
+  if (!valid()) return null;
+  const data=await sessionRequest("/sessions/messages",{session_id:sid,doc_id:state.selectedBook});
+  if (!valid()) return null;
+  if (!Array.isArray(data?.messages)) {
+    if (choice) unavailable(choice,"这段会话暂时无法读取");
+    return null;
   }
+  // 已删除的会话和新空会话都可能返回成功的空历史。
+  if (choice && verifyEmpty && !data.messages.length && !choice.refresh) await refreshSessionTree();
+  while (choice?.refresh && valid()) await choice.refresh;
+  return valid()?data.messages:null;
 }
 
-export async function fetchMessages(sid) {
-  try {
-    const res = await fetch(
-      "/sessions/messages?session_id=" +
-        encodeURIComponent(sid) +
-        "&doc_id=" +
-        encodeURIComponent(state.selectedBook || "")
-    );
-    const data = await res.json();
-    return (data && data.messages) || [];
-  } catch (err) {
-    return [];
-  }
+function displayMessages(messages) {
+  renderHistory(messages);
+  syncLastAnswerFromMessages(messages);
 }
 
-async function renderSession(sid) {
-  const run = runs.get(sid);
-  if (run) {
-    renderRun(run);
-    return;
-  }
-  const msgs = await loadMessages(sid, true);
-  // 刷新时正好有回答在跑：先显示问题，过两秒再取一次收尾消息。
-  if (msgs.length && msgs[msgs.length - 1].role === "user") {
-    setTimeout(() => {
-      if (state.currentSessionId === sid && !runs.has(sid)) loadMessages(sid, true);
-    }, 2500);
-  }
+async function reloadPendingAnswer(choice) {
+  const idle=()=>state.ownsChoice(choice) && state.sessionReady && !state.starting && !runs.has(choice.sid);
+  if (!idle()) return;
+  const messages=await fetchMessages(choice.sid);
+  if (messages && idle()) displayMessages(messages);
 }
 
-export async function enterBookSessions(docId) {
-  const token = state.bookSwitchToken;
-  const list = await fetchSessions(docId);
-  if (token !== state.bookSwitchToken) return;
-  if (docId !== state.selectedBook) return; // 期间又换书了，旧结果丢弃
-  const saved = recallSession(docId);
-  let sid = list.some((s) => s.session_id === saved) ? saved : "";
-  if (!sid && list.length) sid = list[0].session_id;
-  state.currentSessionId = sid || "";
-  restoreDraft();
-  if (sid) rememberSession(docId, sid);
-  renderSessions(list);
-  if (!sid) {
-    // 这本书还没有会话：先不建，等用户提问或点 + 再建（避免只是翻书就堆空会话）。
-    showEmptyThread("问第一个问题，会自动新建会话。");
-    syncComposer();
-    return;
+async function chooseSession(mode,sid="") {
+  const choice=beginChoice(mode,sid);
+  if (mode==="new" || mode==="first") {
+    const created=await sessionRequest("/sessions/new",{doc_id:choice.doc},"POST");
+    if (!state.ownsChoice(choice)) return;
+    if (typeof created?.session_id!=="string" || !created.session_id)
+      return unavailable(choice,"会话创建失败");
+    choice.sid=created.session_id;
   }
-  await renderSession(sid);
+  choice.list=await fetchSessions(choice.doc);
+  if (!state.ownsChoice(choice)) return;
+  if (!choice.list) return unavailable(choice,"会话列表暂时不可用");
+  if (mode==="retry" && choice.list.length) return unavailable(choice,"请选择要继续的会话");
+  if (mode==="enter") {
+    const saved=await recallSession(choice.doc,choice.list);
+    if (!state.ownsChoice(choice)) return;
+    choice.sid=saved || choice.list[0]?.session_id || "";
+  }
+  if (choice.sid && !listed(choice)) return unavailable(choice,"列表中未找到这段会话");
+  const run=runs.get(choice.sid);
+  const created=mode==="new" || mode==="first";
+  const messages=choice.sid && !isRunActive(run) ? await fetchMessages(choice.sid,!created) : [];
+  if (!state.ownsChoice(choice) || !messages || choice.phase!=="checking") return;
+
+  if (choice.firstDraft && (messages.length || run)) {
+    choice.firstDraft=false;
+    return unavailable(choice,"会话已有记录，请确认后再发送");
+  }
+  if (mode!=="enter" && !choice.firstDraft) keepDraft();
+  choice.phase="ready";
+  choice.draftId=choice.sid;
+  state.currentSessionId=choice.sid;
+  if (!choice.firstDraft) restoreDraft();
+  choice.firstDraft=false;
+  renderSessions(choice.list);
+  if (choice.sid) rememberSession(choice);
+  if (!choice.sid) showEmptyThread("问第一个问题，会自动新建会话。");
+  else if (run) renderRun(run);
+  else {
+    displayMessages(messages);
+    if (messages.at(-1)?.role==="user") setTimeout(()=>reloadPendingAnswer(choice),2500);
+  }
   syncComposer();
+  if (mode==="new") input.focus();
+  return {choice,messages};
+}
+
+export function enterBookSessions(doc) {
+  if (doc && doc===state.selectedBook) return chooseSession("enter");
+}
+
+export function createSessionForBook() {
+  if (state.selectedBook && state.sessionReady && !state.currentSessionId) return chooseSession("first");
+}
+
+export function startNewSession() {
+  if (!state.selectedBook) return showToast("先选一本书，再新建会话", "err");
+  if (state.bookSwitching || state.starting || state.sessionChoice?.phase==="checking") return;
+  return chooseSession("new");
+}
+
+function switchSession(sid) {
+  if (!sid || state.bookSwitching || sid===state.currentSessionId && state.sessionReady) return;
+  return chooseSession("switch",sid);
+}
+
+async function deleteSession(sid,row) {
+  if (isRunActive(runs.get(sid))) return showToast("这一轮还在回答，等它答完再删","err");
+  if (!window.confirm("删除这个会话？消息不可恢复。")) return;
+  const {selectedBook,bookSwitchToken,currentUser}=state;
+  const active=state.sessionChoice?.sid===sid;
+  const deletion=active ? beginChoice("delete",sid) : null;
+  for (const button of row.querySelectorAll("button")) button.disabled=true;
+  const data=await sessionRequest("/sessions/delete",{session_id:sid},"POST");
+  if (bookSwitchToken!==state.bookSwitchToken || selectedBook!==state.selectedBook ||
+      currentUser!==state.currentUser) return;
+  if (!data?.ok) {
+    for (const button of row.querySelectorAll("button")) button.disabled=false;
+    if (deletion && state.ownsChoice(deletion)) unavailable(deletion,"会话删除失败");
+    else showToast("会话删除失败","err");
+    return;
+  }
+  runs.delete(sid);
+  row.remove();
+  const choice=state.sessionChoice;
+  if (choice?.sid===sid) {
+    choice.list=null;
+    unavailable(choice,"会话已删除");
+  }
+  await refreshSessionTree();
 }
 
 export function renderSessions(list) {
@@ -152,7 +299,7 @@ export function renderSessions(list) {
     time.className = "session-time";
     time.textContent = formatWhen(s.updated_at);
     main.append(title, time);
-    main.addEventListener("click", () => switchSession(s.session_id, false));
+    main.addEventListener("click", () => switchSession(s.session_id));
     li.appendChild(main);
     const del = document.createElement("button");
     del.type = "button";
@@ -160,59 +307,13 @@ export function renderSessions(list) {
     del.title = "删除这个会话";
     del.setAttribute("aria-label","删除会话 " + main.title);
     del.textContent = "×";
-    del.addEventListener("click", async (ev) => {
+    del.addEventListener("click",ev=>{
       ev.stopPropagation();
-      if (isRunActive(runs.get(s.session_id))) {
-        showToast("这一轮还在回答，等它答完再删", "err");
-        return;
-      }
-      if (!window.confirm("删除这个会话？消息不可恢复。")) return;
-      try {
-        await fetch(
-          "/sessions/delete?session_id=" + encodeURIComponent(s.session_id),
-          { method: "POST" }
-        );
-        runs.delete(s.session_id);
-        const rest = await fetchSessions(state.selectedBook);
-        if (s.session_id === state.currentSessionId) {
-          if (rest.length) await switchSession(rest[0].session_id, true);
-          else await startNewSession();
-          showToast("会话已删除", "ok");
-          return;
-        }
-        renderSessions(rest);
-        showToast("会话已删除", "ok");
-      } catch (err) {
-        showToast("删除会话失败", "err");
-      }
+      deleteSession(s.session_id,li);
     });
     li.appendChild(del);
     ul.appendChild(li);
   });
-}
-
-async function loadMessages(sid, silent) {
-  const msgs = await fetchMessages(sid);
-  if (sid !== state.currentSessionId || runs.has(sid)) return [];
-  renderHistory(msgs);
-  syncLastAnswerFromMessages(msgs);
-  return msgs;
-}
-
-async function switchSession(sid, silent) {
-  if (!sid || sid === state.currentSessionId || state.bookSwitching) return;
-  keepDraft();
-  clearEvidence();
-  state.currentSessionId = sid;
-  restoreDraft();
-  showEmptyThread("正在读取会话…",true);
-  rememberSession(state.selectedBook, sid);
-  const list = await fetchSessions(state.selectedBook);
-  if (sid !== state.currentSessionId) return;
-  renderSessions(list);
-  await renderSession(sid);
-  syncComposer();
-  if (!silent) showToast("已切换会话，接着问就行", "ok");
 }
 
 function renderHistory(msgs) {
@@ -245,31 +346,4 @@ function renderHistory(msgs) {
   thread.scrollTop = thread.scrollHeight;
   state.stickToBottom = true;
   updateJumpButton();
-}
-
-export async function startNewSession() {
-  if (!state.selectedBook) {
-    showToast("先选一本书，再新建会话", "err");
-    return;
-  }
-  if (state.bookSwitching || state.starting) return;
-  const doc = state.selectedBook;
-  const oldSid = state.currentSessionId;
-  const sid = await createSessionForBook(doc);
-  if (state.selectedBook !== doc || state.currentSessionId !== oldSid) return;
-  if (!sid) {
-    showToast("新建会话失败", "err");
-    return;
-  }
-  keepDraft();
-  clearEvidence();
-  state.currentSessionId = sid;
-  restoreDraft();
-  rememberSession(state.selectedBook, sid);
-  const list = await fetchSessions(state.selectedBook);
-  if (sid !== state.currentSessionId) return;
-  renderSessions(list);
-  showEmptyThread();
-  syncComposer();
-  input.focus();
 }

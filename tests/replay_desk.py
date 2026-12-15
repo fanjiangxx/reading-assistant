@@ -13,10 +13,11 @@ from urllib.parse import parse_qsl, urlsplit
 
 LABEL = "离线回放·预设回答"
 STATIC = Path(__file__).resolve().parents[1] / "static"
-STYLES = "desk dialogs preferences reading sidebar workspace"
+STYLES = "desk dialogs preferences reading sidebar workspace workbench"
 SCRIPTS = (
     "account-stream app auth chat-render chat-stream chat desk evidence illustrations layout library "
-    "markdown model-settings notes page-preview position reader scope sessions state upload"
+    "markdown model-settings notes page-preview position reader scope sessions state upload "
+    "docking reading-view workbench"
 )
 SSE = "text/event-stream; charset=utf-8"
 

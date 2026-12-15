@@ -65,44 +65,13 @@ export function hitLocator(hit) {
 async function bookTextFor(doc) {
   if (!doc) return "";
   if (bookTextCache.has(doc)) return bookTextCache.get(doc);
-  const res = await fetch("/book/text?doc_id=" + encodeURIComponent(doc));
+  const user=state.currentUser;
+  const res = await fetch("/book/text?doc_id=" + encodeURIComponent(doc),{cache:"no-store"});
   const data = await res.json();
-  const text = (data && data.text) || "";
-  if (res.ok && text) bookTextCache.set(doc, text);
-  return text;
-}
-
-let anchor = null;
-
-function evidenceBounds(mark) {
-  const box = evidenceBody.getBoundingClientRect();
-  const rect = mark.getBoundingClientRect();
-  return {top: rect.top - box.top, bottom: rect.bottom - box.top};
-}
-
-function trackEvidence() {
-  if (!anchor) return;
-  const { mark, doc, token } = anchor;
-  if (state.evidenceToken !== token || state.evidenceDoc !== doc || !evidenceBody.contains(mark)) {
-    anchor = null;
-    return;
-  }
-  const width = evidenceBody.clientWidth;
-  const height = evidenceBody.clientHeight;
-  if (!height || !width) return;
-  const resized = width !== anchor.width || height !== anchor.height;
-  const {top, bottom} = evidenceBounds(mark);
-  const following = resized && anchor.centeredAt === evidenceBody.scrollTop &&
-    document.querySelector("#selection-summary:not([hidden])");
-  if (resized && anchor.visible && (!anchor.height || following || top < 0 || bottom > height)) {
-    const offset = bottom - top >= height ? top : (top + bottom - height) / 2;
-    evidenceBody.scrollTop += offset;
-    anchor.centeredAt = evidenceBody.scrollTop;
-  } else if (!resized) {
-    anchor.visible = top < height && bottom > 0;
-  }
-  anchor.width = width;
-  anchor.height = height;
+  if (user!==state.currentUser || !res.ok || !data?.ok || typeof data.text!=="string" ||
+      (data.doc_id!=null && data.doc_id!==doc)) return "";
+  if (data.text) bookTextCache.set(doc,data.text);
+  return data.text;
 }
 
 function readerOffsets(data,text) {
@@ -162,8 +131,7 @@ function jumpEvidenceToLocate(data,entry,link) {
     state.proof.current=entry;
     document.dispatchEvent(new Event("proof-located"));
   }
-  anchor = mark && {mark:focus, doc:state.evidenceDoc, token:state.evidenceToken, visible:true};
-  if (mark) trackEvidence();
+  if (mark) document.dispatchEvent(new CustomEvent("evidence-located",{detail:focus}));
   else evidenceBody.scrollTop = 0;
   // 右栏的职责是"不打断阅读"：中间阅读区停在用户自己读到的地方，
   // 要跟过去由用户点「同步到我正在读」决定。这里只提示按钮可用了。
@@ -323,8 +291,6 @@ function revealCurrentSource() {
 export function bindEvidenceSync() {
   bindRelations();
   new ResizeObserver(revealCurrentSource).observe(sourcesList);
-  new ResizeObserver(trackEvidence).observe(evidenceBody);
-  evidenceBody.addEventListener("scroll",trackEvidence);
   syncToMidBtn.addEventListener("click", () => applyLocateToMid());
 }
 

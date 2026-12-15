@@ -51,11 +51,12 @@ summary::-webkit-details-marker {display:none}
 #logout-btn:hover {color:var(--err)}
 .workspace-main {flex:1;display:grid;min-height:0;grid-template-columns:var(--left) 0 minmax(0,1fr) 0 var(--right); grid-template-rows:minmax(0,1fr)}
 .workspace-main > * {min-width:0;min-height:0}
-#shelf {grid-column:1}
-#reader {grid-column:3}
-#assistant {grid-column:5}
-#split-left {grid-column:2}
-#split-right {grid-column:4}
+.workspace-main > :not(.full-chat) {grid-row:1}
+#shelf {grid-column:var(--dock,1)}
+#reader {grid-column:var(--dock,3)}
+#assistant {grid-column:var(--dock,5)}
+#split-left {grid-column:var(--dock,2)}
+#split-right {grid-column:var(--dock,4)}
 .divider {position:relative;z-index:4;cursor:col-resize;touch-action:none;user-select:none;width:12px;margin-left:-6px;outline:none}
 .divider::before,.divider::after {content:"";position:absolute;left:50%;transform:translateX(-50%);transition:background .15s}
 .divider::before {height:100%;background:var(--line);width:1px}

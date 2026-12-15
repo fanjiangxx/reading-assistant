@@ -1,5 +1,6 @@
 import { syncReading, bindReading, bindDivider, panes, workspaceColumns, panel, readPrefs, savePrefs, toggleFocus } from "./layout.js";
 import { icon, landscape, populateIcons } from "./illustrations.js";
+import { bindWorkbench } from "./workbench.js";
 import { bindPosition } from "./position.js";
 import { bindModelSettings } from "./model-settings.js";
 import { startNewSession } from "./sessions.js";
@@ -129,7 +130,10 @@ function bindShelf() {
       search();
     }
   });
-  $("#resume").onclick = () => navigate("reader");
+  $("#resume").onclick = () => {
+    document.dispatchEvent(new Event("show-current-book"));
+    navigate("reader");
+  };
   $("#choose-file").onclick = () => $("#book-file").click();
   $("#book-list").addEventListener("click", e=>{
     if (e.target.closest(".book-select")) {
@@ -141,6 +145,11 @@ function bindShelf() {
     if (e.target.closest(".choose-import")) $("#open-import").click();
   });
   document.addEventListener("book-changed", bookChanged);
+  document.addEventListener("account-clearing",()=>{
+    $("#scope-name").textContent=$("#scope-name").title="";
+    $("#reader-meta").textContent=$("#resume strong").textContent="";
+    $("#notes-status").textContent="";
+  });
   const thread=$("#thread");
   bindComparison(thread);
   document.addEventListener("draft-changed", e=>{
@@ -279,6 +288,10 @@ export function bindDesk() {
   populateIcons(document);
   bindShelf();
   bindPosition();
+  bindWorkbench(()=>{
+    if ($("#reader").hidden) navigate("reader");
+    else if (!comparison) tab="reader";
+  });
   $("#question-size").onclick = ({currentTarget:button}) => {
     const expand = button.getAttribute("aria-expanded") !== "true";
     button.setAttribute("aria-expanded",String(expand));
@@ -330,7 +343,7 @@ export function bindDesk() {
     toggleFocus(prefs);
     paint();
     save();
-    if (prefs.focus) readerBody.focus({preventScroll:true});
+    if (prefs.focus) $(".reading-view[data-active] article")?.focus({preventScroll:true});
   };
   window.addEventListener("resize",paint);
   const viewport = window.visualViewport;
@@ -410,7 +423,10 @@ function bindWorkspace() {
   $("#close-proof").onclick=()=>closeProof();
   document.addEventListener("pointerdown",e=>{
     if (!comparison || comparison.pinned || e.button!==0) return;
-    if (e.target.matches(".app,.workspace-main,.masthead,.primary,.tools,.desk-tools,.sidebar,#book-list,#notes-list,#reader .bar,#reader .bar h2,.progress-bar")) closeProof(false);
+    if (e.target.matches(".app,.workspace-main,.masthead,.primary,.tools,.desk-tools,.sidebar,#book-list,#notes-list,.progress-bar")) closeProof(false);
+  });
+  $("#reader .bar").addEventListener("click",e=>{
+    if (comparison && !comparison.pinned && e.target.matches(".bar,h2")) closeProof(false);
   });
   document.addEventListener("keydown",e=>{
     if (e.key!=="Escape" || e.defaultPrevented || $(".app").inert || $("#settings").open || !$("#cite-preview").hidden) return;

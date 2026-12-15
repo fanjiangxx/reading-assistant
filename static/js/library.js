@@ -7,6 +7,8 @@ import {
   clearEvidence,
   keepDraft,
   input,
+  accountKey,
+  prepareStorage,
   SELECTED_KEY,
   bookList,
   confirmBackdrop,
@@ -43,9 +45,10 @@ export function formatWhen(iso) {
   );
 }
 
-function setSelectedBook(name) {
+export function setSelectedBook(name) {
   if (name && name === state.selectedBook && state.bookSwitching) return Promise.resolve();
   if (name && name === state.selectedBook && state.bookFullText) {
+    document.dispatchEvent(new Event("show-current-book"));
     refreshSessionTree();
     return Promise.resolve();
   }
@@ -57,7 +60,7 @@ function setSelectedBook(name) {
   state.selectedBook = name || "";
   document.dispatchEvent(new CustomEvent("draft-changed",{detail:""}));
   setPendingPassage(""); // 框选是“这本书”的，换书不能带到下一本
-  try { if (name) localStorage.setItem(SELECTED_KEY,name); } catch {}
+  try { if (name) localStorage.setItem(accountKey(SELECTED_KEY),name); } catch {}
   currentBookTitle.textContent = state.selectedBook.replace(/\.[^.]+$/, "") || "正文阅读";
   currentBookTitle.title = state.selectedBook;
   const switchToken = ++state.bookSwitchToken;
@@ -149,7 +152,7 @@ async function runDeleteBook(docId) {
   closeConfirm();
   deletingBooks.add(name);
   if (state.selectedBook === name) {
-    try { localStorage.removeItem(SELECTED_KEY); } catch {}
+    try { localStorage.removeItem(accountKey(SELECTED_KEY)); } catch {}
     state.selectedBook = "";
     state.bookPageTotal = 0;
     state.bookPageCurrent = 1;
@@ -197,17 +200,18 @@ function libraryNotice(failed) {
 }
 
 export async function refreshLibrary(preferName) {
-  const id = ++loadId;
+  const id = ++loadId, user=state.currentUser;
   try {
     if (!state.selectedBook) bookList.innerHTML = '<li class="empty">正在加载书库…</li>';
-    const res = await fetch("/library");
+    const [res]=await Promise.all([fetch("/library",{cache:"no-store"}),prepareStorage(user)]);
     const data = await res.json();
-    if (id !== loadId) return;
+    if (id !== loadId || user!==state.currentUser) return;
     if (!res.ok || !Array.isArray(data?.books)) throw new Error();
     const books = data.books.filter(
       (b) => !(b && deletingBooks && deletingBooks.has(b.name))
     );
     bookList.innerHTML = "";
+    document.dispatchEvent(new CustomEvent("view-catalog",{detail:{kind:"book",items:books}}));
     if (!books.length) {
       libraryNotice(false);
       setSelectedBook("");
@@ -263,7 +267,7 @@ export async function refreshLibrary(preferName) {
       bookList.appendChild(node);
     });
     let saved;
-    try { saved=localStorage.getItem(SELECTED_KEY); } catch {}
+    try { saved=localStorage.getItem(accountKey(SELECTED_KEY)); } catch {}
     const want = preferName || state.selectedBook || saved;
     if (books.some(b=>b.name===want) && want===state.selectedBook) {
       bookList.querySelectorAll(".book-node").forEach(node=>node.classList.toggle("active",node.dataset.book===want));
@@ -273,7 +277,7 @@ export async function refreshLibrary(preferName) {
       setSelectedBook(books.find(b=>b.name===want)?.name || books.at(-1).name);
     }
   } catch {
-    if (id !== loadId) return;
+    if (id !== loadId || user!==state.currentUser) return;
     libraryNotice(true);
     document.dispatchEvent(new Event("book-changed"));
   }

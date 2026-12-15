@@ -3,7 +3,7 @@ import { bindRun } from "./chat-stream.js";
 import { showToast } from "./library.js";
 import { setPendingPassage } from "./reader.js";
 import { renderScopeChips, shortBookName } from "./scope.js";
-import { createSessionForBook, fetchMessages, rememberSession } from "./sessions.js";
+import { createSessionForBook, fetchMessages } from "./sessions.js";
 import {
   MAX_ACTIVE_RUNS,
   clearEvidence,
@@ -44,7 +44,7 @@ export function bindComposer() {
       input.focus();
       return;
     }
-    if (state.starting) return;
+    if (state.starting || !state.sessionReady) return;
     if (state.bookSwitching) {
       showToast("正在切换书，稍等一下再问", "err");
       return;
@@ -72,22 +72,19 @@ export function bindComposer() {
     const passageToSend =
       !useTutor && state.pendingPassage ? state.pendingPassage.slice(0, 800) : "";
 
-    state.starting = true;
+    const attempt={};
+    state.starting=attempt;
     syncComposer();
     try {
-      let sid = state.currentSessionId;
-      const book = state.selectedBook;
-      const version = state.bookSwitchToken;
+      let choice=state.sessionChoice;
+      let sid=state.currentSessionId;
+      let base;
       if (!sid) {
-        // 还没会话（只是翻到这本书）：现在建，建完立刻挂到书下面。
-        sid = await createSessionForBook(state.selectedBook);
-        if (book !== state.selectedBook || version !== state.bookSwitchToken || state.currentSessionId) return;
-        if (!sid) {
-          showToast("会话创建失败，请重试", "err");
-          return;
-        }
-        state.currentSessionId = sid;
-        rememberSession(state.selectedBook, sid);
+        const created=await createSessionForBook();
+        if (!created || state.starting!==attempt) return;
+        choice=created.choice;
+        sid=choice.sid;
+        base=created.messages;
       }
       const oldRun = runs.get(sid);
       if (isRunActive(oldRun)) {
@@ -95,8 +92,9 @@ export function bindComposer() {
         return;
       }
       // 先取这轮之前的消息做底稿：服务端会马上把新问题落库，底稿不能重复。
-      const base = await fetchMessages(sid);
-      if (book !== state.selectedBook || sid !== state.currentSessionId || version !== state.bookSwitchToken) return;
+      base ??= await fetchMessages(sid);
+      if (!base || state.starting!==attempt || choice!==state.sessionChoice ||
+          sid!==state.currentSessionId || !state.sessionReady) return;
       if (follow) {
         if (state.proof!==follow || state.currentSessionId!==sid) return;
         if (!base.some(m=>m.role==="assistant" && m.meta?.evidence_v1?.turn_id===follow.turn)) {
@@ -175,8 +173,10 @@ export function bindComposer() {
       state.scopeBooks = [];
       renderScopeChips();
     } finally {
-      state.starting = false;
-      syncComposer();
+      if (state.starting===attempt) {
+        state.starting=false;
+        syncComposer();
+      }
     }
   });
 }

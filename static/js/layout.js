@@ -85,7 +85,7 @@ export function workspaceColumns(prefs,width,comparison=null) {
 }
 
 export function bindDivider(el,side,prefs,width,paint,save,controls={}) {
-  const direction=side==="left"?1:-1;
+  const direction=()=>Number(el.dataset?.direction) || (side==="left"?1:-1);
   const {min,ideal}=panes[side];
   const other=side==="left"?"right":"left";
   const columns=()=>controls.columns?.() || fit(prefs,width());
@@ -111,7 +111,7 @@ export function bindDivider(el,side,prefs,width,paint,save,controls={}) {
   });
   el.addEventListener("pointermove",e=>{
     if (!drag || drag.id!==e.pointerId) return;
-    const value=drag.start+direction*(e.clientX-drag.x);
+    const value=drag.start+direction()*(e.clientX-drag.x);
     drag.collapse=value<min/2;
     resize(value);
   });
@@ -133,7 +133,7 @@ export function bindDivider(el,side,prefs,width,paint,save,controls={}) {
       controls.collapse();
       return;
     }
-    const delta=direction*(e.shiftKey?32:8);
+    const delta=direction()*(e.shiftKey?32:8);
     const values={ArrowLeft:current()-delta,ArrowRight:current()+delta,Home:min,End:Infinity,Enter:defaults[side]};
     if (!Object.hasOwn(values,e.key)) return;
     e.preventDefault();
@@ -330,6 +330,7 @@ export function bindReading(prefs,paint,save) {
   };
   get("#reset-layout").onclick=()=>{
     for (const key of ["left","right","hideLeft","hideRight","focus"]) prefs[key]=defaults[key];
+    document.dispatchEvent(new Event("reset-columns"));
     apply();
   };
   function restore(values) {

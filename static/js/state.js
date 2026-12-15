@@ -107,6 +107,37 @@ export const SESSION_MAP_KEY = "finrag_sessions_by_book";
 
 export const SELECTED_KEY = "finrag_selected_book";
 
+const storageIds=new WeakMap();
+
+export async function storageDigest(parts) {
+  try {
+    if (!globalThis.crypto?.subtle) return "";
+    const bytes=new TextEncoder().encode(JSON.stringify(parts));
+    const id=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+    return Array.from(id,c=>c.toString(16).padStart(2,"0")).join("");
+  } catch { return ""; }
+}
+
+export async function prepareStorage(user) {
+  if (!user?.username || storageIds.has(user)) return;
+  const id=await storageDigest([user.id ?? null,user.username]);
+  storageIds.set(user,id);
+}
+
+export async function noteReference(user,id) {
+  const scope=storageIds.get(user);
+  if (!scope) return id;
+  const ref=await storageDigest([scope,id]);
+  if (!ref) throw new Error("笔记标识暂不可用");
+  return ref;
+}
+
+export function accountKey(name) {
+  const id=storageIds.get(state.currentUser);
+  if (!id) throw new Error("请先登录。");
+  return name+":"+id;
+}
+
 export const CITE_RE = /\[([^\]\n]+?)\s+p\.\s*(\p{Decimal_Number}+)\]/gu;
 
 export const DEFERRED_EXT = /\.(mobi|azw3?)$/i;
@@ -153,6 +184,15 @@ export const currentUserEl = document.querySelector("#current-user");
 
 export const state = {
   currentSessionId: "",
+  sessionChoice: null,
+  ownsChoice(choice) {
+    return this.sessionChoice===choice && choice.user===this.currentUser &&
+      choice.doc===this.selectedBook && choice.token===this.bookSwitchToken;
+  },
+  get sessionReady() {
+    const choice=this.sessionChoice;
+    return !choice || this.ownsChoice(choice) && choice.phase==="ready" && choice.sid===this.currentSessionId;
+  },
   bookSwitching: false,
   bookSwitchToken: 0,
   stickToBottom: true,
@@ -191,6 +231,7 @@ export const state = {
 
 const drafts = new Map();
 export function clearAccountState() {
+  document.dispatchEvent?.(new Event("account-clearing"));
   for (const run of runs.values()) {
     run.done = true;
     run.es?.close();
@@ -206,6 +247,8 @@ export function clearAccountState() {
   state.bookLoadToken++;
   state.currentUser = null;
   state.selectedBook = state.currentSessionId = "";
+  state.sessionChoice=null;
+  state.starting=false;
   state.lastQuestionText = state.lastAnswerText = "";
   state.bookFullText = state.pendingPassage = state.liveSelection = state.openNotePath = "";
   state.scopeBooks = [];
@@ -223,7 +266,7 @@ export function clearAccountState() {
 }
 
 function draftKey() {
-  return JSON.stringify([state.selectedBook, state.currentSessionId]);
+  return JSON.stringify([state.selectedBook, state.sessionChoice?.draftId ?? state.currentSessionId]);
 }
 
 export function keepDraft() {
