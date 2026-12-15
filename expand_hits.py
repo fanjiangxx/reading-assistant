@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from typing import Any
 
+from prompt_windows import Page, bind_window, page_index
 from source_identity import identity, key, scoped_hits
 from store import load_chunks
 
@@ -50,7 +52,10 @@ def _page_chunks(doc_id: str, page: int, all_chunks: list[dict]) -> list[dict]:
     ]
 
 
-def _expand_one(hit: dict, all_chunks: list[dict], *, max_chars: int, neighbors: int) -> dict:
+def _expand_one(
+    hit: dict, all_chunks: list[dict], *, max_chars: int, neighbors: int,
+    pages: dict[tuple[str, int], Page | None], repeated: set,
+) -> dict:
     """返回新 hit（id/page/doc_id 不变，text 可能加长）。"""
     doc_id = str(hit.get("doc_id") or "")
     try:
@@ -103,7 +108,11 @@ def _expand_one(hit: dict, all_chunks: list[dict], *, max_chars: int, neighbors:
     out = dict(hit)
     out["text"] = merged[:max_chars]
     out["expanded"] = merged != str(hit.get("text") or "")
-    return out
+    if (doc_id, page) not in repeated:
+        return out
+    if (doc_id, page) not in pages:
+        pages[doc_id, page] = page_index(siblings)
+    return bind_window(hit, out, pages[doc_id, page], idx, left_joined)
 
 
 _NUMERIC_Q_MARKERS = ("多少", "几", "比例", "金额", "总数", "同比", "增长", "占比", "汇率")
@@ -149,6 +158,10 @@ def expand_hits_same_page(hits: list[dict] | None, *, chunks: list[dict] | None 
         return hits
     max_chars = _max_chars()
     neighbors = _neighbor_n()
+    counts = Counter((h.get("doc_id"), h.get("page")) for h in hits)
+    repeated = {key for key, count in counts.items() if count > 1}
+    pages = {}
     return [
-        _expand_one(h, all_chunks, max_chars=max_chars, neighbors=neighbors) for h in hits
+        _expand_one(h, all_chunks, max_chars=max_chars, neighbors=neighbors, pages=pages, repeated=repeated)
+        for h in hits
     ]
