@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pymupdf
 from ebooklib import epub
 
 from epub_order import ordered_documents
@@ -22,6 +21,7 @@ from ingest_pdf import (
     pptx_sections,
     split_spans,
 )
+from pdf_input import pdf_pages
 from pdf_preview import preview_pdf
 from source_identity import unique_start
 from store import load_chunks
@@ -75,32 +75,8 @@ def _epub_unit_texts(path: Path) -> list[tuple[int, str]]:
 
 
 def _pdf_unit_texts(path: Path, captions: bool = True) -> list[tuple[int, str]]:
-    doc = pymupdf.open(path)
-    units: list[tuple[int, str]] = []
-    try:
-        for i, page in enumerate(doc):
-            text = page.get_text() or ""
-            if len(text.strip()) < 20:
-                # 扫描页：与入库共用 OCR 缓存，阅读区也能看到文字
-                try:
-                    from ocr import page_text as ocr_page_text
-
-                    text = ocr_page_text(path, i + 1) or text
-                except Exception:  # noqa: BLE001
-                    pass
-            if captions:
-                try:
-                    from vlm_caption import page_caption
-
-                    cap = page_caption(path, i + 1, page_obj=page, text=text)
-                    if cap:
-                        text = (text or "") + "\n【图表说明】" + cap
-                except Exception:  # noqa: BLE001
-                    pass
-            units.append((i + 1, text))
-    finally:
-        doc.close()
-    return units
+    with pdf_pages(path, captions=captions, enhance=False) as pages:
+        return [(number, text) for number, (_, (text, _)) in enumerate(pages, 1)]
 
 
 def _text_unit_texts(path: Path) -> list[tuple[int, str]]:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
@@ -22,6 +23,16 @@ router = APIRouter(dependencies=AUTHENTICATED)
 logger = logging.getLogger(__name__)
 
 
+def _read_failure(action: str, status: int = 500) -> JSONResponse:
+    reference = uuid4().hex
+    logger.error("资料读取失败 endpoint=%s status=%s error_id=%s", action, status, reference)
+    message = "没有找到这份资料或对应段落。" if status == 404 else "暂时无法读取这份资料，请稍后重试。"
+    return JSONResponse(
+        {"ok": False, "error": message},
+        status_code=status, headers={"X-Error-Id": reference},
+    )
+
+
 @router.get("/book/text")
 def book_text_api(doc_id: str = ""):
     """全书连续正文（中栏/右栏同款阅读流）。"""
@@ -33,11 +44,10 @@ def book_text_api(doc_id: str = ""):
         )
     try:
         return JSONResponse(book_text(name))
-    except FileNotFoundError as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
-    except Exception as exc:
-        logger.exception("读取全书失败")
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+    except FileNotFoundError:
+        return _read_failure("text", 404)
+    except Exception:
+        return _read_failure("text")
 
 
 def _preview_source(doc_id: str) -> Path | None:
@@ -124,13 +134,10 @@ def book_locate_api(doc_id: str = "", chunk_id: str = ""):
         )
     try:
         return JSONResponse(book_locate(name, cid))
-    except FileNotFoundError as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
-    except KeyError as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
-    except Exception as exc:
-        logger.exception("定位切块失败")
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+    except (FileNotFoundError, KeyError):
+        return _read_failure("locate", 404)
+    except Exception:
+        return _read_failure("locate")
 
 
 @router.get("/book")

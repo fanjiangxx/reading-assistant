@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 from ingest_pdf import Chunk, ingest_path, list_data_files
+from vlm_caption import caption_version
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,8 @@ def _data_signature() -> tuple:
         except OSError:
             continue
         sig.append((str(path), int(st.st_size), int(st.st_mtime_ns)))
+        if path.suffix.lower() == ".pdf":
+            sig.append(caption_version(path))
     return tuple(sig)
 
 
@@ -130,7 +133,7 @@ def drop_doc_from_cache(doc_id: str) -> list[Chunk] | None:
     return _chunks
 
 
-def load_chunks() -> list[Chunk]:
+def load_chunks(*, enhance: bool = False) -> list[Chunk]:
     """返回 data/（含 uploads）下全部支持格式的切块；进程内缓存。
 
     data/ 里一张支持的文件都没有时直接报错，不再偷偷改去读「默认年报」——
@@ -140,15 +143,15 @@ def load_chunks() -> list[Chunk]:
     global _chunks, _sig
     sig = _signature()
     sig_json = _sig_json(sig)
-    if _chunks is not None and sig == _sig:
+    if not enhance and _chunks is not None and sig == _sig:
         return _chunks
-    if _chunks is None:
+    if not enhance and _chunks is None:
         cached = _read_disk(sig_json)
         if cached:
             _chunks = cached
             _sig = sig
             return _chunks
-    if _chunks is None or sig != _sig:
+    if enhance or _chunks is None or sig != _sig:
         files = list_data_files()
         if not files:
             raise FileNotFoundError(
@@ -158,7 +161,7 @@ def load_chunks() -> list[Chunk]:
         merged: list[Chunk] = []
         for path in files:
             try:
-                merged.extend(ingest_path(path))
+                merged.extend(ingest_path(path, enhance=enhance))
             except Exception as exc:
                 logger.warning("跳过无法解析的书 %s：%s", path.name, exc)
         if not merged:

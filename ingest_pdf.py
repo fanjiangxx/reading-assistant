@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import TypedDict
 from xml.etree import ElementTree as ET
 
-import pymupdf
 from bs4 import (
     BeautifulSoup,
     Comment,
@@ -22,6 +21,7 @@ from bs4 import (
 from ebooklib import epub
 
 from epub_order import ordered_documents
+from pdf_input import pdf_pages
 from pdf_preview import ensure_preview
 
 _ROOT = Path(__file__).resolve().parent
@@ -145,7 +145,7 @@ def ingest_pdf(
     pdf_path: str | Path | None = None,
     doc_id: str | None = None,
     *,
-    captions: bool = True,
+    captions: bool = True, enhance: bool = True,
 ) -> list[Chunk]:
     """打开一份 PDF，按页切块。路径必须由调用方给出（不内置任何示例书）。"""
     if not pdf_path:
@@ -157,34 +157,11 @@ def ingest_pdf(
         raise ValueError(f"需要 .pdf 文件，收到: {path.suffix or '(无后缀)'} ({path})")
     if doc_id is None:
         doc_id = path.name
-    doc = pymupdf.open(path)
     result: list[Chunk] = []
     n = 0
     use_tables = _pdf_tables_enabled()
-    try:
-        for page_idx, page in enumerate(doc):
-            page_text = page.get_text()
-            used_ocr = False
-            if len(page_text.strip()) < 20:
-                # 扫描件：没有文本层才 OCR，页面结果按文件签名缓存
-                try:
-                    from ocr import page_text as ocr_page_text
-
-                    ocr_text = ocr_page_text(path, page_idx + 1)
-                    if ocr_text.strip():
-                        page_text = ocr_text
-                        used_ocr = True
-                except Exception:  # noqa: BLE001
-                    logger.exception("OCR 失败，保留空页：%s p.%s", path, page_idx + 1)
-            if captions:
-                try:
-                    from vlm_caption import page_caption
-
-                    cap = page_caption(path, page_idx + 1, page_obj=page, text=page_text)
-                    if cap:
-                        page_text += "\n【图表说明】" + cap
-                except Exception:  # noqa: BLE001
-                    logger.exception("图表说明失败：%s p.%s", path, page_idx + 1)
+    with pdf_pages(path, captions=captions, enhance=enhance) as pages:
+        for page_idx, (page, (page_text, used_ocr)) in enumerate(pages):
             if use_tables:
                 table_mds: list[str] = []
                 try:
@@ -212,8 +189,6 @@ def ingest_pdf(
                         "kind": "ocr" if used_ocr else "text",
                     }
                 )
-    finally:
-        doc.close()
     return result
 
 
@@ -513,7 +488,7 @@ def ingest_pptx(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
     return _chunks_from_sections(doc_id, sections, label="页")
 
 
-def ingest_path(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
+def ingest_path(path: str | Path, doc_id: str | None = None, *, enhance: bool = True) -> list[Chunk]:
     """按后缀分流：pdf / txt·md / epub / docx / pptx。
 
     DOCX/PPTX 优先用 LibreOffice 转 PDF 再按页解析：版面、表格、页号与原件一致，
@@ -522,7 +497,7 @@ def ingest_path(path: str | Path, doc_id: str | None = None) -> list[Chunk]:
     file_path = Path(path)
     suffix = file_path.suffix.lower()
     if suffix == ".pdf":
-        return ingest_pdf(file_path, doc_id=doc_id)
+        return ingest_pdf(file_path, doc_id=doc_id, enhance=enhance)
     if suffix in _TEXT_SUFFIXES:
         return ingest_text(file_path, doc_id=doc_id)
     if suffix == ".epub":

@@ -11,9 +11,12 @@ import logging
 import os
 import shutil
 import threading
+from hashlib import sha256
 from pathlib import Path
 
 import pymupdf
+
+from pdf_input import PdfVersion
 
 logger = logging.getLogger(__name__)
 
@@ -112,4 +115,49 @@ def page_text(pdf: str | Path, page: int, dpi: int = 200) -> str:
         text = _run_tesseract(png)
         pages[key] = text
         _write_cache(path, sig, pages)
+        return text
+
+
+def snapshot_cache_file(path: Path) -> Path:
+    return _CACHE_DIR / "v2" / (sha256(path.name.encode()).hexdigest() + ".json")
+
+
+def _snapshot_pages(path: Path, source: dict) -> dict[str, str]:
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if isinstance(data, dict) and data.get("source") == source:
+            pages = data.get("pages")
+            if isinstance(pages, dict):
+                return {k: v for k, v in pages.items() if isinstance(v, str) and v.strip()}
+    return {}
+
+
+def snapshot_text(
+    version: PdfVersion | None, page: pymupdf.Page, number: int, dpi: int = 200,
+) -> str:
+    if not ocr_enabled() or not ocr_available():
+        return ""
+    with _LOCK:
+        if version is None:
+            return _run_tesseract(page.get_pixmap(dpi=dpi).tobytes("png"))
+        source = dict(version.source, dpi=dpi)
+        path = snapshot_cache_file(version.path)
+        pages = _snapshot_pages(path, source)
+        key = str(number)
+        if key in pages:
+            return pages[key]
+        text = _run_tesseract(page.get_pixmap(dpi=dpi).tobytes("png"))
+        if text:
+            pages[key] = text
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(f".{os.getpid()}.tmp")
+                payload = json.dumps(dict(source=source, pages=pages), ensure_ascii=False)
+                tmp.write_text(payload, encoding="utf-8")
+                tmp.replace(path)
+            except OSError:
+                logger.warning("扫描页识别结果未缓存")
         return text

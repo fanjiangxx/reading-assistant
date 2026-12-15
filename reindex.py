@@ -43,7 +43,7 @@ def rebuild_all() -> dict:
     """清空切块缓存与向量库并全量重嵌。切块规则/模型变更或怀疑索引脏时用。"""
     clear_chunks()
     reset_bm25()
-    chunks = load_chunks()
+    chunks = load_chunks(enhance=True)
     ensure_indexed(chunks, rebuild=True)
     ensure_bm25(chunks, rebuild=True)
     docs = sorted({c["doc_id"] for c in chunks})
