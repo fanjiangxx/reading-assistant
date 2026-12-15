@@ -5,8 +5,12 @@
 #reader .bar .glyph {width:16px;height:16px}
 #reader .bar #type-settings {font:600 18px Georgia,serif;padding-left:12px;border-left:1px solid var(--line);border-radius:0}
 .book-stream {overflow:auto;overscroll-behavior:contain;word-break:normal;overflow-wrap:anywhere;white-space:pre-wrap;text-align:justify;min-height:0}
-#reader-body {flex:1;padding:clamp(24px,4vw,64px) max(clamp(28px,calc(14vw - 123px),4.4vw),calc((100% - 36em)/2)) 64px;
-  font:var(--reading-size)/var(--leading) var(--reading-font);letter-spacing:.024em;scrollbar-gutter:stable both-edges;overflow-anchor:none}
+#reader-body {
+  --page-gutter:clamp(28px,14vw - 123px,4.4vw);
+  --inset:min(12%,var(--page-gutter) - var(--page-inset-reduction,0px));
+  flex:1;padding:clamp(24px,4vw,64px) max(14px,var(--inset),(100% - var(--page-measure))/2) 64px;
+  font:var(--reading-size)/var(--leading) var(--reading-font);letter-spacing:.024em;scrollbar-gutter:stable both-edges;overflow-anchor:none
+}
 #reader-body:focus-visible {outline-offset:-3px}
 #reader-body .opening {display:block;margin:0 0 -.45em;font-size:1.48em;line-height:1.5;font-weight:700;letter-spacing:.04em;text-align:left}
 #reader-body .opening.spaced {margin-bottom:-1.3em}
@@ -57,7 +61,13 @@
 .proof-bar {min-height:48px;padding:6px 12px;border-bottom:1px solid var(--line);font-size:13px}
 .proof-bar strong,.relation-head button {margin-right:auto}
 .proof-bar button,.proof-tools button,.relation-head button,.turn-tools button {padding:6px;color:var(--mark);font-size:12px}
-.proof-bar button:hover,.proof-bar button[aria-pressed=true],.proof-tools button:hover,.turn-tools button:hover {background:var(--mark-soft)}
+.proof-bar button {position:relative;min-width:32px;min-height:32px}
+.proof-bar button:is(:hover,:focus-visible)::after {
+  content:attr(aria-label);position:absolute;z-index:5;right:0;top:100%;
+  color:var(--card);background:var(--ink);white-space:nowrap;border-radius:5px;
+  padding:4px 8px;line-height:1.6;pointer-events:none
+}
+.proof-bar button:is(:hover,:focus-visible,[aria-expanded=true],[aria-pressed=true]),.proof-tools button:hover,.turn-tools button:hover {background:var(--mark-soft)}
 #sources-list {max-height:27%;padding:6px 12px}
 .source-status {display:block;color:var(--muted);font-size:11px;margin-top:4px}
 #evidence-body {padding:14px 20px;font-size:15px}

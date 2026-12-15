@@ -132,13 +132,16 @@ export function historyTurn(m) {
 
 export function selectTurnHits(row, hits) {
   const pool = Array.isArray(hits) ? hits : [];
-  if (pool !== state.lastHits) clearEvidence();
+  const proof = turnProofs.get(row) || null;
+  const same = pool === state.lastHits && proof === state.proof;
   thread.querySelectorAll(".turn.active").forEach((el) => {
-    el.classList.remove("active");
+    if (el !== row) el.classList.remove("active");
   });
   if (row) row.classList.add("active");
+  if (same) return;
+  clearEvidence();
   state.lastHits = pool;
-  state.proof=turnProofs.get(row) || null;
+  state.proof = proof;
   document.dispatchEvent?.(new Event("proof-change"));
   if (pool.length) {
     renderHits(pool);

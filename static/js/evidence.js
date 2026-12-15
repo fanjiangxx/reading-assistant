@@ -194,6 +194,7 @@ export async function openEvidence(hit,link) {
   document.querySelectorAll(".hit").forEach((el) => {
     el.classList.toggle("active", el.dataset.hitId === String(hit.id || "") && el.dataset.doc===String(hit.doc_id || ""));
   });
+  revealCurrentSource();
   const doc = hit.doc_id || state.selectedBook;
   if (!doc || !hit.id) {
     evidenceMeta.className = "reader-meta empty";
@@ -312,8 +313,16 @@ export function renderHits(hits) {
   // 不自动抢走中间阅读位置；仅在右侧列表就绪
 }
 
+function revealCurrentSource() {
+  const item=sourcesList.querySelector(".hit.active");
+  if (!item || !sourcesList.clientHeight) return;
+  const row=item.getBoundingClientRect(), list=sourcesList.getBoundingClientRect();
+  if (row.top<list.top || row.bottom>list.bottom) sourcesList.scrollTop+=row.top-list.top;
+}
+
 export function bindEvidenceSync() {
   bindRelations();
+  new ResizeObserver(revealCurrentSource).observe(sourcesList);
   new ResizeObserver(trackEvidence).observe(evidenceBody);
   evidenceBody.addEventListener("scroll",trackEvidence);
   syncToMidBtn.addEventListener("click", () => applyLocateToMid());
@@ -394,7 +403,7 @@ function renderRelations() {
   if (!many) toggle.setAttribute("aria-expanded","false");
   panel.hidden=toggle.getAttribute("aria-expanded")!=="true";
   sourcesList.hidden=!panel.hidden;
-  toggle.textContent=panel.hidden?"关系图":"收起";
+  toggle.setAttribute("aria-label",panel.hidden?"关系图":"收起关系图");
   if (panel.hidden) return;
   const head=document.createElement("div");
   head.className="relation-head";

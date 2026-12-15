@@ -4,7 +4,11 @@ export const defaults = Object.freeze({
   font: "serif", latin: "serif", size: 18, line: 1.9,
   theme: "paper", color: "#dce9df", texture: true
 });
-const limits = {left:[208,400], right:[312,520], size:[14,24], line:[1.5,2.3]};
+export const panes={left:{min:208,ideal:400},right:{min:312,ideal:520}};
+const limits = {
+  left:[panes.left.min,Number.MAX_SAFE_INTEGER], right:[panes.right.min,Number.MAX_SAFE_INTEGER],
+  size:[14,24], line:[1.5,2.3]
+};
 const options = {font:["serif","sans","kai"], latin:["serif","sans"], theme:["paper","white","night","custom"]};
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 
@@ -47,54 +51,91 @@ export function toggleFocus(prefs) {
   prefs.focus = !prefs.focus;
 }
 
-export function fit(prefs, width) {
-  const left = prefs.hideLeft || prefs.focus ? 0 : prefs.left;
-  const right = prefs.hideRight || prefs.focus ? 0 : prefs.right;
-  const budget = Math.max(520, width - 432);
-  const l = Math.min(left, budget - (right ? 312 : 0));
-  return {left:l, right:Math.min(right, budget - l)};
+const readerMin=432, pageMeasure=36;
+
+export function fit(prefs,width) {
+  const left=prefs.hideLeft || prefs.focus ? 0 : prefs.left;
+  const right=prefs.hideRight || prefs.focus ? 0 : prefs.right;
+  const budget=Math.max(panes.left.min+panes.right.min,width-readerMin);
+  const l=Math.min(left,budget-(right?panes.right.min:0));
+  return {left:l,right:Math.min(right,budget-l)};
 }
 
-export function maxWidth(side, prefs, width) {
-  const other = side === "left" ? "right" : "left";
-  return Math.max(limits[side][0], Math.min(limits[side][1], width - 432 - fit(prefs, width)[other]));
+export function workspaceColumns(prefs,width,comparison=null) {
+  const normal=fit(prefs,width);
+  const min=panes.right.min;
+  if (!comparison) {
+    const available=width-readerMin;
+    return {...normal,proof:0,chat:normal.right,
+      maxLeft:Math.max(panes.left.min,available-normal.right),
+      maxRight:Math.max(min,available-normal.left)};
+  }
+  const available=Math.max(2*min,width-readerMin);
+  const chat=clamp(prefs.right,min,Math.min(panes.right.ideal,available-min));
+  const room=available-chat;
+  const shelfRoom=room-panes.right.ideal;
+  const canShowShelf=shelfRoom>=panes.left.min;
+  const showShelf=canShowShelf && !(comparison.hideLeft ?? (prefs.hideLeft || prefs.focus));
+  const left=showShelf ? Math.min(comparison.left,shelfRoom) : 0;
+  const maxRight=Math.min(panes.right.ideal,room-left);
+  const preferred=Math.min(prefs.right,width-left-chat-pageMeasure*prefs.size);
+  const proof=clamp(comparison.right ?? preferred,min,maxRight);
+  const squeeze=Math.max(0,left+proof+chat-normal.left-normal.right);
+  return {left,right:proof+chat,proof,chat,squeeze,canShowShelf,maxLeft:Math.max(panes.left.min,shelfRoom),maxRight};
 }
 
-export function bindDivider(el, side, prefs, width, paint, save) {
-  const direction = side === "left" ? 1 : -1;
-  const min = limits[side][0];
-  const max = () => maxWidth(side, prefs, width());
-  const current = () => fit(prefs, width())[side];
-  let drag = null;
+export function bindDivider(el,side,prefs,width,paint,save,controls={}) {
+  const direction=side==="left"?1:-1;
+  const {min,ideal}=panes[side];
+  const other=side==="left"?"right":"left";
+  const columns=()=>controls.columns?.() || fit(prefs,width());
+  const current=()=>{
+    const sizes=columns();
+    return side==="right" && sizes.proof ? sizes.proof : sizes[side];
+  };
+  let drag=null;
   function resize(value) {
-    const snapshot = fit(prefs, width());
-    const other = side === "left" ? "right" : "left";
-    if (snapshot[other]) prefs[other] = snapshot[other];
-    prefs[side] = clamp(Math.round(value), min, max());
+    const sizes=columns();
+    const maximum=sizes[side==="left"?"maxLeft":"maxRight"] ?? Math.min(ideal,width()-readerMin-sizes[other]);
+    const target=controls.target?.() || prefs;
+    if (!sizes.proof && sizes[other]) target[other]=sizes[other];
+    target[side]=clamp(Math.round(value),min,maximum);
     paint();
   }
-  el.addEventListener("pointerdown", e => {
-    if (e.button !== 0 || drag) return;
+  el.addEventListener("pointerdown",e=>{
+    if (e.button!==0 || drag) return;
     e.preventDefault();
-    el.focus();
+    el.focus({preventScroll:true});
     el.setPointerCapture(e.pointerId);
-    drag = {id:e.pointerId, x:e.clientX, start:current()};
+    drag={id:e.pointerId,x:e.clientX,start:current()};
   });
-  el.addEventListener("pointermove", e => {
-    if (drag && drag.id === e.pointerId) resize(drag.start + direction * (e.clientX - drag.x));
+  el.addEventListener("pointermove",e=>{
+    if (!drag || drag.id!==e.pointerId) return;
+    const value=drag.start+direction*(e.clientX-drag.x);
+    drag.collapse=value<min/2;
+    resize(value);
   });
   function finish(e) {
-    if (!drag || drag.id !== e.pointerId) return;
-    drag = null;
+    if (!drag || drag.id!==e.pointerId) return;
+    const {collapse,start}=drag;
+    drag=null;
     if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-    save();
+    if (collapse && e.type==="pointerup" && controls.collapse) {
+      resize(start);
+      controls.collapse();
+    } else save();
   }
-  for (const event of ["pointerup","pointercancel","lostpointercapture"]) el.addEventListener(event, finish);
-  el.addEventListener("dblclick", () => { resize(defaults[side]); save(); });
-  el.addEventListener("keydown", e => {
-    const delta = direction * (e.shiftKey ? 32 : 8);
-    const values = {ArrowLeft:current()-delta, ArrowRight:current()+delta, Home:min, End:max(), Enter:defaults[side]};
-    if (!Object.hasOwn(values, e.key)) return;
+  for (const event of ["pointerup","pointercancel","lostpointercapture"]) el.addEventListener(event,finish);
+  el.addEventListener("dblclick",()=>{resize(defaults[side]);save();});
+  el.addEventListener("keydown",e=>{
+    if (e.key==="Enter" && controls.collapse) {
+      e.preventDefault();
+      controls.collapse();
+      return;
+    }
+    const delta=direction*(e.shiftKey?32:8);
+    const values={ArrowLeft:current()-delta,ArrowRight:current()+delta,Home:min,End:Infinity,Enter:defaults[side]};
+    if (!Object.hasOwn(values,e.key)) return;
     e.preventDefault();
     resize(values[e.key]);
     save();
@@ -140,6 +181,7 @@ export function syncReading(prefs) {
   root.style.setProperty("--custom-paper",tone.value);
   root.style.setProperty("--reading-font",stack(prefs));
   root.style.setProperty("--reading-size",prefs.size+"px");
+  root.style.setProperty("--page-measure",pageMeasure+"em");
   root.style.setProperty("--leading",String(prefs.line));
   const dialog=document.querySelector("#reading-panel");
   if (!dialog) return;
@@ -186,7 +228,7 @@ const readingForm=`
       </details>
     </div>
   </div>
-  <footer><span id="pref-status" role="status">自动保存在此浏览器</span>
+  <footer><span id="pref-status" role="status"></span>
     <button id="undo-prefs" disabled>撤回</button>
     <button id="reset-prefs">恢复默认</button>
   </footer>`;
@@ -199,6 +241,38 @@ async function localFamily(families) {
     } catch {}
   }
   return "系统替代字体";
+}
+
+function followAnchor(box,opener) {
+  let frame, last;
+  const place=()=>{
+    if (!box.open) return;
+    const rect=opener.getBoundingClientRect();
+    if (!rect.width || !rect.height || getComputedStyle(opener).visibility!=="visible") {
+      box.close();
+      return;
+    }
+    const vv=window.visualViewport;
+    const x=vv?.offsetLeft ?? 0, y=vv?.offsetTop ?? 0;
+    const width=vv?.width ?? innerWidth, height=vv?.height ?? innerHeight;
+    const next=[rect.top,rect.bottom,rect.right,x,y,width,height];
+    if (!last || next.some((n,i)=>n!==last[i])) {
+      last=next;
+      const margin=12, gap=6;
+      const top=clamp(rect.top-gap,y+margin,y+height-margin);
+      const bottom=clamp(rect.bottom+gap,y+margin,y+height-margin);
+      const above=top-y-margin, below=y+height-margin-bottom;
+      const flip=above>below;
+      box.style.maxWidth=Math.max(0,width-2*margin)+"px";
+      box.style.maxHeight=Math.max(above,below)+"px";
+      box.style.left=clamp(rect.right-box.offsetWidth,x+margin,x+width-margin-box.offsetWidth)+"px";
+      box.style.top=(flip?top:bottom)+"px";
+      box.style.transform=flip?"translateY(-100%)":"";
+    }
+    frame=requestAnimationFrame(place);
+  };
+  place();
+  box.addEventListener("close",()=>cancelAnimationFrame(frame),{once:true});
 }
 
 export function bindReading(prefs,paint,save) {
@@ -219,10 +293,10 @@ export function bindReading(prefs,paint,save) {
   async function describeFonts() {
     const token=++preview;
     const [cn,latin]=await Promise.all([localFamily(fonts[prefs.font]),localFamily(western(prefs))]);
-    if (token===preview && box.open) get("#font-note").textContent=cn+" · "+latin+"，缺字由系统补足";
+    if (token===preview && box.open) get("#font-note").textContent=cn+" · "+latin;
   }
-  function apply() {
-    paint();
+  function apply(name) {
+    paint(name);
     document.dispatchEvent(new Event("type-changed"));
     save();
     undo.disabled=!original || Object.keys(defaults).every(k=>prefs[k]===original[k]);
@@ -237,7 +311,7 @@ export function bindReading(prefs,paint,save) {
       const value=target.type==="checkbox"?target.checked:target.type==="range"?target.valueAsNumber:target.value;
       prefs[key]=sanitize({[key]:value})[key];
     }
-    apply();
+    apply(key);
     if (key==="font" || key==="latin") describeFonts();
   });
   opener.onclick=()=>{
@@ -245,6 +319,7 @@ export function bindReading(prefs,paint,save) {
     undo.disabled=true;
     syncReading(prefs);
     box.showModal();
+    followAnchor(box,opener);
     get(".pref-body").scrollTop=0;
     get("#reading-close").focus({preventScroll:true});
     describeFonts();

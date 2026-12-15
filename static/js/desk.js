@@ -1,4 +1,4 @@
-import { syncReading, bindReading, bindDivider, fit, maxWidth, panel, readPrefs, savePrefs, toggleFocus } from "./layout.js";
+import { syncReading, bindReading, bindDivider, panes, workspaceColumns, panel, readPrefs, savePrefs, toggleFocus } from "./layout.js";
 import { icon, landscape, populateIcons } from "./illustrations.js";
 import { bindPosition } from "./position.js";
 import { bindModelSettings } from "./model-settings.js";
@@ -12,16 +12,15 @@ const all = selector => document.querySelectorAll(selector);
 const root = document.documentElement;
 const prefs = readPrefs();
 const width = () => root.clientWidth;
-let view = "desk", tab = "reader", sideTab = "chat";
+let view = "desk", tab = "reader";
 let shelf = "books";
 let maximized = false;
-let fixedProof = false;
-let previousCite;
-let priorScroll;
+let comparison=null;
+const columns=()=>workspaceColumns(prefs,width(),comparison);
 
 function save() {
   $("#pref-status").textContent = savePrefs(null,prefs)
-    ? "偏好仅保存在此浏览器" : "浏览器未允许保存，偏好仅本次有效";
+    ? "" : "浏览器未允许保存，偏好仅本次有效";
 }
 
 function buttonLabel(button, name, selected) {
@@ -31,52 +30,56 @@ function buttonLabel(button, name, selected) {
 }
 
 function paint() {
-  const fitted = fit(prefs, width());
-  const visible = panel(view, tab, width());
-  root.dataset.panel = visible;
+  const fitted=columns();
+  const visible=panel(view,tab,width());
+  const full=maximized && visible==="all" && fitted.right>0;
+  root.dataset.panel=visible;
+  root.style.setProperty("--proof",fitted.proof+"px");
+  readerBody.style.setProperty("--page-inset-reduction",visible==="all" && fitted.proof?fitted.squeeze/2+"px":"0px");
   syncReading(prefs);
   for (const side of ["left","right"]) {
-    const name = side === "left" ? "书库" : "问答";
-    const divider = $("#split-"+side);
-    const size = fitted[side];
-    root.style.setProperty("--"+side, size + "px");
-    divider.hidden = !size || visible !== "all";
-    divider.title = "拖动调整" + name + "宽度，方向键微调，双击或回车复位";
-    divider.setAttribute("aria-valuemin", side === "left" ? 208 : 312);
-    divider.setAttribute("aria-valuemax", maxWidth(side,prefs,width()));
-    divider.setAttribute("aria-valuenow", size);
-    buttonLabel($("#toggle-"+side), (size?"收起":"展开")+name,!!size);
+    const left=side==="left", proof=!left && fitted.proof;
+    const name=left?"书库":proof?"原文对照":"问答";
+    const divider=$("#split-"+side);
+    const size=proof || fitted[side];
+    root.style.setProperty("--"+side,fitted[side]+"px");
+    divider.hidden=!size || visible!=="all" || full;
+    divider.title="拖动调整"+name+"宽度，方向键微调，回车收起，双击复位";
+    divider.setAttribute("aria-label",name+"宽度");
+    divider.setAttribute("aria-controls",left?"shelf":proof?"sources":"assistant");
+    divider.setAttribute("aria-valuemin",panes[side].min);
+    divider.setAttribute("aria-valuemax",left?fitted.maxLeft:fitted.maxRight);
+    divider.setAttribute("aria-valuenow",size);
+    buttonLabel($("#toggle-"+side),(size?"收起":"展开")+(left?"书库":"问答"),!!size);
   }
   buttonLabel($("#focus-mode"),prefs.focus?"退出专注阅读":"专注阅读",prefs.focus);
-  $("#shelf").hidden = visible !== "library" && !(visible === "all" && fitted.left);
-  $("#reader").hidden = !["all","reader"].includes(visible);
+  $("#shelf").hidden = full || visible !== "library" && !(visible === "all" && fitted.left);
+  $("#reader").hidden = full || !["all","reader"].includes(visible);
   $("#assistant").hidden = visible === "all" ? !fitted.right : !["chat","sources"].includes(visible);
   const assistant = $("#assistant");
   assistant.classList.toggle("full-chat", maximized && !assistant.hidden);
-  assistant.classList.toggle("proof-open", sideTab === "sources");
+  assistant.classList.toggle("proof-open",!!comparison);
   $("#chat-panel").hidden = false;
-  $("#sources").hidden = sideTab !== "sources";
+  $("#sources").hidden=!comparison;
   $(".primary [data-go=reader]").setAttribute("aria-pressed",view==="desk");
   $(".primary [data-go=library]").setAttribute("aria-pressed",view==="library");
-  all("#assistant [data-go]").forEach(btn=>btn.setAttribute("aria-pressed",btn.dataset.go===sideTab));
+  all("#assistant [data-go]").forEach(btn=>btn.setAttribute("aria-pressed",btn.dataset.go===(comparison?"sources":"chat")));
   all(".mobile-tabs button").forEach(btn=>btn.setAttribute("aria-pressed",btn.dataset.go===visible));
   $(".app").classList.toggle("focused",prefs.focus);
 
 }
 
-function navigate(target) {
-  if (target !== "sources" && sideTab === "sources") {
-    sideTab="chat";
-    fixedProof=false;
-    $("#pin-proof").setAttribute("aria-pressed","false");
-    $("#pin-proof").textContent="固定";
+function navigate(target, reveal=true) {
+  if (target!=="sources" && comparison) {
+    pinProof(false);
+    comparison=null;
   }
   if (!["chat","sources"].includes(target) && maximized) maximize(false);
   view = target === "library" ? "library" : "desk";
   if (view === "desk") tab = target;
   if (["chat","sources"].includes(target)) {
-    sideTab = target;
-    if (width() >= 1024 && (prefs.focus || prefs.hideRight)) {
+    if (target==="sources" && !comparison) comparison={left:prefs.left,scroll:$("#thread").scrollTop};
+    if (reveal && target==="chat" && width() >= 1024 && (prefs.focus || prefs.hideRight)) {
       prefs.focus = prefs.hideRight = false;
       save();
     }
@@ -138,14 +141,8 @@ function bindShelf() {
     if (e.target.closest(".choose-import")) $("#open-import").click();
   });
   document.addEventListener("book-changed", bookChanged);
-  document.addEventListener("desk-go", e=>{
-    if (e.detail==="sources" && sideTab!=="sources") {
-      priorScroll = $("#thread").scrollTop;
-    }
-    if (e.detail==="sources" && document.activeElement?.matches(".cite,.explore-turn")) previousCite=document.activeElement;
-    navigate(e.detail);
-    if (e.detail==="sources" && width()<740 && previousCite?.isConnected) previousCite.scrollIntoView({block:"center"});
-  });
+  const thread=$("#thread");
+  bindComparison(thread);
   document.addEventListener("draft-changed", e=>{
     setPendingPassage(e.detail);
     renderScopeChips();
@@ -156,7 +153,6 @@ function bindShelf() {
   };
   new MutationObserver(hits).observe($("#sources-list"), {childList:true});
   const prompts = ["这本书的核心观点是什么？","帮我梳理全书的结构","列出值得细读的段落"];
-  const thread = $("#thread");
   new MutationObserver(()=>{
     const empty = thread.querySelector(":scope > .empty");
     if (!empty || !state.selectedBook || empty.classList.contains("loading")) return;
@@ -176,7 +172,27 @@ function bindShelf() {
 }
 
 function bindSettings() {
-  bindReading(prefs,paint,save);
+  bindReading(prefs,name=>{
+    if (comparison && name==="hideRight" && prefs.hideRight) closeProof(false);
+    if (comparison && (!name || name==="hideLeft")) {
+      Object.assign(comparison,{left:prefs.left,right:null,hideLeft:null});
+      if (!prefs.hideLeft && !columns().canShowShelf) closeProof(false);
+    }
+    paint();
+  },save);
+  const appearance = $("#reading-panel");
+  $("#type-settings").addEventListener("click",()=>{
+    if (appearance.open) tab="reader";
+  });
+  appearance.addEventListener("close",()=>{
+    const available=el=>el?.offsetWidth && el.offsetHeight && !el.disabled &&
+      getComputedStyle(el).visibility==="visible";
+    if (appearance.open || $(".app").inert) return;
+    if (document.activeElement!==document.body && available(document.activeElement)) return;
+    const controls=[$("#type-settings"),$(".mobile-tabs [aria-pressed=true]"),
+      readerBody,$("#book-search"),$("#close-proof"),input,$("#open-settings")];
+    controls.find(available)?.focus({preventScroll:true});
+  });
   const box = $("#settings");
   box.innerHTML = `
     <header><h2 id="settings-title">设置</h2><button title="关闭设置" class="icon-btn" id="close-settings"><i data-icon="close"></i></button></header>
@@ -271,23 +287,46 @@ export function bindDesk() {
   };
   all("[data-go]").forEach(btn=>btn.onclick=()=>{
     if (btn.dataset.go==="sources") document.dispatchEvent(new CustomEvent("desk-go",{detail:"sources"}));
-    else if (btn.dataset.go==="chat" && sideTab==="sources") closeProof(false);
+    else if (btn.dataset.go==="chat" && comparison) {
+      if (input.offsetWidth) input.focus({preventScroll:true});
+      else closeProof(false);
+    }
     else navigate(btn.dataset.go);
   });
   for (const side of ["left","right"]) {
     const name = side==="left"?"hideLeft":"hideRight";
-    $("#toggle-"+side).onclick = () => {
-      if (prefs.focus) {
-        prefs.focus = false;
-        prefs.hideLeft = prefs.hideRight = true;
+    const toggle=$("#toggle-"+side), divider=$("#split-"+side);
+    toggle.onclick=e=>{
+      if (maximized) maximize(false);
+      if (comparison && side==="left" && columns().canShowShelf) {
+        comparison.hideLeft=!!columns().left;
+        paint();
+      } else {
+        const hide=!!columns()[side];
+        if (comparison) closeProof(false);
+        if (prefs.focus) {
+          prefs.focus=false;
+          prefs.hideLeft=prefs.hideRight=true;
+        }
+        prefs[name]=hide;
+        paint();
+        save();
       }
-      prefs[name] = !prefs[name];
-      paint();
-      save();
+      if (!e.detail && !divider.hidden) divider.focus({preventScroll:true});
     };
-    bindDivider($("#split-"+side),side,prefs,width,paint,save);
+    bindDivider(divider,side,prefs,width,paint,()=>{if (!comparison) save();},{
+      columns,
+      target:()=>comparison || prefs,
+      collapse:()=>{
+        if (comparison && side==="right") closeProof();
+        else toggle.click();
+        if (divider.hidden) toggle.focus({preventScroll:true});
+      }
+    });
   }
   $("#focus-mode").onclick=()=>{
+    if (comparison) closeProof(false);
+    if (maximized) maximize(false);
     toggleFocus(prefs);
     paint();
     save();
@@ -313,34 +352,72 @@ function maximize(value) {
   paint();
 }
 
+function bindComparison(thread) {
+  let threadWidth, threadHeight;
+  const visible=link=>{
+    const rect=link.getBoundingClientRect(), box=thread.getBoundingClientRect();
+    return rect.top>=box.top && rect.bottom<=box.bottom;
+  };
+  thread.addEventListener("scroll",()=>{
+    if (comparison?.trigger?.isConnected && threadWidth===thread.clientWidth && threadHeight===thread.clientHeight) {
+      comparison.follow=visible(comparison.trigger);
+    }
+  });
+  new ResizeObserver(()=>{
+    threadWidth=thread.clientWidth;
+    threadHeight=thread.clientHeight;
+    const link=comparison?.trigger;
+    if (link?.isConnected && comparison.follow && width()<740 && !visible(link)) {
+      link.scrollIntoView({block:"center"});
+    }
+  }).observe(thread);
+  document.addEventListener("desk-go",e=>{
+    const link=document.activeElement;
+    navigate(e.detail);
+    if (comparison && link?.matches(".cite,.explore-turn")) {
+      comparison.trigger=link;
+      comparison.follow=true;
+      if (width()<740) link.scrollIntoView({block:"center"});
+    }
+  });
+}
+
+function pinProof(pinned) {
+  comparison.pinned=pinned;
+  const button=$("#pin-proof");
+  button.setAttribute("aria-pressed",String(pinned));
+  button.setAttribute("aria-label",pinned?"取消固定":"固定对照");
+}
+
 function closeProof(restore=true) {
-  if (sideTab!=="sources") return;
-  navigate("chat");
-  if (priorScroll!=null && width()<740) $("#thread").scrollTop=priorScroll;
-  if (restore && previousCite?.isConnected) {
-    previousCite.focus({preventScroll:true});
+  if (!comparison) return;
+  if (maximized && (prefs.focus || prefs.hideRight)) maximize(false);
+  const {trigger:previous,scroll}=comparison;
+  navigate("chat",false);
+  if (scroll!=null && width()<740) $("#thread").scrollTop=scroll;
+  if (restore) {
+    const fallback=$("#assistant").hidden?$("#toggle-right"):$("#assistant [data-go=chat]");
+    const target=previous?.isConnected && previous.offsetWidth?previous:fallback;
+    target.focus({preventScroll:true});
     document.dispatchEvent(new Event("dismiss-preview"));
   }
-  previousCite=null;
-  priorScroll=null;
 }
 
 function bindWorkspace() {
   bindQuestionHeight();
   $("#maximize-chat").onclick=()=>maximize(!maximized);
-  $("#pin-proof").onclick=e=>{
-    fixedProof=!fixedProof;
-    e.currentTarget.setAttribute("aria-pressed",String(fixedProof));
-    e.currentTarget.textContent=fixedProof?"取消固定":"固定";
-  };
+  $("#pin-proof").onclick=()=>pinProof(!comparison.pinned);
   $("#close-proof").onclick=()=>closeProof();
   document.addEventListener("pointerdown",e=>{
-    if (sideTab!=="sources" || fixedProof || e.target.closest("#sources,.cite,.explore-turn,.divider,.mobile-tabs,#assistant .bar,#cite-preview")) return;
-    if (e.target.closest(".app")) closeProof(false);
+    if (!comparison || comparison.pinned || e.button!==0) return;
+    if (e.target.matches(".app,.workspace-main,.masthead,.primary,.tools,.desk-tools,.sidebar,#book-list,#notes-list,#reader .bar,#reader .bar h2,.progress-bar")) closeProof(false);
   });
   document.addEventListener("keydown",e=>{
     if (e.key!=="Escape" || e.defaultPrevented || $(".app").inert || $("#settings").open || !$("#cite-preview").hidden) return;
-    if (sideTab==="sources") closeProof();
+    if (comparison) {
+      if (comparison.pinned) return;
+      closeProof();
+    }
     else if (maximized) maximize(false);
     else return;
     e.preventDefault();
@@ -348,7 +425,6 @@ function bindWorkspace() {
   document.addEventListener("draft-changed",()=>closeProof(false));
   document.addEventListener("proof-reset",()=>{
     closeProof(false);
-    previousCite=null;
     if (!state.currentUser && maximized) maximize(false);
   });
 }

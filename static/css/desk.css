@@ -99,11 +99,10 @@ summary::-webkit-details-marker {display:none}
 .brand {letter-spacing:.12em;font-weight:750}
 .brand [data-icon=brand] {border-radius:11px 4px 11px 4px}
 #assistant.full-chat {position:absolute;inset:0;grid-column:1/-1;z-index:6}
-#assistant.proof-open #sources {background:var(--card);box-shadow:-8px 0 25px #142d2414}
+#assistant.proof-open #sources {background:var(--card);box-shadow:1px 0 var(--line)}
 @media(min-width:1024px) {
-  #assistant.proof-open:not(.full-chat) {position:absolute;inset:0 0 0 auto;grid-column:1/-1;z-index:3;display:grid;
-    width:calc(2 * var(--right));grid-template-columns:1fr 1fr;grid-template-rows:auto minmax(0,1fr);
-    box-shadow:-4px 0 24px #142d241a,-1px 0 var(--line)}
+  #assistant.proof-open:not(.full-chat) {display:grid;grid-template-columns:var(--proof) minmax(0,1fr);
+    grid-template-rows:auto minmax(0,1fr)}
   #assistant.proof-open:not(.full-chat) #sources {grid-column:1;grid-row:1/-1}
   #assistant.proof-open:not(.full-chat) :is(.bar,#chat-panel) {grid-column:2}
 }
@@ -122,6 +121,9 @@ summary::-webkit-details-marker {display:none}
 @media(max-width:739px) {
   #assistant.proof-open .ask-block {display:none}
   #assistant.proof-open #chat-panel {flex:0 0 clamp(86px,30%,240px)}
+  #assistant.proof-open:has(#chosen-evidence button) #chat-panel {
+    flex-basis:clamp(86px,100% - 28rem,min(30%,240px))
+  }
   #assistant.proof-open:has(#selection-summary:not([hidden])) #chat-panel {
     flex-basis:clamp(86px,100% - 31rem,min(30%,240px))
   }

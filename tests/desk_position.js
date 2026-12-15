@@ -41,6 +41,8 @@ function inspect(anchor) {
     height:box.clientHeight,length:box.scrollHeight,top:box.scrollTop,line,inset,progress:Number(document.querySelector("#progress").value)};
 }
 
+exports.inspect=inspect;
+
 exports.check=async({load,click,size,js,tab,settle,until,press,send})=>{
   const body="document.querySelector('#reader-body')";
   const report=label=>js("("+inspect+")()").then(r=>{console.log(label,JSON.stringify(r));return r;});

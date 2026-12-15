@@ -18,6 +18,40 @@ const store = {
 """
 
 
+def _run(script):
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-"], input=DRIVER + script, cwd=ROOT,
+        capture_output=True, encoding="utf-8", timeout=10,
+        env={**{k: os.environ[k] for k in ("PATH", "SystemRoot") if k in os.environ},
+             "NODE_DISABLE_COMPILE_CACHE": "1"},
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_comparison_uses_its_own_budget():
+    _run("""
+    import {workspaceColumns} from './static/js/layout.js';
+    const original={...p};
+    const comparison={left:264,right:520};
+    for (let width=1024;width<=2400;width+=7) {
+      const plain=workspaceColumns(p,width);
+      const view=workspaceColumns(p,width,comparison);
+      assert(view.left===0 || view.left>=208);
+      assert(view.chat>=312 && view.proof>=312);
+      assert.equal(view.right,view.chat+view.proof);
+      assert(width-view.left-view.right>=400);
+      assert(view.proof<=view.maxRight);
+      assert.deepEqual(workspaceColumns(p,width),plain);
+    }
+    assert(workspaceColumns(p,1680).maxLeft>600);
+    assert(workspaceColumns(p,1680).maxRight>800);
+    assert.deepEqual(p,original);
+    Object.assign(p,{left:487,right:711});
+    savePrefs(store,p);
+    assert.deepEqual(readPrefs(store),p);
+    """)
+
+
 @pytest.mark.parametrize("script", [
     """
     for (const value of ['null','{','true','[]','{"size":"24","theme":"url(x)","left":-11}']) {
@@ -90,10 +124,4 @@ const store = {
     ],
 ], ids=["invalid", "persistence", "limits", "focus", "left", "right"])
 def test_reading_desk(script):
-    proc = subprocess.run(
-        ["node", "--input-type=module", "-"], input=DRIVER + script, cwd=ROOT,
-        capture_output=True, encoding="utf-8", timeout=10,
-        env={**{k: os.environ[k] for k in ("PATH", "SystemRoot") if k in os.environ},
-             "NODE_DISABLE_COMPILE_CACHE": "1"},
-    )
-    assert proc.returncode == 0, proc.stderr
+    _run(script)

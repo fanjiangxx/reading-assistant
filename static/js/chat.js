@@ -202,7 +202,6 @@ export function bindFollowups() {
   function showSelections(draft,review=false) {
     const count=draft?.selections.length || 0;
     const compact=narrow.matches && count>1 && draft.expanded;
-    const entering=compact && summary.hidden;
     const moveFocus=compact && !review && chosen.contains(document.activeElement);
     summary.hidden=!compact;
     summary.textContent=compact ? "已选 "+count+" 段" : "";
@@ -213,14 +212,6 @@ export function bindFollowups() {
     else if (warning) hint.textContent=warning;
     else if (compact) hint.textContent=review ? "" : "仅用选段与原回答";
     else hint.textContent=count ? "仅用所选 "+count+" 段与原回答" : "选取高亮文字，或直接追问原回答";
-    if (entering) revealCurrentSource();
-  }
-  function revealCurrentSource() {
-    if (summary.hidden) return;
-    const item=sourcesList.querySelector(".hit.active");
-    if (!item) return;
-    const row=item.getBoundingClientRect(), list=sourcesList.getBoundingClientRect();
-    if (row.top<list.top || row.bottom>list.bottom) sourcesList.scrollTop+=row.top-list.top;
   }
   function updateSummary(review) {
     const proof=active();
@@ -271,10 +262,9 @@ export function bindFollowups() {
     whole.disabled=!proof.current?.located;
     excerpt.disabled=whole.disabled || !selected;
   }
-  function resetSelection(event) {
+  function resetSelection() {
     selected="";
     paint();
-    if (event.type==="proof-located" && active()?.current) revealCurrentSource();
   }
   for (const event of ["proof-change","proof-clear","proof-located"]) document.addEventListener(event,resetSelection);
   document.addEventListener("selectionchange",()=>{
