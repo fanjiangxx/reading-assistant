@@ -18,6 +18,7 @@ for (const [id,names] of [
   ["./reader.js", ["isEpubDoc","paintBookWindow","paintMidPane"]],
   ["./scope.js", ["shortBookName"]]
 ]) modules.set(id, new vm.SyntheticModule(names, function(){}, {context}));
+modules.set("./relations.js",load("relations"));
 const evidence = load("evidence");
 await evidence.link(id => modules.get(id));
 await evidence.evaluate();

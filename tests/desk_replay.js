@@ -35,4 +35,26 @@ exports.check=async ({size,navigate,until,js,click,press,text})=>{
     }
     console.log("Replay turn",i+1,"verified citations",turn.citations.length);
   }
+  const result=await js("("+verifyBundle.toString()+")()");
+  const {entry,math}=require("../static/answer/manifest.json");
+  assert.match(result.csp,/default-src 'self'/);
+  assert.equal(result.sniff,"nosniff");
+  assert.equal(result.cache,"no-store");
+  assert(result.fraction);
+  for (const asset of [entry,math,"evidence-model.js"]) assert(result.assets.includes("/static/answer/"+asset));
+  console.log("Replay same-origin entry, proof model and MathML under CSP verified");
 };
+
+async function verifyBundle() {
+  const prefix="/static/answer/";
+  const response=await fetch(prefix+"manifest.json");
+  const {entry}=await response.json();
+  const api=await import(prefix+entry);
+  const view=await api.projectAnswer({status:"history",raw:"$$\n\\frac{1}{4}\n$$",hits:[]});
+  const {fragment,ready}=api.paintAnswer(document,view);
+  await ready;
+  const header=name=>response.headers.get(name);
+  return {csp:header("content-security-policy"),sniff:header("x-content-type-options"),cache:header("cache-control"),
+    fraction:!!fragment.querySelector("math mfrac"),
+    assets:performance.getEntriesByType("resource").map(r=>new URL(r.name).pathname)};
+}

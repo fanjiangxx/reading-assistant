@@ -178,9 +178,22 @@ def test_parallel_configs_cannot_overlap(monkeypatch, config):
     assert observed["first"] == ("fixed", "321", "11")
     assert observed["second"] == ("recursive", "654", "11")
     assert tuple(os.getenv(k) for k in KEYS) == config
-@pytest.mark.parametrize("fail_at", [1, 3, 4])
+@pytest.mark.parametrize("fail_at", [1, 3, "exit"])
 def test_cli_restores_environment_even_when_rebuild_fails(monkeypatch, config, fail_at):
+    from contextlib import contextmanager
+
     seen = []
+    original = chunk._isolated_environment
+
+    @contextmanager
+    def interrupted_exit():
+        with original():
+            yield
+        if fail_at == "exit" and len(seen) == 3:
+            assert tuple(os.getenv(k) for k in KEYS) == config
+            raise RuntimeError("simulated")
+
+    monkeypatch.setattr(chunk, "_isolated_environment", interrupted_exit)
     def rebuild():
         seen.append(tuple(os.getenv(k) for k in KEYS))
         if len(seen) == fail_at:
@@ -194,8 +207,7 @@ def test_cli_restores_environment_even_when_rebuild_fails(monkeypatch, config, f
     with pytest.raises(RuntimeError, match="simulated"):
         chunk.main()
     assert tuple(os.getenv(k) for k in KEYS) == config
-    if fail_at == 4:
-        assert seen[-1] == config
+    assert len(seen) == (3 if fail_at == "exit" else fail_at)
 def test_completed_no_hit_signal_cannot_hide_a_late_error(monkeypatch):
     def interrupted():
         yield False, "", ""

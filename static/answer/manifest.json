@@ -1,0 +1,27 @@
+{
+  "entry": "answer-NM6U7OPI.js",
+  "math": "part-MBUL5SJA.js",
+  "lock": "225683ca1ecb1cd4d387cecbfc91bbb9f6572caef395d0532432e8554903181f",
+  "files": {
+    "answer-NM6U7OPI.js": {
+      "sha256": "1acc3aeab271c2130aa7eb71c94f60b584818eb470e5ed5bc869bb5b8f8c7843",
+      "bytes": 164967
+    },
+    "part-MBUL5SJA.js": {
+      "sha256": "049408c617dccce6a7546afd21a31df29e6219b9cce385240f68676d280588c3",
+      "bytes": 262088
+    },
+    "part-AYHZPDM5.js": {
+      "sha256": "9dbaaa1b267ebd74b96fc498735a78d76804f1e96e532871291c937cf83694e7",
+      "bytes": 638
+    },
+    "evidence-model.js": {
+      "sha256": "1944459429a02c9c0d473fc6721c5e9822549d7f4e7255be4ff9aba557f98dad",
+      "bytes": 11983
+    },
+    "NOTICES.txt": {
+      "sha256": "f8675690f6bddd44a3cbb814eca37b97323539bf6f0feece228996a54a023072",
+      "bytes": 70997
+    }
+  }
+}

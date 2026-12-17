@@ -7,7 +7,7 @@
 #chat-panel {container-type:size;flex:1;display:flex;flex-direction:column;min-height:0}
 .thread-wrap {position:relative;min-height:40px;flex:1}
 #thread {height:100%;overflow:auto;overscroll-behavior:contain;padding:20px;overflow-wrap:anywhere}
-.jump-bottom {position:absolute;bottom:8px;left:50%;transform:translateX(-50%);display:none;background:var(--card);border:1px solid var(--line);border-radius:32px;padding:6px 12px;color:var(--mark);box-shadow:var(--soft-shadow);font-size:12px}
+.jump-bottom {display:none;flex:none;background:var(--mark-soft);border-radius:32px;padding:3px 7px;color:var(--mark)}
 .jump-bottom.show {display:flex}
 .invitation {width:min(100%,310px);margin:clamp(0px,9vh,112px) auto 0;text-align:center}
 .landscape {width:min(75%,200px);color:var(--mark);fill:currentColor}

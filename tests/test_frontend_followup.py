@@ -68,7 +68,7 @@ function add(i) {
 }
 add(0);
 get("challenge").onclick();
-const question=get("evidence-question"), chosen=get("chosen-evidence");
+const question=get("problem"), chosen=get("chosen-evidence");
 question.value="保留编辑中的质疑";
 question.oninput();
 assert.equal(chosen.hidden,false);

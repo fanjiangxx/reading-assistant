@@ -7,13 +7,12 @@ const passages=["西岸下午加开。","东岸九点启航。"];
 const calls=[];
 function answer(turn,order) {
   const hits=order.map((i,n)=>({id:"dock_"+n,doc_id:books[i],page:9,text:passages[i]}));
-  const sources=hits.map((h,n)=>({...h,chunk_id:h.id,id:"section"+n,title:h.doc_id.slice(0,-4),
-    retrieved:true,provided:true,cited:true}));
+  const packet=require("./desk_record");
+  const sources=hits.map(h=>packet.source(h));
   const content="两处码头的发船安排各有不同。"+hits.map(hit=>"["+hit.id+" p.9]").join(" ");
-  const refs=sources.map(s=>({source_id:s.id,quote:s.text,support:null}));
-  const claims=[{text:content,start:0,end:content.length,refs}];
-  return {role:"assistant",hits,content,meta:{evidence_v1:{version:1,turn_id:turn,sources,claims}}};
+  return {role:"assistant",hits,content,meta:{evidence_v1:packet.record(turn,content,sources,[[content]])}};
 }
+let legacy=false;
 const messages=[
   {role:"user",content:"东岸先写吗？"},answer("first",[1,0]),
   {role:"user",content:"西岸先写呢？"},answer("last",[0,1])
@@ -31,7 +30,7 @@ exports.fixture=(url,req,res)=>{
   calls.push(route);
   if (route==="/library") return json({books:books.map(name=>({name,suffix:".pdf",size:6500}))});
   if (route==="/sessions") return json({sessions:[{session_id:"dock",messages:4,title:"停靠时间"}]});
-  if (route==="/sessions/messages") return json({messages,ok:true});
+  if (route==="/sessions/messages") return json({messages:legacy ? messages.map(({meta,...m})=>m) : messages,ok:true});
   if (route==="/book/text") {
     const text=context+passages[index]+"\n\n"+context;
     return json({ok:true,text,char_count:text.length});
@@ -143,9 +142,10 @@ exports.check=async({js,load,click,size,drag,press,until,settle,send,shot,text,a
     await load("layout_return",1440,900);
     await until("document.querySelectorAll('.cite').length===4 && document.querySelector('#reader-body').textContent.length>2000");
   };
-  for (const mode of ["default","resized"]) {
+  for (const mode of ["default","resized","compact","compact-resized"]) {
+    legacy=mode==="default" || mode==="resized";
     await reload();
-    if (mode==="resized") {
+    if (mode.endsWith("resized")) {
       await drag("left",43);
       await drag("right",-83);
     }
@@ -166,7 +166,9 @@ exports.check=async({js,load,click,size,drag,press,until,settle,send,shot,text,a
     const narrow=await source(mode+" narrow",1,1);
     await plain(4);
     const narrowAfter=await source(mode+" narrow text",1,1);
-    check(narrow.sourceTop>0 && narrowAfter.sourceTop===narrow.sourceTop &&
+    if (legacy) check(narrow.sourceTop>0,mode+" legacy list scrolled");
+    else check(await js("document.querySelector('#sources-list.compact .hit.active button').textContent==='2'"),mode+" active compact number");
+    check(narrowAfter.sourceTop===narrow.sourceTop &&
       narrowAfter.top===narrow.top,mode+" list scroll");
     await shot(mode+"-source");
     await size(1440,900);
@@ -174,7 +176,7 @@ exports.check=async({js,load,click,size,drag,press,until,settle,send,shot,text,a
     if (mode==="default") await click("#type-settings");
     else await key("#type-settings");
     await aa(mode+" open");
-    if (mode==="resized") {
+    if (mode.endsWith("resized")) {
       await size(1440,550);
       await js("document.querySelector('.pref-body').scrollTop=90");
       assert(await js("document.querySelector('.pref-body').scrollTop>0"));
@@ -185,9 +187,9 @@ exports.check=async({js,load,click,size,drag,press,until,settle,send,shot,text,a
       await aa(mode);
       if (w===801 || w===320) await shot(mode+"-aa"+w);
     }
-    if (mode==="default") await restored(mode);
+    if (!mode.endsWith("resized")) await restored(mode);
     await size(1440,900);
-    if (mode==="resized") {
+    if (mode.endsWith("resized")) {
       await aa("wide again");
       await send("Emulation.setPageScaleFactor",{pageScaleFactor:1.3});
       await aa("zoom");

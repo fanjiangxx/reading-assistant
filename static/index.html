@@ -76,7 +76,6 @@
         <section id="chat-panel" aria-label="问答">
           <div class="thread-wrap">
             <div id="thread" aria-live="polite"><p class="empty loading">正在打开会话…</p></div>
-            <button id="jump-bottom" class="jump-bottom" type="button"><i data-icon="down"></i>最新消息</button>
           </div>
           <div class="ask-block">
             <div class="question-context">
@@ -86,13 +85,16 @@
               </div>
               <div class="scope-row">
                 <span class="scope-label">当前</span><span id="scope-name">当前书籍</span>
+                <button id="jump-bottom" class="jump-bottom" type="button" aria-label="最新消息" title="最新消息"><i data-icon="down"></i></button>
                 <button id="add-book" title="输入 # 也可以加书"><i data-icon="plus"></i>添加资料</button>
               </div>
               <div class="scope-chips" id="scope-chips" hidden></div>
             </div>
             <form id="ask-form">
               <div id="question-edge" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="上下拖动或按方向键调整问题框高度" aria-controls="problem"></div>
+              <div id="follow-label" hidden><span></span><button type="button" id="cancel-follow">取消追问</button></div>
               <textarea id="problem" name="problem" rows="3" aria-label="问题" placeholder="向这本书提问，输入 # 添加其他书…" autocomplete="off"></textarea>
+              <button class="btn" id="send-followup" type="submit" hidden>发送</button>
               <div class="mode-row">
                 <button id="deep-ask" type="submit" title="只对本题多次检索，也可写「考考我」或「让我讲一遍」">深入查证 <small>多次检索</small></button>
                 <button type="button" id="question-size" aria-controls="problem" aria-expanded="false">展开</button>
@@ -125,10 +127,7 @@
             </div>
             <div id="chosen-evidence"></div>
             <div id="proof-hint" role="status"></div>
-            <form id="followup-form" hidden>
-              <textarea id="evidence-question" aria-label="追问原回答" rows="2" placeholder="补充问题…" required></textarea>
-              <button class="btn" id="send-followup">发送</button>
-            </form>
+            <div id="followup-form" hidden></div>
           </section>
         </section>
       </aside>

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pymupdf
 
-from pdf_input import PdfVersion
+from pdf_input import PdfVersion, private_target
 
 logger = logging.getLogger(__name__)
 
@@ -144,14 +144,23 @@ def snapshot_text(
         if version is None:
             return _run_tesseract(page.get_pixmap(dpi=dpi).tobytes("png"))
         source = dict(version.source, dpi=dpi)
-        path = snapshot_cache_file(version.path)
-        pages = _snapshot_pages(path, source)
+        target = private_target.get()
+        if target:
+            target.check(version)
+            pages = json.loads(target.artifacts["ocr"])["pages"] if "ocr" in target.artifacts else {}
+        else:
+            path = snapshot_cache_file(version.path)
+            pages = _snapshot_pages(path, source)
         key = str(number)
         if key in pages:
             return pages[key]
         text = _run_tesseract(page.get_pixmap(dpi=dpi).tobytes("png"))
         if text:
             pages[key] = text
+            if target:
+                target.check(version)
+                target.artifacts["ocr"] = json.dumps(dict(source=source, pages=pages)).encode()
+                return text
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_suffix(f".{os.getpid()}.tmp")

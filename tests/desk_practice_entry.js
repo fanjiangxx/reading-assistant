@@ -8,11 +8,13 @@ const hits = [
   {id:"a_02",doc_id:"流域观察.pdf",page:8,text:"水位回升。水位回升。"}
 ];
 function liveAnswer(token) {
-  const text=token+" [a_01 p.7] [b_01 p.7] [a_02 p.8]";
-  const sources=hits.map((h,i)=>({...h,chunk_id:h.id,id:"m"+i,provided:i!==2,cited:true}));
-  const record={version:1,turn_id:"mixed",sources,claims:[{text,start:0,end:text.length,
-    refs:sources.map(s=>({source_id:s.id}))}]};
-  return "event: sources\ndata: "+JSON.stringify(hits)+"\n\nevent: token\ndata: "+text+
+  const packet=require("./desk_record");
+  const chunks=hits.map((h,i)=>({...h,id:"m"+i}));
+  require("./desk_explore").extraChunks=chunks;
+  const text=token+" [m0 p.7] [m1 p.7] [m2 p.8]";
+  const sources=chunks.map((h,i)=>packet.source(h,{provided:i!==2}));
+  const record=packet.record("mixed",text,sources,[[text]]);
+  return "event: sources\ndata: "+JSON.stringify(chunks)+"\n\nevent: token\ndata: "+text+
     "\n\nevent: evidence\ndata: "+JSON.stringify(record)+"\n\n";
 }
 exports.respond=(req,res,path,json)=>{
@@ -84,7 +86,10 @@ exports.check=async({origin,send,navigate,js,until,click,requests,shown,load,don
   assert.equal(asks.length,7);
   assert.equal(requests.length,count+1);
   console.log("Trusted answer shortcut, keyboard, 503 isolation, deliberate tutor and ordinary follow-ups passed");
-  await click(".assistant-turn:last-child .cite:last-of-type");
+  await until("document.querySelectorAll('.assistant-turn:last-child .cite').length===2");
+  assert(!await js("document.querySelector('.assistant-turn:last-child .cite[data-cite-id=m2]')"));
+  await click(".assistant-turn:last-child .explore-turn");
+  await click("#sources-list .hit:last-child button");
   await until("document.querySelector('#evidence-hit')?.textContent.includes('水位回升')");
   assert(await js("document.querySelector('[data-practice=start]').hidden"));
   await click("#close-proof");

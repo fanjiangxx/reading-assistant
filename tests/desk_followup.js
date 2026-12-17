@@ -23,7 +23,7 @@ function measure() {
   const clear = [0,1,2].every(i => body.contains(
     document.elementFromPoint(rect.left + rect.width / 2, top + (i + 0.5) * line)));
   const mark = body.querySelector("#evidence-hit mark")?.getBoundingClientRect();
-  const controls = ["selection-summary","ask-proof","challenge","add-paragraph","evidence-question","send-followup"];
+  const controls = ["selection-summary","ask-proof","challenge","add-paragraph","problem","send-followup"];
   const blocked = controls.filter(id => {
     const el = get(id);
     if (!el || el.disabled) return true;
@@ -33,7 +33,7 @@ function measure() {
   });
   const overflow = ["assistant","thread","sources","evidence-actions","followup-form","evidence-body"]
     .filter(id => get(id).scrollWidth > get(id).clientWidth + 1);
-  const input=get("evidence-question");
+  const input=get("problem");
   const list=get("sources-list").getBoundingClientRect();
   const book=get("sources-list").querySelector(".hit.active button")?.getBoundingClientRect();
   return {width:innerWidth,lines,textRows:rows.size,clear,blocked,overflow,draftFits:input.scrollHeight<=input.clientHeight,
@@ -43,8 +43,8 @@ function measure() {
 
 exports.check = async (ctx,{open,cite,next,turn,hits,posted,located}) => {
   const {js,load,tab,click,until,shot,settle,size,text,send} = ctx;
-  const summary="#selection-summary", input="#evidence-question";
-  const value = () => js("document.querySelector('#evidence-question').value");
+  const summary="#selection-summary", input="#problem";
+  const value = () => js("document.querySelector('#problem').value");
   const review = async (stage,checkMark=true) => {
     await settle();
     const m = await js("("+measure.toString()+")()");
@@ -87,7 +87,7 @@ exports.check = async (ctx,{open,cite,next,turn,hits,posted,located}) => {
     opened.push(await review("review prefill"));
     await shot("prefill"+width);
     await click(summary);
-    await js("document.querySelector('#evidence-question').select()");
+    await js("document.querySelector('#problem').select()");
     draft="这两段能否支持全年结论？"+width;
     await text(draft);
     await size(width===320?390:320,width===320?844:700);

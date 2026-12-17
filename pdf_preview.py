@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pymupdf
 
+from pdf_input import private_target
+
 logger = logging.getLogger(__name__)
 
 _ROOT = Path(__file__).resolve().parent
@@ -42,6 +44,34 @@ def _soffice() -> str | None:
     return shutil.which("soffice") or shutil.which("libreoffice")
 
 
+def _convert(exe, tmp_path: Path, source: Path):
+    profile = tmp_path / "profile"
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    cmd = [
+        exe,
+        f"-env:UserInstallation={profile.as_uri()}",
+        "--headless",
+        "--norestore",
+        "--convert-to",
+        "pdf",
+        "--outdir",
+        str(outdir),
+        str(source),
+    ]
+    env = os.environ.copy()
+    env["HOME"] = str(tmp_path)
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=_CONVERT_TIMEOUT,
+        env=env,
+        check=False,
+    )
+    return outdir, proc
+
+
 def ensure_preview(src: str | Path, doc_id: str | None = None) -> Path | None:
     """把 .docx/.pptx 转成 PDF 并缓存到 data/previews/。
 
@@ -51,8 +81,11 @@ def ensure_preview(src: str | Path, doc_id: str | None = None) -> Path | None:
     if not source.is_file():
         return None
     name = doc_id or source.name
-    out = _PREVIEW_DIR / f"{_safe_component(name)}.pdf"
-    if out.is_file() and out.stat().st_mtime >= source.stat().st_mtime:
+    target = private_target.get()
+    if target and source != target.path:
+        raise ValueError("预览版本不匹配")
+    out = source.with_suffix(".pdf") if target else _PREVIEW_DIR / f"{_safe_component(name)}.pdf"
+    if not target and out.is_file() and out.stat().st_mtime >= source.stat().st_mtime:
         return out
 
     exe = _soffice()
@@ -60,39 +93,19 @@ def ensure_preview(src: str | Path, doc_id: str | None = None) -> Path | None:
         logger.info("未安装 LibreOffice，Office 文档走 XML 解析：%s", source.name)
         return None
 
-    _PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    if not target:
+        _PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
     try:
         with tempfile.TemporaryDirectory(prefix="finrag-lo-") as tmp:
             tmp_path = Path(tmp)
-            profile = tmp_path / "profile"
-            outdir = tmp_path / "out"
-            outdir.mkdir()
-            cmd = [
-                exe,
-                f"-env:UserInstallation={profile.as_uri()}",
-                "--headless",
-                "--norestore",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                str(outdir),
-                str(source),
-            ]
-            env = os.environ.copy()
-            env["HOME"] = str(tmp_path)
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=_CONVERT_TIMEOUT,
-                env=env,
-                check=False,
-            )
+            outdir, proc = _convert(exe, tmp_path, source)
             produced = outdir / f"{source.stem}.pdf"
             if not produced.is_file():
                 pdfs = sorted(outdir.glob("*.pdf"))
                 produced = pdfs[0] if pdfs else None
             if produced is None or not produced.is_file():
+                if target:
+                    raise ValueError("文档预览未生成")
                 logger.warning(
                     "Office 转 PDF 失败 %s: rc=%s stderr=%s stdout=%s",
                     source.name,
@@ -101,6 +114,14 @@ def ensure_preview(src: str | Path, doc_id: str | None = None) -> Path | None:
                     (proc.stdout or "")[-400:],
                 )
                 return None
+            if target:
+                data = produced.read_bytes()
+                with out.open("xb") as fp:
+                    fp.write(data)
+                    fp.flush()
+                    os.fsync(fp.fileno())
+                target.artifacts["preview"] = data
+                return out
             try:
                 produced.replace(out)
             except OSError:
@@ -114,9 +135,13 @@ def ensure_preview(src: str | Path, doc_id: str | None = None) -> Path | None:
             )
             return out
     except subprocess.TimeoutExpired:
+        if target:
+            raise
         logger.warning("Office 转 PDF 超时（%ss）：%s", _CONVERT_TIMEOUT, source.name)
         return None
     except Exception:  # noqa: BLE001
+        if target:
+            raise
         logger.exception("Office 转 PDF 异常：%s", source.name)
         return None
 

@@ -28,7 +28,7 @@ const server=http.createServer(async(req,res)=>{
     res.end(JSON.stringify(body));
   };
   if(entry.respond(req,res,path,json))return;
-  if(path==="/" || /^\/static\/(?:js\/|css\/)?[\w.-]+\.(css|js)$/.test(path)) {
+  if(path==="/" || require("./desk_assets").has(path) || /^\/static\/(?:js\/|css\/)?[\w.-]+\.(css|js)$/.test(path)) {
     const file=path==="/"?"static/index.html":path.slice(1);
     if(!fs.existsSync(file)) return json({},404);
     res.writeHead(200,{"Content-Type":({"html":"text/html",css:"text/css",js:"text/javascript"})[file.split(".").pop()]});

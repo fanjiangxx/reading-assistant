@@ -4,11 +4,10 @@ const {inspect}=require("./desk_position");
 const books=["北岸春日观察记录与沿线小站特别调查（上册）：河流交通、道路和村落空间的变迁","南岸年鉴与航道观察"].map(n=>n+".pdf");
 const quotes=["三月渡口开通。","三月南岸仍在修桥。"];
 const hits=books.map((doc_id,i)=>({id:"sample_"+i,doc_id,page:7,text:quotes[i]}));
-const sources=hits.map((h,i)=>({...h,id:"part"+i,chunk_id:h.id,title:h.doc_id.slice(0,-4),provided:true,cited:true,retrieved:true}));
+const packet=require("./desk_record");
+const sources=hits.map(h=>packet.source(h));
 const content="两岸的记录分属不同地点。[sample_0 p.7] [sample_1 p.7]";
-const refs=sources.map(s=>({source_id:s.id,quote:s.text,support:null}));
-const claim={text:content,start:0,end:content.length,refs};
-const evidence={version:1,turn_id:"river",sources,claims:[claim]};
+const evidence=packet.record("river",content,sources,[[content]]);
 const messages=[{role:"user",content:"三月能过河吗？"},{role:"assistant",content,hits,meta:{evidence_v1:evidence}}];
 const context="早晨出发的人顺着河岸往前走，拐过小石桥，路两边的花开了。\n\n".repeat(60);
 const visits=[];
@@ -20,6 +19,11 @@ exports.fixture=(url,req,res)=>{
     res.end(JSON.stringify(body));
     return true;
   };
+  if(require("./desk_assets").has(route)){
+    res.writeHead(200,{"Content-Type":"text/javascript"});
+    res.end(require("node:fs").readFileSync(route.slice(1)));
+    return true;
+  }
   if(route==="/library")return json({books:books.map(name=>({name,suffix:".pdf",size:7120}))});
   if(route==="/sessions")return json({sessions:[{session_id:"river",messages:2,title:"过河"}]});
   if(route==="/sessions/messages")return json({messages,ok:true});

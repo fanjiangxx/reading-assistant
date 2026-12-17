@@ -85,19 +85,6 @@
 #followup-form {margin-top:5px}
 #followup-form textarea {flex:1;font-size:13px;line-height:1.5;max-height:130px;resize:vertical}
 #followup-form button {font-size:13px;padding:9px 11px}
-#relations {min-height:82px;max-height:44%;overflow:auto;padding:8px 14px 14px;flex:none;font-size:12px}
-.relation-head {justify-content:space-between;font-weight:600;margin-bottom:8px}
-.relation-head button {margin:0}
-.relation-map {position:relative;display:grid;grid-template-columns:46% 40%;gap:14%}
-.relation-map svg {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.relation-map path {stroke:var(--muted);stroke-width:1.2;fill:none;opacity:.55}
-.relation-map path.related {stroke:var(--mark);stroke-width:2;opacity:1}
-.relation-map>div {display:flex;flex-direction:column;justify-content:space-around;gap:10px}
-.relation-map button,.relation-list button {padding:7px;border:1px solid var(--line);background:var(--sidebar);font-size:12px;text-align:left;overflow-wrap:anywhere;line-height:1.6}
-.relation-map .source-node {background:var(--card);color:var(--mark)}
-#relations [aria-pressed=true] {background:var(--mark-soft);border-color:var(--mark);color:var(--deep)}
-.relation-list p {margin:8px 0}
-.relation-list button {margin:0 3px 3px 0}
 .turn-tools {margin-top:8px;flex-wrap:wrap}
 .turn-tools button {background:var(--sidebar);padding-inline:10px}
 #cite-preview {position:fixed;z-index:18;width:min(320px,calc(100vw - 20px));max-height:30vh;overflow:auto;overscroll-behavior:contain;
@@ -112,7 +99,6 @@
   .evidence-toolbar {padding:4px 12px}
   #evidence-body {padding:8px 14px}
   #evidence-actions {padding:5px 12px;max-height:46%}
-  #relations {max-height:32%}
   #relation-status:not(:empty) {padding:1px 12px}
   #followup-form textarea {font-size:16px}
   #sources:has(#selection-summary:not([hidden])) {

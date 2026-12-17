@@ -68,10 +68,11 @@ exports.check=async({js,send,settle,until,load,size,click,shot,asks})=>{
   const other=".companion[data-kind=book] article";
   const noteTab=".view-tab[data-kind=note]";
   const source=".book-node:first-child";
+  let ready=".cite";
   const start=async()=>{
     await js("window.beforeNavigation=true");
     await load("restore",1440,900);
-    await until("!window.beforeNavigation && !"+q("#problem")+".disabled && !!"+q(".cite"));
+    await until("!window.beforeNavigation && !"+q("#problem")+".disabled && !!"+q(ready));
     await tick();
   };
   const open=async(selector,side)=>{
@@ -101,7 +102,7 @@ exports.check=async({js,send,settle,until,load,size,click,shot,asks})=>{
     assert(await active(0));
     const select=async i=>{
       await click(".session-item:nth-child("+(i+1)+") .session-main");
-      await has(".cite");
+      await has(ready);
       assert(await active(i));
     };
     await select(1);
@@ -141,7 +142,10 @@ exports.check=async({js,send,settle,until,load,size,click,shot,asks})=>{
     const noCrypto=await send("Page.addScriptToEvaluateOnNewDocument",{
       source:"Object.defineProperty(window.crypto,'subtle',{value:undefined})"
     });
+    ready="[data-answer-status=unverified]";
     await start();assert(await active(0));await select(2);await privateFree();
+    assert(await js("!document.querySelector('.cite,.explore-turn') && document.querySelectorAll('.hit').length===2"));
+    ready=".cite";
     await send("Page.removeScriptToEvaluateOnNewDocument",noCrypto);
     await start();assert(await active(1),"temporary fallback cannot overwrite account choice");
     const foreign=requests.length;
