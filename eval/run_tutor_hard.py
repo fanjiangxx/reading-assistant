@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -40,7 +41,10 @@ with startup_environment(__name__, override=False):
     from langchain_openai import ChatOpenAI
 
     from eval import tutor_evidence
+    from eval.answer_checks import location_status, support_status
+    from eval.answer_checks import numeric_match as _numeric_match
     from eval.scoring import location_pair
+    from eval.selection import select_cases
     from eval.tutor_calls import run_case
     from tutor_agent import run_tutor
 
@@ -63,33 +67,6 @@ _REFUSE_MARKERS = (
 )
 _CITE_RE = re.compile(r"\[([^\]]+?)\s+p\.(\d+)\]")
 _JSON_RE = re.compile(r"\{.*\}", re.S)
-_NUM_RE = re.compile(r"-?\d+(?:,\d{3})*(?:\.\d+)?")
-
-
-def _numbers(text: str) -> list[float]:
-    """抽答案里的数字；先去掉引用标签，避免把页码/年份当答案。"""
-    s = _CITE_RE.sub(" ", text or "")
-    s = re.sub(r"\[[^\]]*\]", " ", s)
-    out: list[float] = []
-    for m in _NUM_RE.findall(s):
-        try:
-            out.append(float(m.replace(",", "")))
-        except ValueError:
-            continue
-    return out
-
-
-def _numeric_match(gold: str, answer: str, rel: float = 0.01) -> bool | None:
-    """数值题确定性判分：金标数字在答案里按相对误差命中；无金标数字返回 None。"""
-    gs = _numbers(gold)
-    if not gs:
-        return None
-    ans = _numbers(answer)
-    for g in gs:
-        for a in ans:
-            if abs(a - g) <= max(abs(g) * rel, 0.01):
-                return True
-    return False
 
 
 def _norm(text: str) -> str:
@@ -197,7 +174,7 @@ def _judge(
             return {"error": f"judge 非 JSON：{text[:200]}"}
         data = json.loads(match.group(0))
         for key in ("correct", "faithful", "complete"):
-            data[key] = int(bool(data.get(key)))
+            data[key] = int(data.get(key) in (1, True))
         if data.get("verdict") not in ("pass", "review", "fail"):
             data["verdict"] = (
                 "pass"
@@ -222,6 +199,10 @@ def _fused(
     if not gate_ok:
         return "fail"
     if numeric_ok is True:
+        if judge and "error" not in judge and (
+            not judge.get("correct") or not judge.get("faithful") or judge.get("verdict") == "fail"
+        ):
+            return "review"
         return "pass"
     if numeric_ok is False:
         # 数字不在答案里，但 judge 认为语义答对：不硬判死，交人看
@@ -231,7 +212,7 @@ def _fused(
     s = sim if sim is not None else 0.0
     if judge and "error" not in judge:
         if judge.get("correct") and judge.get("faithful"):
-            return "pass"
+            return "review" if judge.get("verdict") == "fail" else "pass"
         if judge.get("correct") and not judge.get("faithful"):
             return "review"
         # judge 说不对，但两个独立软信号都很强：不直接判死，交给人看
@@ -246,8 +227,18 @@ def _fused(
     return "fail"
 
 
+def _embeddings():
+    model_name = (os.getenv("FINRAG_EMBEDDING_MODEL") or "BAAI/bge-small-zh-v1.5").strip()
+    try:
+        return HuggingFaceEmbeddings(model_name=model_name, model_kwargs={"local_files_only": True})
+    except Exception as exc:
+        print(f"EMBED INIT WARN（继续无 sim）：{type(exc).__name__}")
+        return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="FinRAG Tutor 难题集评测")
+    parser.add_argument("--batch", default="", help="同批对照标识，留空不参与跨配置对照")
     parser.add_argument("--ids", default="", help="逗号分隔题号")
     parser.add_argument("--limit", type=int, default=0, help="最多跑几题")
     parser.add_argument("--no-judge", action="store_true", help="不调 LLM judge")
@@ -280,15 +271,12 @@ def main() -> None:
         os.environ["FINRAG_TUTOR_SEARCH_K"] = str(args.k)
 
     qpath = Path(__file__).with_name(args.questions)
-    items = json.loads(qpath.read_text(encoding="utf-8"))
-    want_ids = {x.strip() for x in args.ids.split(",") if x.strip()}
-    if want_ids:
-        items = [x for x in items if x.get("id") in want_ids]
-    if args.limit and args.limit > 0:
-        items = items[: args.limit]
+    raw = qpath.read_text(encoding="utf-8")
+    items = json.loads(raw)
+    items = select_cases(items, args.ids, args.limit)
     if not items:
-        print("没有匹配的题。")
-        return
+        print("未评测：题目为空、编号重复或选择不完整。")
+        raise SystemExit(1)
 
     if not args.no_embed and items and all(
         x.get("type") == "numeric" for x in items
@@ -297,19 +285,7 @@ def main() -> None:
         print("全部是数值题：跳过 embedding，用确定性数字判分。")
 
     embeddings = None
-    if not args.no_embed:
-        model_name = (
-            os.getenv("FINRAG_EMBEDDING_MODEL")
-            or "BAAI/bge-small-zh-v1.5"
-        ).strip()
-        try:
-            embeddings = HuggingFaceEmbeddings(
-                model_name=model_name,
-                model_kwargs={"local_files_only": True},
-            )
-        except Exception as exc:  # noqa: BLE001
-            # 模型没缓存/离线不可用不应该让整轮评测崩：降级为无 sim。
-            print(f"EMBED INIT WARN（继续无 sim）：{type(exc).__name__}: {exc}")
+    need_model = not args.no_embed
 
     runs_dir = Path(__file__).with_name("runs")
     runs_dir.mkdir(exist_ok=True)
@@ -344,22 +320,25 @@ def main() -> None:
             tool_ok = status == "ok" and all(t in (calls.tools or []) for t in required)
             pages = {str(h.get("page")) for h in hits}
             gold_pages = [str(p) for p in (item.get("gold_pages") or [])]
+            location = location_status(item, hits) if status == "ok" else "unmeasured"
+            evidence_ok = location in {"exempt", "matched"}
             if item.get("type") == "refuse":
-                evidence_ok = True
                 refusal_ok = _refused(answer)
                 claim = 0.0
                 # 拒答题：拒答是硬门槛。
                 gate_ok = tool_ok and refusal_ok
             else:
-                evidence_ok = tutor_evidence.evidence_ok(item, hits)
                 # 文本题里「书中没有……」可能只是限定语，不是整句拒答；
                 # 不拿词表当硬门槛，让 judge 判它是否真的拒答/答偏。
                 refusal_ok = not _refused(answer)
                 claim = _bigram_recall(item.get("gold_answer") or "", answer)
-                gate_ok = tool_ok and evidence_ok
+                gate_ok = tool_ok and evidence_ok and bool(answer.strip())
 
             sim = None
-            if embeddings is not None and status != "length":
+            if status == "ok" and need_model:
+                embeddings = _embeddings()
+                need_model = False
+            if status == "ok" and embeddings is not None:
                 try:
                     vecs = embeddings.embed_documents(
                         [item.get("gold_answer") or "", answer]
@@ -369,7 +348,7 @@ def main() -> None:
                     _safe_print(f"EMBED ERROR: {exc}")
 
             judge = None
-            if not args.no_judge and status != "length":
+            if not args.no_judge and status == "ok":
                 judge = _judge(
                     item["question"],
                     answer,
@@ -386,7 +365,7 @@ def main() -> None:
             numeric_ok = None
             if item.get("type") == "numeric":
                 numeric_ok = _numeric_match(
-                    item.get("gold_answer") or "", answer or ""
+                    item.get("gold_answer") or "", answer or "", unit=item.get("unit"), item=item
                 )
             verdict = _fused(
                 gate_ok=gate_ok,
@@ -395,6 +374,13 @@ def main() -> None:
                 judge=judge,
                 numeric_ok=numeric_ok,
             )
+            if gate_ok and item.get("type") != "refuse" and (
+                not (item.get("gold_answer") or "").strip()
+                or (item.get("type") == "numeric" and numeric_ok is None)
+            ):
+                verdict = "review"
+            if location == "unmeasured" and tool_ok and answer.strip():
+                verdict = "review"
             counts[verdict] += 1
             bucket = by_category.setdefault(
                 item["category"], {"pass": 0, "review": 0, "fail": 0}
@@ -437,6 +423,8 @@ def main() -> None:
                         "gate_ok": gate_ok,
                         "tool_ok": tool_ok,
                         "evidence_ok": evidence_ok,
+                        "location_status": location,
+                        "support_status": support_status(judge),
                         "refusal_ok": refusal_ok,
                         "claim_score": claim,
                         "numeric_ok": numeric_ok,
@@ -476,6 +464,11 @@ def main() -> None:
 
     summary = {
         "total": len(items),
+        "batch": args.batch.strip(),
+        "tag": args.tag,
+        "case_ids": [item["id"] for item in items],
+        "dataset_version": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+        "grading_version": f"tutor-3:judge={not args.no_judge}:embed={not args.no_embed}",
         "profile": profile,
         "verdicts": counts,
         "by_category": by_category,

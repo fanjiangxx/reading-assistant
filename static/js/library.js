@@ -5,6 +5,7 @@ import { loadBook, setPendingPassage, showReaderEmpty } from "./reader.js";
 import { enterBookSessions, refreshSessionTree, renderSessions, startNewSession } from "./sessions.js";
 import {
   clearEvidence,
+  askFromSelectionBtn,
   keepDraft,
   input,
   accountKey,
@@ -20,6 +21,7 @@ import {
   deletingBooks,
   state,
   toastStack,
+  bookTextCache,
   viewOriginalBtn
 } from "./state.js";
 
@@ -45,14 +47,60 @@ export function formatWhen(iso) {
   );
 }
 
+let replacement = null;
+
+export function publicationReady(name) {
+  bookTextCache.delete(name);
+  if (name !== state.selectedBook) {
+    if (state.evidenceDoc === name) resetComparison();
+    return;
+  }
+  const progress = document.querySelector("#progress");
+  const reading = state.bookFullText;
+  const position = reading ? progress?.valueAsNumber : replacement?.position;
+  replacement = {name, position};
+  return reloadCurrent(replacement);
+}
+
+function resetComparison() {
+  document.dispatchEvent(new Event("proof-reset"));
+  clearEvidence();
+}
+
+async function reloadCurrent(ticket) {
+  const {name, position} = ticket;
+  resetComparison();
+  closePageSheet();
+  const pending = loadBook(name);
+  const token = state.bookLoadToken;
+  await pending;
+  if (replacement !== ticket || token !== state.bookLoadToken || name !== state.selectedBook) return;
+  const progress = document.querySelector("#progress");
+  if (state.bookFullText && progress && !progress.disabled && !progress.valueAsNumber && position > 0) {
+    progress.value = String(position);
+    progress.dispatchEvent(new Event("input"));
+  }
+}
+
 export function setSelectedBook(name) {
+  if (name && needsRefresh.has(name)) {
+    return refreshLibrary(name,{background:true,reconcile:name,token:state.bookSwitchToken});
+  }
+  if (name && name === state.selectedBook && replacement?.name === name) {
+    document.dispatchEvent(new Event("show-current-book"));
+    return publicationReady(name);
+  }
   if (name && name === state.selectedBook && state.bookSwitching) return Promise.resolve();
   if (name && name === state.selectedBook && state.bookFullText) {
     document.dispatchEvent(new Event("show-current-book"));
     refreshSessionTree();
     return Promise.resolve();
   }
+  replacement = null;
+  document.dispatchEvent(new Event("reading-leave"));
   keepDraft();
+  state.liveSelection = "";
+  askFromSelectionBtn.disabled = true;
   clearEvidence();
   closePageSheet();
   input.value = "";
@@ -103,6 +151,7 @@ export function showToast(text, kind) {
     el.classList.remove("show");
     setTimeout(() => el.remove(), 260);
   }, life);
+  return el;
 }
 
 function setConfirmStatus(text, kind) {
@@ -115,6 +164,8 @@ function setConfirmStatus(text, kind) {
 function closeConfirm() {
   if (state.confirmBusy) return;
   state.pendingDeleteName = "";
+  if (opener && bookList.contains(opener)) opener.focus({preventScroll:true});
+  opener = null;
   if (confirmBackdrop) {
     confirmBackdrop.classList.remove("open");
     confirmBackdrop.setAttribute("aria-hidden", "true");
@@ -125,13 +176,13 @@ function closeConfirm() {
 }
 
 function openDeleteConfirm(name) {
-  state.pendingDeleteName = (name || "").trim();
+  state.pendingDeleteName = name;
   if (!state.pendingDeleteName || !confirmBackdrop) return;
   if (confirmMsg) {
     confirmMsg.textContent =
       "确定从书库删除《" +
       state.pendingDeleteName +
-      "》？文件与检索索引会一并移除，不可恢复。";
+      "》？此操作无法在这里撤销。";
   }
   setConfirmStatus("");
   state.confirmBusy = false;
@@ -142,48 +193,208 @@ function openDeleteConfirm(name) {
   confirmOk && confirmOk.focus();
 }
 
-async function runDeleteBook(docId) {
-  const name = docId;
-  // 1) 先给用户"已删除"的即时反馈：关确认框、列表先藏起来，不等后端
-  state.confirmBusy = false;
-  if (confirmOk) confirmOk.disabled = false;
-  if (confirmCancel) confirmCancel.disabled = false;
-  setConfirmStatus("");
-  closeConfirm();
-  deletingBooks.add(name);
-  if (state.selectedBook === name) {
-    try { localStorage.removeItem(accountKey(SELECTED_KEY)); } catch {}
-    state.selectedBook = "";
-    state.bookPageTotal = 0;
-    state.bookPageCurrent = 1;
-    if (viewOriginalBtn) viewOriginalBtn.disabled = true;
-    closePageSheet();
-  }
-  await refreshLibrary();
-  showToast("已删除《" + name + "》，正在后台清理索引…", "ok");
-  // 2) 真正的删除在后台跑：全程不挡页面，结果用右下角提示
-  try {
-    const res = await fetch(
-      "/library/delete?doc_id=" + encodeURIComponent(name),
-      { method: "POST" }
-    );
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) {
-      throw new Error(
-        (data && data.error) || "删除失败（HTTP " + res.status + "）"
-      );
-    }
-    showToast("《" + name + "》已删除", "ok");
-  } catch (err) {
-    const msg = err && err.message ? err.message : String(err);
-    showToast("删除失败：" + msg, "err");
-  } finally {
-    deletingBooks.delete(name);
-    await refreshLibrary();
+export function validJobId(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 64 && !/[^a-zA-Z0-9_-]/.test(value);
+}
+
+export function notSent(status, data) {
+  return status === 503 && data?.ok === false && data.sent === false &&
+    data.job_id === undefined && data.job === undefined && data.committed === undefined;
+}
+
+let versions;
+let versionOwner;
+
+function rememberVersions(user, data, atLoad) {
+  const entries = new Map(data.books.map(b => [b.name,b.version]));
+  if (data.ok === true && data.publication_protocol === 1 && entries.size === data.books.length) {
+    versions = entries;
+    state.observeCatalog(entries,atLoad);
+    versionOwner = user;
   }
 }
 
-function deleteBook(name) {
+export function targetVersion(name) {
+  if (!versions || versionOwner !== state.currentUser || !globalThis.crypto?.randomUUID) return;
+  if (!versions.has(name)) return null;
+  const value = versions.get(name);
+  if (typeof value === "string" && /^[0-9a-f]{64}$/.test(value)) return value;
+}
+
+export function newIntent(operation, name, version) {
+  if (version === undefined || targetVersion(name) !== version || (!version && operation === "delete")) return;
+  const key = crypto.randomUUID();
+  return {operation, name, key, version, job:"", owner:state.currentUser, token:state.bookSwitchToken};
+}
+
+export function writeHeaders(intent) {
+  const headers = {"Idempotency-Key":intent.key};
+  if (intent.version) headers["X-Document-Version"] = intent.version;
+  return headers;
+}
+
+export function waitTime(after, checks = 0) {
+  const normal = Math.min(15000, 2000 * (1 + Math.floor(checks / 3)));
+  if (!after) return normal;
+  const delay = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+  return !Number.isNaN(delay) ? Math.max(1000, delay) : normal;
+}
+
+export async function lookupIntent(intent) {
+  const query = intent.job ? "?job_id=" + encodeURIComponent(intent.job) : "";
+  const response = await fetch("/upload/status"+query, {
+    headers:{"Idempotency-Key":intent.key}, cache:"no-store", signal:AbortSignal.timeout(30000)
+  });
+  const data = await response.json().catch(() => null);
+  return {status:response.status, data, after:response.headers.get("Retry-After")};
+}
+
+export function consistentWrite(data,operation,ready) {
+  return (data.operation === undefined || data.operation === operation) &&
+    (data.current === undefined || data.current === ready) &&
+    (data.committed === undefined || data.committed === ready) &&
+    (data.outcome === undefined || data.outcome === (ready ? "ready" : data.status));
+}
+
+export function readReceipt(intent, response) {
+  const {status, data} = response;
+  const job = data?.job;
+  if (status !== 200 || data?.ok !== true || data.sent === false ||
+      !validJobId(job?.job_id) || (intent.job && job.job_id !== intent.job) ||
+      (data.job_id !== undefined && data.job_id !== job.job_id) ||
+      job.doc_id !== intent.name || job.operation !== intent.operation) return;
+  const {outcome, availability, current, committed} = job;
+  if (outcome === "ready" && committed === true) {
+    if (current === true) {
+      const put = intent.operation === "put";
+      if (job.status === (put ? "ready" : "deleted") && availability === (put ? "available" : "deleted"))
+        return "ready";
+    } else if (current === false && availability === job.status &&
+        (job.status === "superseded" || (intent.operation === "put" && job.status === "deleted"))) {
+      return job.status;
+    }
+  }
+  if (committed === false && current === false && outcome === job.status &&
+      ["failed","queued","running"].includes(outcome) && availability === "unpublished") return outcome;
+}
+
+const pendingRemovals = new Map();
+const needsRefresh = new Set();
+let opener = null;
+
+function paintDelete(name, button) {
+  const busy = deletingBooks.has(name);
+  if (!busy && pendingRemovals.has(name)) {
+    button.title = "核对删除进度";
+    button.setAttribute("aria-disabled", "false");
+    button.setAttribute("aria-label", button.title + " " + name);
+    button.textContent = "↻";
+    return;
+  }
+  const label = busy ? "正在删除" : needsRefresh.has(name) ? "刷新书库后再核对" : "删除";
+  button.title = busy ? label : needsRefresh.has(name) ? "刷新书库" : "从书库删除";
+  button.setAttribute("aria-disabled", String(busy));
+  button.setAttribute("aria-label", label + " " + name);
+  button.innerHTML = busy ? "…" : needsRefresh.has(name) ? "↻" : icon("trash");
+}
+
+function updateDelete(name) {
+  for (const row of bookList.querySelectorAll(".book-node")) {
+    if (row.dataset.book === name) paintDelete(name, row.querySelector(".book-delete"));
+  }
+}
+
+async function requestRemoval(intent, lookup) {
+  if (lookup) return lookupIntent(intent);
+  const res = await fetch("/library/delete?doc_id=" + encodeURIComponent(intent.name), {
+    method:"POST", headers:writeHeaders(intent), signal:AbortSignal.timeout(30000)
+  });
+  return {status:res.status, data:await res.json().catch(()=>null), after:res.headers.get("Retry-After")};
+}
+
+async function resolveRemoval(intent, lookup) {
+  const {name,owner,token} = intent;
+  if (owner !== state.currentUser || deletingBooks.has(name)) return;
+  deletingBooks.add(name);
+  updateDelete(name);
+  try {
+    const reply = await requestRemoval(intent,lookup).catch(()=>({}));
+    if (owner !== state.currentUser) return;
+    const {status,data,after} = reply;
+    pendingRemovals.delete(name);
+    intent.notice?.remove();
+    if (!lookup && notSent(status,data)) return showToast("书库服务暂时不可用，本次删除请求未送出。","err");
+    if ([401,403].includes(status)) return showToast("无法继续，删除结果未确认。","err");
+    if ([400,409].includes(status) || (!lookup && status === 404)) {
+      needsRefresh.add(name);
+      return showToast("未能删除，请刷新书库核对。","err");
+    }
+    const result = lookup ? readReceipt(intent,reply) : undefined;
+    if (result === "failed") return showToast("未能删除，请核对书库。","err");
+    const confirmed = lookup ? ["ready","superseded"].includes(result) :
+      status === 200 && data?.ok === true && data.sent !== false && data.doc_id === name &&
+      consistentWrite(data,"delete",true) && validJobId(data.job_id) && data.mode === "remove" && data.removed_file === false &&
+      Number.isSafeInteger(data.revision) && data.revision > 0;
+    if (!confirmed) {
+      if (result) intent.job = data.job.job_id;
+      if (!lookup && status === 503 && data?.ok === false && data.retryable === true &&
+          data.sent !== false && validJobId(data.job_id)) intent.job = data.job_id;
+      intent.due = Date.now() + waitTime(after);
+      pendingRemovals.set(name,intent);
+      intent.notice = showToast("删除结果未确认，请稍后点 ↻ 核对。","err");
+      return;
+    }
+    const retired = result === "superseded" || targetVersion(name) !== intent.version;
+    const books = await refreshLibrary("", {
+      background:true, removed:retired ? "" : name, historical:retired ? intent : null, token
+    });
+    if (owner !== state.currentUser) return;
+    if (!books) needsRefresh.add(name);
+    const rebuilt = books?.some(b => b.name === name);
+    const detail = !books ? "书库未刷新，请刷新后核对。" : rebuilt ? "当前仍有同名资料，请核对。" : "";
+    showToast("已删除《" + name + "》的原版本。" + detail, books ? "ok" : "err");
+  } finally {
+    if (owner === state.currentUser) {
+      deletingBooks.delete(name);
+      updateDelete(name);
+    }
+  }
+}
+
+function runDeleteBook(name) {
+  const intent = opener && bookList.contains(opener) && newIntent("delete",name,confirmedVersion);
+  closeConfirm();
+  if (!intent) return showToast("书库已变化，请刷新后核对。","err");
+  resolveRemoval(intent,false);
+}
+
+let confirmedVersion;
+
+function checkRemoval(pending) {
+  if (pendingRemovals.get(pending.name) !== pending || pending.timer) return;
+  const delay = pending.due - Date.now();
+  if (delay <= 0) return resolveRemoval(pending,true);
+  if (delay > 60000) return showToast("尚未到查询时间，请稍后核对。");
+  pending.timer = setTimeout(() => {
+    pending.timer = null;
+    checkRemoval(pending);
+  },delay);
+}
+
+async function deleteBook(name, button) {
+  if (deletingBooks.has(name) || !bookList.contains(button)) return;
+  const pending = pendingRemovals.get(name);
+  if (pending) return checkRemoval(pending);
+  confirmedVersion = targetVersion(name);
+  if (needsRefresh.has(name) || !confirmedVersion) {
+    const user = state.currentUser;
+    const reconcile = needsRefresh.has(name) ? name : "";
+    const books = await refreshLibrary("", {background:true, reconcile, token:state.bookSwitchToken});
+    if (user === state.currentUser) showToast(books && !books.some(b=>b.name===name)
+      ? "书库已刷新，已无此资料。" : books && targetVersion(name) ? "已刷新，请重新核对。" : "无法核对版本，未删除。");
+    return;
+  }
+  opener = button;
   openDeleteConfirm(name);
 }
 
@@ -199,23 +410,51 @@ function libraryNotice(failed) {
   bookList.replaceChildren(li);
 }
 
-export async function refreshLibrary(preferName) {
-  const id = ++loadId, user=state.currentUser;
+function releaseBook(name) {
+  bookTextCache.delete(name);
+  state.withdrawPassages(doc=>doc===name);
+  state.bookPageTotal = 0;
+  state.bookPageCurrent = 1;
+  if (viewOriginalBtn) viewOriginalBtn.disabled = true;
+  try { localStorage.removeItem(accountKey(SELECTED_KEY)); } catch {}
+}
+
+export async function refreshLibrary(preferName, options = {}) {
+  const id = ++loadId, user=state.currentUser, atLoad=state.bookLoadToken;
   try {
-    if (!state.selectedBook) bookList.innerHTML = '<li class="empty">正在加载书库…</li>';
-    const [res]=await Promise.all([fetch("/library",{cache:"no-store"}),prepareStorage(user)]);
+    if (!options.background && !state.selectedBook) bookList.innerHTML = '<li class="empty">正在加载书库…</li>';
+    const [res]=await Promise.all([fetch("/library?versions=1",{cache:"no-store", signal:AbortSignal.timeout(30000)}),prepareStorage(user)]);
     const data = await res.json();
     if (id !== loadId || user!==state.currentUser) return;
-    if (!res.ok || !Array.isArray(data?.books)) throw new Error();
-    const books = data.books.filter(
-      (b) => !(b && deletingBooks && deletingBooks.has(b.name))
-    );
+    const success = data?.ok === true || (!options.background && data?.ok === undefined);
+    const before = targetVersion(state.selectedBook);
+    if (res.status !== 200 || !success || !Array.isArray(data?.books) ||
+        data.books.some(b => typeof b?.name !== "string" || !b.name)) throw new Error();
+    const books = data.books;
+    const has = name => books.some(book => book.name === name);
+    const selected = state.selectedBook;
+    const item = options.withdrawn;
+    const retired = item && item.book === selected && item.name === selected && !has(selected) &&
+      item.load === state.bookLoadToken && (before === undefined || item.version === before) &&
+      data.publication_protocol === 1 && new Set(books.map(b=>b.name)).size === books.length &&
+      books.every(b=>typeof b.version === "string" && /^[a-f0-9]{64}$/.test(b.version));
+    const affected = options.removed || options.reconcile || (retired && selected);
+    const mayClear = selected && selected === affected && options.token === state.bookSwitchToken;
+    if ([...deletingBooks].some(name => name !== options.removed && !has(name))) return;
+    if (options.background && selected && !has(selected) && !mayClear) return;
+    if (options.removed) bookTextCache.delete(options.removed);
+    const restoreFocus = bookList.contains(document.activeElement);
+    if (mayClear && !has(selected)) releaseBook(selected);
+    versions = null;
+    rememberVersions(user,data,atLoad);
+    needsRefresh.clear();
     bookList.innerHTML = "";
     document.dispatchEvent(new CustomEvent("view-catalog",{detail:{kind:"book",items:books}}));
     if (!books.length) {
       libraryNotice(false);
-      setSelectedBook("");
-      return;
+      if (state.selectedBook || !options.background) setSelectedBook("");
+      if (restoreFocus) bookList.querySelector("button")?.focus();
+      return books;
     }
     books.forEach((b) => {
       const node = document.createElement("li");
@@ -253,12 +492,10 @@ export async function refreshLibrary(preferName) {
       const del = document.createElement("button");
       del.type = "button";
       del.className = "book-delete";
-      del.title = "从书库删除";
-      del.setAttribute("aria-label", "删除 " + b.name);
-      del.innerHTML = icon("trash");
+      paintDelete(b.name, del);
       del.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        deleteBook(b.name);
+        deleteBook(b.name, del);
       });
       row.append(btn, add, del);
       const sub = document.createElement("ul");
@@ -268,22 +505,64 @@ export async function refreshLibrary(preferName) {
     });
     let saved;
     try { saved=localStorage.getItem(accountKey(SELECTED_KEY)); } catch {}
-    const want = preferName || state.selectedBook || saved;
-    if (books.some(b=>b.name===want) && want===state.selectedBook) {
+    const want = options.background ?
+      (options.token === state.bookSwitchToken && has(preferName) ? preferName : selected) :
+      preferName || selected || saved;
+    const after = targetVersion(selected);
+    const changedDuringRemoval = (pendingRemovals.has(selected) || deletingBooks.has(selected)) &&
+      before && after && before !== after;
+    const replaced = options.historical?.name === selected && options.historical.version === before &&
+      options.token === state.bookSwitchToken;
+    if (has(selected) && selected === want && (mayClear || changedDuringRemoval || replaced)) {
+      publicationReady(selected);
+    }
+    if (options.background && !want) {
+      if (restoreFocus) bookList.querySelector(".book-select")?.focus();
+      return books;
+    } else if (has(want) && want === selected) {
       bookList.querySelectorAll(".book-node").forEach(node=>node.classList.toggle("active",node.dataset.book===want));
       document.dispatchEvent(new Event("book-changed"));
-      refreshSessionTree();
+      if (options.background) renderSessions(state.sessionChoice?.list || []);
+      else refreshSessionTree();
     } else {
       setSelectedBook(books.find(b=>b.name===want)?.name || books.at(-1).name);
     }
+    if (restoreFocus) {
+      const active = [...bookList.querySelectorAll(".book-node")].find(node => node.dataset.book === state.selectedBook);
+      (active || bookList).querySelector(".book-select")?.focus({preventScroll:true});
+    }
+    return books;
   } catch {
     if (id !== loadId || user!==state.currentUser) return;
+    versions = null;
+    if (options.removed && options.removed === state.selectedBook && options.token === state.bookSwitchToken) {
+      releaseBook(options.removed);
+      setSelectedBook("");
+    }
+    if (options.background) return;
     libraryNotice(true);
     document.dispatchEvent(new Event("book-changed"));
   }
 }
 
 export function bindLibraryDeletion() {
+  state.publicationPending=name=>deletingBooks.has(name) || pendingRemovals.has(name) ||
+    needsRefresh.has(name) || state.queue.some(item=>item.name===name && item.owner===state.currentUser &&
+      (["queued","uploading","indexing","unknown"].includes(item.status) ||
+       item.status==="past" && item.version===state.reading?.version));
+  document.addEventListener("account-clearing", () => {
+    replacement = null;
+    loadId++;
+    versions = versionOwner = confirmedVersion = null;
+    for (const item of pendingRemovals.values()) clearTimeout(item.timer);
+    pendingRemovals.clear();
+    opener = null;
+    state.pendingDeleteName = "";
+    deletingBooks.clear();
+    needsRefresh.clear();
+    confirmMsg.textContent = "";
+    toastStack.replaceChildren();
+  });
   if (confirmCancel) {
     confirmCancel.addEventListener("click", () => closeConfirm());
   }

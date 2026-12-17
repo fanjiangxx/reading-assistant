@@ -12,8 +12,8 @@ from openai import OpenAI
 from openai.types.chat import ChatCompletionChunk, ChatCompletionMessageParam
 from openai.types.chat.chat_completion_chunk import ChoiceDelta
 
-import metrics
 from answer_contract import OutputLimitError
+from evidence_delivery import Completion
 from model_transport import RequestModel, project_http
 
 logger = logging.getLogger(__name__)
@@ -55,9 +55,9 @@ def chat_once(
         raise RuntimeError("缺少环境变量 FINRAG_MODEL，请检查项目根目录 .env")
     client = connection.client if connection else _get_client()
     started = time.perf_counter()
-    with metrics.ModelCall("rewrite", "custom" if connection else use_model) as call:
-        response = client.chat.completions.create(
-            model=use_model,
+    with Completion("rewrite", "custom" if connection else use_model) as call:
+        response = call.create(
+            client, model=use_model,
             messages=[
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
@@ -104,10 +104,10 @@ def chat(
     def chunks() -> Iterator[ChatCompletionChunk]:
         logger.info("开始调用模型")
         started = time.perf_counter()
-        with metrics.ModelCall("generation", "custom" if connection else model) as call:
+        with Completion("generation", "custom" if connection else model) as call:
             try:
-                response = client.chat.completions.create(
-                    model=model,
+                response = call.create(
+                    client, model=model,
                     messages=[
                         {"role": "system", "content": system},
                         *(history or ()),

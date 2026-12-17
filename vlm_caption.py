@@ -26,7 +26,7 @@ import pymupdf
 
 import metrics
 from ocr import snapshot_cache_file
-from pdf_input import PdfVersion, open_pdf
+from pdf_input import PdfVersion, open_pdf, private_target
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +96,7 @@ class _PageCache:
     source: dict[str, str] | None = None
     pages: dict[str, str | float | None] = field(default_factory=dict)
     attempts: int = 0
+    proofs: dict[str, str] = field(default_factory=dict)
 
     def caption(self, path: Path, page: str) -> str:
         value = self.pages.get(page)
@@ -162,9 +163,13 @@ def _writer_lock(path: Path):
 
 
 def _save(path: Path, sig, policy: str, cache: _PageCache) -> None:
+    data = dict(sig=sig, policy=policy, source=cache.source, pages=cache.pages, attempts=cache.attempts)
+    if target := private_target.get():
+        data["proofs"] = cache.proofs
+        target.artifacts["captions"] = json.dumps(data, ensure_ascii=False).encode()
+        return
     f = _cache_file(path.name)
     tmp = f.with_suffix(".tmp")
-    data = dict(sig=sig, policy=policy, source=cache.source, pages=cache.pages, attempts=cache.attempts)
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     tmp.replace(f)
 
@@ -195,7 +200,10 @@ def looks_like_chart(page: pymupdf.Page, text: str | None = None) -> bool:
     return False
 
 
-def _render_png(page: pymupdf.Page, dpi: int = 120) -> bytes:
+RENDER_DPI = 120
+
+
+def _render_png(page: pymupdf.Page, dpi: int = RENDER_DPI) -> bytes:
     return page.get_pixmap(dpi=dpi).tobytes("png")
 
 
@@ -292,8 +300,17 @@ def _enhance(version, doc, texts, only, cache, policy) -> bool:
         except Exception:
             logger.warning("图表页渲染失败")
             continue
+        target = private_target.get()
+        if target:
+            from publication_draft import charged, reserve
+
+            target.check(version)
+            if not reserve(target.candidate, policy, _max_pages(), number, png):
+                break
         caption = _reserve_and_request(version, cache, policy, key, png)
         if caption is None:
+            if target:
+                reserve(target.candidate, policy, _max_pages(), number, png, refund=True)
             cache.attempts -= 1
             cache.pages.pop(key)
             _save(version.path, version.signature, policy, cache)
@@ -304,6 +321,12 @@ def _enhance(version, doc, texts, only, cache, policy) -> bool:
             pending[key] = None
         else:
             pending[key] = caption
+            if target:
+                from pdf_generation import page_proof
+
+                cache.proofs[key] = page_proof(target.candidate.generation, version.source, policy, key, png, caption)
+        if target:
+            charged(target.candidate, key, png, pending[key])
     if pending:
         if policy != _policy() or not version.current():
             return False
@@ -318,6 +341,19 @@ def document_captions(
 ) -> dict[int, str]:
     if not caption_enabled():
         return {}
+    if target := private_target.get():
+        from pdf_generation import restore_captions
+
+        target.check(version)
+        cache = _PageCache(version.source)
+        policy = _policy()
+        if restore_captions(target.candidate, version, doc, policy, _render_png, cache):
+            if cache.pages:
+                _save(version.path, version.signature, policy, cache)
+        elif enhance and not _enhance(version, doc, texts, only, cache, policy):
+            raise ValueError("图注版本已变化")
+        target.check(version)
+        return {int(i): text for i, text in cache.pages.items() if isinstance(text, str)}
     with ExitStack() as stack:
         if enhance:
             stack.enter_context(_LOCK)

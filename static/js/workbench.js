@@ -127,6 +127,33 @@ export function bindWorkbench(reveal) {
     if (caption.textContent!==name) caption.textContent=caption.title=name;
     el.setAttribute("aria-label",(key===owner?"当前书 · ":"")+name);
   }
+  function unverifiedNote(key,item) {
+    const el=document.createElement("section");
+    el.className="reading-view companion";
+    el.dataset.kind="note";
+    const body=document.createElement("article");
+    body.className="empty view-error";
+    body.textContent="这份笔记尚未核实。";
+    const retry=document.createElement("button");
+    retry.className="btn secondary";
+    retry.type="button";
+    retry.textContent="重新读取";
+    retry.onclick=()=>{
+      if (catalog.get(key)!==item || !item.unverified) return;
+      discard(key);
+      item.unverified=false;
+      layout();
+    };
+    body.append(retry);
+    el.append(body);
+    return {el,dispose:()=>el.remove()};
+  }
+  function suspendNote(key,item) {
+    if (item.unverified) return;
+    discard(key);
+    item.unverified=true;
+  }
+
   function layout() {
     const split=pair.length===2 && canSplit();
     const shown=split?pair:[active];
@@ -140,7 +167,8 @@ export function bindWorkbench(reveal) {
     main.toggleAttribute("data-first",shown[0]===owner);
     for (const key of shown) {
       if (key && key!==owner && catalog.has(key) && !views.has(key)) {
-        const view=createCompanion(catalog.get(key));
+        const item=catalog.get(key);
+        const view=item.unverified?unverifiedNote(key,item):createCompanion(item);
         views.set(key,view);
         stage.append(view.el);
       }
@@ -223,7 +251,11 @@ export function bindWorkbench(reveal) {
     paint();
     buttons.get(key).focus();
   }
+  function selectNoteView(key) {
+    if (catalog.get(key)?.kind==="note") document.dispatchEvent(new Event("note-view-selected"));
+  }
   function select(key) {
+    selectNoteView(key);
     if (!pair.includes(key)) pair=[];
     active=key;
     reveal();
@@ -284,6 +316,7 @@ export function bindWorkbench(reveal) {
   }
   function open(key,side) {
     if (!catalog.has(key)) return;
+    selectNoteView(key);
     if (!opened.includes(key)) opened.push(key);
     const other=active===key ? pair.find(k=>k!==key) || opened.find(k=>k!==key) : active;
     pair=side==="tab" || !other ? [] : side==="left"?[key,other]:[other,key];
@@ -345,8 +378,15 @@ export function bindWorkbench(reveal) {
     showCurrent();
   });
 
+  document.addEventListener("note-unreadable",e=>{
+    for (const [key,item] of catalog) {
+      if (item.kind==="note" && item.id===e.detail) suspendNote(key,item);
+    }
+    layout();
+  });
   document.addEventListener("view-catalog",e=>{
-    const {kind,items}=e.detail;
+    const {kind,items,complete,skipped}=e.detail;
+    const authoritative=kind==="note" && complete===true && skipped===0;
     const before=kind==="note" && owner && (pending || snapshot());
     const live=new Set();
     for (const item of items) {
@@ -354,7 +394,7 @@ export function bindWorkbench(reveal) {
       if (!id || typeof id!=="string") continue;
       const key=keyOf(kind,kind==="note"?item.ref:id);
       const revision=JSON.stringify([item.size,item.mtime,item.created,item.updated_at,item.doc_id]);
-      if (catalog.get(key)?.revision!==revision) {
+      if (catalog.get(key)?.unverified || catalog.get(key)?.revision!==revision) {
         discard(key);
         if (kind==="book") bookTextCache.delete(id);
       }
@@ -364,12 +404,18 @@ export function bindWorkbench(reveal) {
     }
     for (const [key,item] of catalog) {
       if (item.kind!==kind || live.has(key)) continue;
+      if (kind==="note" && !authoritative) {
+        suspendNote(key,item);
+        continue;
+      }
       catalog.delete(key);
       remove(key);
       if (kind==="book") bookTextCache.delete(item.id);
     }
-    if (before && before.owner===owner && before.opened.some(noteKey)) restoreViews(before);
-    else if (catalog.has(owner)) paint(false);
+    if (before && before.owner===owner && before.opened.some(noteKey)) {
+      if (authoritative) before.opened=before.opened.filter(k=>!noteKey(k) || live.has(k));
+      restoreViews(before);
+    } else if (catalog.has(owner) || kind==="note" && !owner) paint(false);
   });
 
   const keyFor=el=>el.dataset.noteId?keyOf("note",el.dataset.noteRef):keyOf("book",el.dataset.name);

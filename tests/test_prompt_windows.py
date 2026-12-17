@@ -14,9 +14,9 @@ from conflict_scan import conflict_block, scan_hits
 from source_identity import digest
 from tests import test_answer_evidence as proof
 from tests import test_output_limit as sdk
+from tests.prompt_publication import selected_ask as selected_ask
 
-lab = proof.lab
-desk = proof.desk
+lab, desk = proof.lab, proof.desk
 HEADER = re.compile(r"^(\[[^\]\n]+ p\.\d+\]) 共享正文(\d+)【(\d+):(\d+)】(?:（下行起共(\d+)字符，[^）]+）)?$", re.M)
 ANSWER = "本期金额为12元 [A_001 p.3]。含其他费用 [A_002 p.3]。"
 
@@ -304,13 +304,13 @@ def test_empty_retrieval_still_sends_nothing(desk, packets, monkeypatch):
     assert not packets
 
 
-def test_rewrite_gets_no_page_content_and_followup_keeps_the_question(desk, packets, monkeypatch):
+def test_rewrite_gets_no_page_content_and_followup_keeps_the_question(desk, packets, monkeypatch, selected_ask):
     monkeypatch.setenv("FINRAG_QUERY_REWRITE", "1")
     proof.graph(desk, proof.first(desk, ANSWER))
     desk.plan.append(sdk.text_stream(ANSWER, "stop"))
     params = dict(problem="又能相加吗？", doc_id="A", doc_ids="A,B", passage="本期金额",
                   session_id=desk.sid, rid="follow")
-    result = proof.graph(desk, desk.client.get("/ask", params=params))
+    result = proof.graph(desk, selected_ask(params))
     first, rewrite, last = [json.loads(raw) for raw in packets]
     assert [r["stream"] for r in (first, rewrite, last)] == [True, False, True]
     assert "共享正文" not in str(rewrite)

@@ -74,8 +74,7 @@ def test_mixed_limit_keeps_the_entire_prefix_once(lab, monkeypatch, split):
     visible = tokens(events)
     stored = assistant["content"]
     assert visible.count(OUTPUT_LIMIT_NOTICE) == stored.count(OUTPUT_LIMIT_NOTICE) == 1
-    assert stored == visible + "\n\n（本轮出错，请重试）"
-    assert visible == ANSWER + "\n\n" + OUTPUT_LIMIT_NOTICE
+    assert stored == visible == ANSWER + "\n\n" + OUTPUT_LIMIT_NOTICE
 
 
 def test_mixed_search_then_stop_keeps_sources_and_final_answer(lab):
@@ -120,7 +119,9 @@ def test_mixed_limit_does_not_replay_history_or_collapse_repeated_text(lab):
     assert not lab.actions
     _, previous, _, latest = history(lab)
     assert previous["content"] == prior
-    assert latest["content"] == tokens(events) + "\n\n（本轮出错，请重试）"
+    assert latest["content"] == tokens(events)
+    assert latest["meta"]["interrupted"] is True
+    assert latest["meta"]["finish_reason"] == "length"
     assert lab.records == ["ok", "error"]
     check_usage(lab, 2)
 

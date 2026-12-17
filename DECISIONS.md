@@ -9,6 +9,7 @@
 
 | 日期 | 纠结什么 | 采用了 | 行业来源 | 为什么不选别的 |
 |---|---|---|---|---|
+| 2026-12-16 | 如何在本机验收独立书库并保留原站 | 新 Compose 项目，初始化身份后等数据库与书库就绪再启动 API，独立卷保存书和笔记 | [服务启动顺序](https://docs.docker.com/compose/how-tos/startup-order/) · [卷](https://docs.docker.com/reference/compose-file/volumes/) | 原站有在用数据，复用它会混淆版本和恢复范围。单个 HTTP 健康响应也无法覆盖导入流程。 |
 | 2026-12-11 | EPUB 正文顺序该以哪份元数据为准 | 按 `spine`（权威阅读顺序），`manifest` 只是文件清单 | <https://www.w3.org/TR/epub-33/#sec-spine-elem> | 文件名/目录（nav/NCX）都可能缺、可能无序、可能只覆盖部分章节 |
 | 2026-12-11 | Agent 工具循环怎么设上限 | `ModelCallLimitMiddleware` / `ToolCallLimitMiddleware`，配 `exit_behavior` | <https://docs.langchain.com/oss/python/langchain/middleware/built-in#tool-call-limit> | 提示词劝模型少调（第 4 档，可被忽略）；直接调小 `recursion_limit`（到顶抛异常，用户看到报错） |
 | 2026-12-11 | `create_agent` 默认能跑多少步 | 默认 9,999 步，等于没有上限，生产必须显式设 | <https://docs.langchain.com/oss/python/langchain/agents#fault-tolerance> | 依赖默认值 = 把成本交给意外 |

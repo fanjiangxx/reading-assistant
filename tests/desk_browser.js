@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const {start} = require("./desk_chrome");
 const http = require("node:http");
 const assert = require("node:assert/strict");
-const scenario=["reflow","model","account","replay","stream","cites","explore","position","theme","layout","layout_return","workbench","restore","selection"].find(name=>process.argv.includes("--"+name));
+const scenario=["reflow","model","account","replay","stream","cites","explore","position","theme","layout","layout_return","workbench","restore","selection","receipts","answer","packets","windows"].find(name=>process.argv.includes("--"+name));
 const suite=scenario && require("./desk_"+scenario);
 const books = ["河道与聚落.pdf","月光下的田野笔记.epub","城市街巷形态研究.pdf","北岸建筑图谱与测绘方法第二版.docx","木构与石作.md","风与水的地理学.epub","山川之间.pdf"];
 const title = books.at(-1);
@@ -26,7 +26,7 @@ const server = http.createServer((req,res)=>{
   const route=url.pathname, doc=url.searchParams.get("doc_id");
   const json=(data,code=200)=>{res.writeHead(code,{"Content-Type":"application/json"});res.end(JSON.stringify(data));};
   if(mode===scenario && suite.fixture(url,req,res,messages)) return;
-  if(route==="/" || /^\/static\/(?:js\/|css\/)?[\w.-]+\.(js|css)$/.test(route)){
+  if(route==="/" || require("./desk_assets").has(route) || /^\/static\/(?:js\/|css\/)?[\w.-]+\.(js|css)$/.test(route)){
     const f=route==="/"? "static/index.html":route.slice(1);
     if(!fs.existsSync(f)) return json({},404);
     const type={html:"text/html",js:"text/javascript",css:"text/css"}[f.split(".").pop()];
@@ -98,7 +98,7 @@ async function checkDesk(){
     await navigate(origin+"/?mode="+name);
     await until("location.search==='?mode="+name+"' && document.readyState==='complete' && !!document.querySelector('"+
       (name==="login"?".auth-gate.open":name==="failure"||name==="empty"?".library-notice":name==="new"?".invitation":
-        name==="cites"?".session-item.active":".cite")+"')");
+        name==="cites"||name==="answer"||name==="packets"||name==="windows"||name==="restore"?".session-item.active":".cite")+"')");
   };
   const images=[];
   const shot=async name=>{

@@ -7,6 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from publication_sample import published_library
+from test_published_pages import directory, read, submit
 
 import book_view
 import expand_hits
@@ -14,9 +16,9 @@ import ingest_pdf
 import main
 import pipeline
 import practice_sources
+import reindex
 import session_store
 import store
-from routers import reader
 from source_identity import digest
 from tests import test_answer_evidence as p
 from tests.test_output_limit import text_stream
@@ -46,8 +48,6 @@ def page(desk, monkeypatch):
     desk.rid = 0
     desk.raw = SINGLE
     desk.reads = []
-    monkeypatch.setattr(reader, "load_chunks", lambda: desk.chunks)
-    monkeypatch.setattr(book_view, "load_chunks", lambda: desk.chunks)
 
     def units(doc):
         desk.reads.append(doc)
@@ -99,12 +99,25 @@ def review(d, graph, source, quote, status=200):
 def test_two_identical_chunks_do_not_prove_page_continuity(page, first, raw):
     page.raw = raw
     legacy(page, first)
-    assert page.client.get("/book/text", params={"doc_id": "A"}).json()["text"] == raw
-    for chunk in page.chunks[:2]:
-        params = dict(doc_id="A", chunk_id=chunk["id"])
-        loc = page.client.get("/book/locate", params=params).json()
-        assert raw[loc["start"]:loc["end"]] == chunk["text"]
-        assert loc["start"] == raw.index(chunk["text"])
+    with published_library() as (medium, pair, mp):
+        name = "A.txt"
+
+        def original_ids(path, *, doc_id):
+            assert doc_id == name
+            assert path.read_bytes() == raw.encode()
+            return [dict(chunk, doc_id=doc_id, page=1) for chunk in page.chunks[:2]]
+
+        mp.setattr(reindex, "ingest_path", original_ids)
+        submit(pair.api, raw.encode(), name)
+        version = directory(pair.api)[name]
+        assert read(pair.api, "text", name, version).json()["text"] == raw
+        for chunk in page.chunks[:2]:
+            loc = read(pair.api, "locate", name, version, chunk_id=chunk["id"]).json()
+            assert raw[loc["start"]:loc["end"]] == chunk["text"]
+            assert loc["start"] == raw.index(chunk["text"])
+        assert medium.db.publish.call_count == 1
+        pair.deny.add((7, "books"))
+        assert read(pair.api, "text", name, version).status_code == 403
     page.reads.clear()
     g, message = ask(page)
     assert message.count(FALSE) == raw.count(FALSE)

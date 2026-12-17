@@ -8,7 +8,10 @@ import {
   MAX_ACTIVE_RUNS,
   clearEvidence,
   followDraft,
-  uniqueQuote,
+  eligibleQuote,
+  sourceWindow,
+  windowPieces,
+  withinWindow,
   deepAsk,
   form,
   input,
@@ -33,12 +36,57 @@ function teachingRequest(problem) {
   return "";
 }
 
+const picked=new WeakMap();
+
+function sourceIssue(proof,source,selection) {
+  const check=state.sourceReview?.(proof,source);
+  const saved=selection && picked.get(selection);
+  if (saved && (saved.check!==check || saved.epoch!==check.block.epoch)) return check?.denied ? "denied" : "changed";
+  return check?.issue;
+}
+
+function reviewHint(proof,selections) {
+  if (selections.length) {
+    for (const item of selections) {
+      const source=proof.sources.find(s=>s.info?.id===item.source_id);
+      const issue=sourceIssue(proof,source,item);
+      if (issue==="changed") return "选段已失效，请移除后重新选取。";
+      if (issue==="denied") return "选段不可用，请移除。";
+      if (issue) return "请点出处重新核对，或移除待核选段。";
+    }
+  } else if (proof.sources.some(s=>s.info?.provided && sourceIssue(proof,s))) {
+    return "部分来源待核，请点出处核对或只选可用段落。";
+  }
+  return "";
+}
+
+function followIntent(proof,selections) {
+  const {currentUser,bookSwitchToken,bookLoadToken,selectedBook,sessionChoice}=state;
+  const picks=followDraft(proof).selections;
+  const chosen=()=>proof.sources.filter(s=>s.info?.provided &&
+    (!selections.length || selections.some(item=>item.source_id===s.info.id)));
+  const snapshot=chosen().map(source=>{
+    const check=state.sourceReview?.(proof,source);
+    return {check,revision:check?.revision};
+  });
+  return ()=>{
+    const current=chosen();
+    return currentUser===state.currentUser && state.proof===proof && bookSwitchToken===state.bookSwitchToken &&
+      picks===followDraft(proof).selections && bookLoadToken===state.bookLoadToken &&
+      selectedBook===state.selectedBook && state.sessionChoice===sessionChoice && state.sessionReady &&
+      !reviewHint(proof,selections) && current.length===snapshot.length &&
+      snapshot.every(({check,revision},i)=>check===state.sourceReview?.(proof,current[i]) && revision===check?.revision);
+  };
+}
+
 export function bindComposer() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const follow=event.detail?.proof;
     const problem = follow ? event.detail.question : input.value.trim();
-    if (follow && (state.proof!==follow || follow.sid!==state.currentSessionId || !follow.turn)) return;
+    if (follow && (state.proof!==follow || follow.sid!==state.currentSessionId || !follow.currentTurn())) return;
+    const ready=follow && followIntent(follow,event.detail.selections);
+    if (follow && !ready()) return;
     if (!problem) {
       showToast("先写一个问题再发", "err");
       input.focus();
@@ -69,8 +117,20 @@ export function bindComposer() {
 
     const useTutor = !follow && event.submitter === deepAsk;
     const label = follow ? "助手 · 追问" : useTutor ? "助手 · 深入查证" : "助手";
-    const passageToSend =
-      !useTutor && state.pendingPassage ? state.pendingPassage.slice(0, 800) : "";
+    const {passageRef,pendingPassage,bookLoadToken}=state;
+    const passageVersion=passageRef?.origin?.version;
+    function unchangedPassage() {
+      if (follow) return true;
+      if (state.passageRef!==passageRef || state.pendingPassage!==pendingPassage ||
+          (pendingPassage && (!passageVersion || pendingPassage!==passageRef?.quote)) ||
+          (passageRef && (bookLoadToken!==state.bookLoadToken || !state.passageReady() ||
+           state.publicationPending?.(state.selectedBook)))) {
+        showToast("请核对资料，重选或清除选文后再发。","err");
+        return false;
+      }
+      return true;
+    }
+    if (!unchangedPassage()) return;
 
     const attempt={};
     state.starting=attempt;
@@ -96,21 +156,29 @@ export function bindComposer() {
       if (!base || state.starting!==attempt || choice!==state.sessionChoice ||
           sid!==state.currentSessionId || !state.sessionReady) return;
       if (follow) {
-        if (state.proof!==follow || state.currentSessionId!==sid) return;
-        if (!base.some(m=>m.role==="assistant" && m.meta?.evidence_v1?.turn_id===follow.turn)) {
-          showToast("原回答未载入，请重新打开会话。","err");
+        const confirmed=ready() && await follow.confirmHistory(base,event.detail.selections);
+        if (!state.sessionReady || choice!==state.sessionChoice || state.starting!==attempt || state.proof!==follow || state.currentSessionId!==sid || !follow.currentTurn() ||
+            state.following!==follow || input.value.trim()!==problem ||
+            JSON.stringify(event.detail.selections)!==JSON.stringify(followDraft(follow).selections)) return;
+        if (!ready()) {
+          document.dispatchEvent(new CustomEvent("review-rejected",{
+            detail:reviewHint(follow,event.detail.selections) || "核对状态有变，请确认后再发送。"
+          }));
           return;
         }
-      } else if (input.value.trim() !== problem) return;
-      document.dispatchEvent?.(new Event("proof-reset"));
-      clearEvidence();
-      if (oldRun) runs.delete(sid);
-
+        if (!confirmed) {
+          showToast("原回答或资料已变化，请重新打开会话。","err");
+          return;
+        }
+      } else if (state.following || input.value.trim() !== problem) return;
+      if (!unchangedPassage()) return;
+      const passageToSend=!useTutor && !follow && pendingPassage ? pendingPassage.slice(0,800).replace(/[\uD800-\uDBFF]$/,"") : "";
       const run = {
         sid,
         rid: newRequestId(),
         docId: state.selectedBook,
         question: problem,
+        draft:follow?null:{text:input.value,extra:[...state.scopeBooks],passage:pendingPassage,passageRef},
         parent:follow?.turn,
         base,
         think: "",
@@ -132,15 +200,30 @@ export function bindComposer() {
         listRefreshed: false,
       };
       runs.set(sid, run);
-      renderRun(run);
-      sourcesList.innerHTML = "<p class='empty'>正在查找原文…</p>";
-      state.lastHits = [];
+      function begin() {
+        if (state.currentSessionId!==sid || run.ui) return;
+        document.dispatchEvent?.(new Event("proof-reset"));
+        clearEvidence();
+        renderRun(run);
+        sourcesList.innerHTML = "<p class='empty'>正在查找原文…</p>";
+        state.lastHits = [];
+      }
       if (follow) {
+        function rejected(message) {
+          if (oldRun) runs.set(sid,oldRun);
+          else runs.delete(sid);
+          syncComposer();
+          if (choice===state.sessionChoice && state.following===follow &&
+              state.proof===follow && follow.currentTurn()) {
+            document.dispatchEvent(new CustomEvent("review-rejected",{detail:message}));
+          }
+        }
         bindRun(run,"/ask/evidence",{
           sid,turn_id:follow.turn,question:problem,selections:event.detail.selections,rid:run.rid
-        });
+        },{begin,rejected});
         return;
       }
+      begin();
       input.value = "";
       setPendingPassage("");
 
@@ -157,6 +240,7 @@ export function bindComposer() {
       const mode = useTutor && teachingRequest(problem);
       if (mode) url += "&mode=" + mode;
       if (passageToSend) {
+        run.passageVersion=passageVersion;
         url += "&passage=" + encodeURIComponent(passageToSend);
       }
       // 显式加入的书只参与本轮检索。
@@ -181,11 +265,36 @@ export function bindComposer() {
   });
 }
 
+function selectedRange(mark,info) {
+  const selection=document.getSelection();
+  if (selection?.rangeCount!==1 || selection.isCollapsed || mark.textContent!==info.text) return;
+  const range=selection.getRangeAt(0);
+  if (!mark.contains(range.startContainer) || !mark.contains(range.endContainer)) return;
+  const prefix=document.createRange();
+  prefix.selectNodeContents(mark);
+  function offset(node,position) {
+    prefix.setEnd(node,position);
+    const before=prefix.toString();
+    if (/[\uD800-\uDBFF]$/.test(before)) return NaN;
+    return Array.from(before).length;
+  }
+  const start=offset(range.startContainer,range.startOffset);
+  const end=offset(range.endContainer,range.endOffset);
+  if (!withinWindow(info,start,end)) {
+    return {error:sourceWindow(info) ? "请分段选择。" : "原文分段有误，请重新提问。"};
+  }
+  return {quote:Array.from(info.text).slice(start,end).join("")};
+}
+
 export function bindFollowups() {
   const get=id=>document.getElementById(id);
-  const actions=get("evidence-actions"), question=get("evidence-question"), chosen=get("chosen-evidence");
+  const actions=get("evidence-actions"), question=input, chosen=get("chosen-evidence");
   const hint=get("proof-hint"), followup=get("followup-form"), ask=get("ask-proof");
   const whole=get("add-paragraph"), excerpt=get("add-excerpt");
+  const home=form.parentElement;
+  const placeholder=input.placeholder;
+  const label=get("follow-label");
+  let original="";
   const narrow=window.matchMedia("(max-width: 739px)");
   const summary=document.createElement("button");
   summary.type="button";
@@ -197,7 +306,7 @@ export function bindFollowups() {
   let warning="";
   function active() {
     const proof=state.proof;
-    return proof?.turn && proof.sid===state.currentSessionId ? proof : null;
+    return proof?.turn && proof.sid===state.currentSessionId && proof.sources.some(s=>s.info) ? proof : null;
   }
   function showSelections(draft,review=false) {
     const count=draft?.selections.length || 0;
@@ -208,8 +317,9 @@ export function bindFollowups() {
     summary.setAttribute("aria-expanded",String(compact && review));
     chosen.hidden=compact && !review;
     if (moveFocus) summary.focus({preventScroll:true});
+    const issue=draft && reviewHint(active(),draft.selections);
     if (!draft) hint.textContent="";
-    else if (warning) hint.textContent=warning;
+    else if (warning || issue) hint.textContent=warning || issue;
     else if (compact) hint.textContent=review ? "" : "仅用选段与原回答";
     else hint.textContent=count ? "仅用所选 "+count+" 段与原回答" : "选取高亮文字，或直接追问原回答";
   }
@@ -218,22 +328,68 @@ export function bindFollowups() {
     showSelections(proof && followDraft(proof),review);
   }
   summary.onclick=()=>updateSummary(chosen.hidden);
-  narrow.addEventListener("change",()=>updateSummary(false));
+  narrow.addEventListener("change",()=>{
+    placeInput();
+    updateSummary(false);
+  });
+  function placeInput() {
+    const compact=!!state.following && narrow.matches;
+    followup.hidden=!compact;
+    const target=compact ? followup : home;
+    if (target && form.parentElement!==target) {
+      const focused=document.activeElement===input;
+      target.append(form);
+      if (focused) input.focus({preventScroll:true});
+    }
+  }
+  function edit(proof) {
+    if (proof!==state.following) {
+      if (state.following) {
+        const draft=followDraft(state.following);
+        draft.text=input.value;
+        draft.expanded=false;
+        input.value=original;
+        original="";
+      }
+      state.following=proof;
+      if (proof) {
+        original=input.value;
+        input.value=followDraft(proof).text;
+      }
+    }
+    form.setAttribute("data-follow",String(!!proof));
+    label.hidden=get("send-followup").hidden=!proof;
+    input.placeholder=proof?"继续追问…":placeholder;
+    input.setAttribute("aria-label",proof?"追问原回答":"问题");
+    if (proof && label.firstElementChild) {
+      const count=followDraft(proof).selections.length;
+      label.firstElementChild.textContent=count?"原回答 · "+count+" 段选文":"追问原回答";
+    }
+    placeInput();
+  }
+  function cancel() {
+    edit(null);
+    paint();
+  }
+  get("cancel-follow").onclick=()=>{cancel();ask.focus();};
+  for (const name of ["proof-closed","proof-reset","account-clearing"]) document.addEventListener(name,cancel);
   function warn(message) {
     warning=message;
     hint.textContent=message;
   }
+  document.addEventListener("review-rejected",event=>{
+    warn(event.detail);
+    question.focus({preventScroll:true});
+  });
   function paint(review=false) {
     const proof=active();
     actions.hidden=!proof;
     warning="";
     const draft=proof && followDraft(proof);
-    const text=draft?.text || "";
-    if (question.value!==text) question.value=text;
+    edit(draft?.expanded ? proof : null);
     chosen.replaceChildren();
     showSelections(draft,review);
     if (!proof) return;
-    followup.hidden=!draft.expanded;
     ask.setAttribute("aria-expanded",String(draft.expanded));
     ask.textContent=draft.expanded?"收起":"追问";
     for (const selection of draft.selections) {
@@ -241,15 +397,18 @@ export function bindFollowups() {
       const remove=document.createElement("button");
       remove.type="button";
       const name=document.createElement("span");
-      name.textContent=source ? shortBookName(source.info.title || source.hit.doc_id) : "来源未载入";
+      name.textContent=source ? shortBookName(source.title || source.info.title || source.hit.doc_id) : "来源未载入";
+      if (source?.title) name.title=source.title;
       const page=source ? " · 第 "+source.hit.page+" 页" : "";
       const preview=document.createElement("span");
-      preview.textContent=selection.quote.slice(0,12)+(selection.quote.length>12?"…":"");
+      const issue=sourceIssue(proof,source,selection);
+      const text=issue==="denied" ? "不可用" : issue==="changed" ? "已失效" : issue ? "待核对" : selection.quote;
+      preview.textContent=text.slice(0,12)+(text.length>12?"…":"");
       const label=document.createElement("span");
       label.append(name,page+" · ",preview);
       remove.append(label," ×");
       remove.setAttribute("aria-label","移除选段 · "+label.textContent);
-      remove.title="移除选段 · "+selection.quote;
+      remove.title="移除选段 · "+text;
       remove.onclick=()=>{
         const index=draft.selections.indexOf(selection);
         draft.selections=draft.selections.filter(item=>item!==selection);
@@ -259,8 +418,14 @@ export function bindFollowups() {
       };
       chosen.append(remove);
     }
-    whole.disabled=!proof.current?.located;
-    excerpt.disabled=whole.disabled || !selected;
+    const source=sourceIssue(proof,proof.current) ? null : proof.current;
+    const parts=source?.located ? windowPieces(source.info) : [];
+    whole.disabled=!parts.length;
+    whole.textContent=parts.length>1 ? "分段加入" : "加整段";
+    whole.title=parts.length>1 ? "分别加入 "+parts.length+" 段" :
+      source?.located && !sourceWindow(source.info) ? "原文分段有误，请重新提问。" :
+      source?.located && !parts.length ? "无法核对整段，请手选原文" : "";
+    excerpt.disabled=!source?.located || !selected.trim();
   }
   function resetSelection() {
     selected="";
@@ -268,32 +433,44 @@ export function bindFollowups() {
   }
   for (const event of ["proof-change","proof-clear","proof-located"]) document.addEventListener(event,resetSelection);
   document.addEventListener("selectionchange",()=>{
-    const mark=get("evidence-hit"), range=document.getSelection();
-    if (!active() || !mark || !range?.rangeCount) return;
-    selected=mark.contains(range.anchorNode) && mark.contains(range.focusNode) ? range.toString() : "";
-    excerpt.disabled=whole.disabled || !selected.trim();
+    const mark=get("evidence-hit"), source=active()?.current;
+    const range=source?.located && !sourceIssue(active(),source) && mark && selectedRange(mark,source.info);
+    selected=range?.quote || "";
+    excerpt.disabled=!selected.trim();
+    if (range?.error) warn(range.error);
+    else if (selected && warning) {
+      warning="";
+      updateSummary(!chosen.hidden);
+    }
   });
   excerpt.onmousedown=e=>e.preventDefault();
   function add(all) {
     const proof=active();
     const source=proof?.current;
-    if (!source?.located) return;
-    const info=source.info, quote=all ? info.text : selected;
-    if (!uniqueQuote(info.text,quote)) {
-      warn("这段文字无法唯一定位，请加整段。");
+    if (!source?.located || sourceIssue(proof,source)) return;
+    const info=source.info;
+    const quotes=all ? windowPieces(info) : [selectedRange(get("evidence-hit"),info)?.quote];
+    if (!quotes.length || !quotes.every(quote=>eligibleQuote(info,quote))) {
+      warn(whole.disabled ? "请重选一段不重复的文字。" : "这段文字无法唯一定位，请加整段。");
       return;
     }
     const draft=followDraft(proof);
-    if (draft.selections.some(s=>s.source_id===info.id && s.quote===quote)) {
+    const added=quotes.filter(q=>!draft.selections.some(s=>s.source_id===info.id && s.quote===q));
+    if (!added.length) {
       warn("这段文字已经添加。");
       return;
     }
-    const size=draft.selections.reduce((n,s)=>n+Array.from(s.quote).length,Array.from(quote).length);
-    if (draft.selections.length>=12 || size>24000) {
+    const check=state.sourceReview?.(proof,source);
+    const next=draft.selections.concat(added.map(quote=>{
+      const item={source_id:info.id,quote};
+      if (check) picked.set(item,{check,epoch:check.block.epoch});
+      return item;
+    }));
+    if (next.length>12 || next.reduce((n,s)=>n+Array.from(s.quote).length,0)>24000) {
       warn("最多选择 12 段，共 24000 字。");
       return;
     }
-    draft.selections.push({source_id:info.id,quote});
+    draft.selections=next;
     paint();
   }
   whole.onclick=()=>add(true);
@@ -309,10 +486,12 @@ export function bindFollowups() {
   get("challenge").onclick=()=>expand(true);
   question.oninput=()=>{
     const proof=active();
-    if (proof) followDraft(proof).text=question.value;
+    if (proof && state.following===proof) followDraft(proof).text=question.value;
   };
-  followup.onsubmit=e=>{
+  form.addEventListener("submit",e=>{
+    if (!state.following || e.detail?.proof) return;
     e.preventDefault();
+    e.stopImmediatePropagation();
     const proof=active();
     if (!proof) return;
     if (!question.value.trim()) {
@@ -325,10 +504,26 @@ export function bindFollowups() {
       return;
     }
     const selections=followDraft(proof).selections.slice();
+    const issue=reviewHint(proof,selections);
+    if (issue) {
+      warn(issue);
+      question.focus({preventScroll:true});
+      return;
+    }
+    if (!proof.currentTurn() || selections.some(s=>!proof.sources.some(p=>
+        p.info?.provided===true && p.info.id===s.source_id && eligibleQuote(p.info,s.quote)))) {
+      warn("选文已变化，请重新选择。");
+      return;
+    }
+    if (!selections.length && proof.sources.some(s=>s.info?.provided && !sourceWindow(s.info))) {
+      warn("原文分段有误，请选择其他来源或重新提问。");
+      question.focus({preventScroll:true});
+      return;
+    }
     if (!selections.length && !proof.sources.some(s=>s.info?.provided===true)) {
       warn("原答没有已记录的可用材料，请先选择原文。");
       return;
     }
     form.dispatchEvent(new CustomEvent("submit",{cancelable:true,detail:{proof,question:question.value.trim(),selections}}));
-  };
+  },true);
 }

@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -53,6 +55,23 @@ def test_repo_docs_are_user_facing() -> None:
     assert not bad, "仓库文档里出现了 vault 专属内容：\n" + "\n".join(bad)
 
 
+def _checkable_text(path: Path, raw: bytes) -> str:
+    text = raw.decode("utf-8")
+    # 渲染器用 U+FFFD 替换无效码点。仅认可清单入口中这一处完整的条件表达式。
+    if path.parent == ROOT / "static" / "answer" and path.suffix == ".js" and "\ufffd" in text:
+        manifest = json.loads((path.parent / "manifest.json").read_text(encoding="utf-8"))
+        if path.name == manifest["entry"]:
+            assert hashlib.sha256(raw).hexdigest() == manifest["files"][path.name]["sha256"]
+            text = re.sub(r'(\w+)>1114111\?"\ufffd":String\.fromCodePoint\(\1\)', "", text, count=1)
+    return text
+
+
+def test_replacement_character_in_user_text_is_still_detected() -> None:
+    path = ROOT / "static" / "js" / "example.js"
+    sample = '标题\ufffd t>1114111?"\ufffd":String.fromCodePoint(t)'
+    assert _checkable_text(path, sample.encode()).count("\ufffd") == 2
+
+
 def test_no_mojibake() -> None:
     """R7：合法 UTF-8，且没有按 GBK 回写留下的乱码标记。"""
     bad: list[str] = []
@@ -60,7 +79,7 @@ def test_no_mojibake() -> None:
         for p in _repo_text_files(suffix):
             raw = p.read_bytes()
             try:
-                text = raw.decode("utf-8")
+                text = _checkable_text(p, raw)
             except UnicodeDecodeError as exc:
                 bad.append(f"{p.relative_to(ROOT)} → 不是合法 UTF-8（{exc.reason}）")
                 continue
@@ -72,20 +91,30 @@ def test_no_mojibake() -> None:
 
 
 def test_host_port_overridable() -> None:
-    """R8：宿主机端口必须能被环境变量覆盖，否则换台机器就起不来。"""
+    """R8：只发布到宿主机回环，覆盖宿主端口不改变容器内服务地址。"""
+    import runpy
+
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    rules = runpy.run_path(str(ROOT / "tests/build_rules.py"))
+    services = rules["config"](compose)["services"]
     expected = {
-        "${API_PORT:-8001}:8001",
-        "${MYSQL_PORT:-3308}:3306",
-        "${REDIS_PORT:-6380}:6379",
+        "api": ["127.0.0.1:${API_PORT:-8001}:8001"],
+        "mysql": ["127.0.0.1:${MYSQL_PORT:-3308}:3306"],
+        "redis": ["127.0.0.1:${REDIS_PORT:-6380}:6379"],
+        "worker": [],
     }
-    bindings = re.findall(r'^    ports:\s*\n((?:^      [^\n]+\n)+)', compose, re.MULTILINE)
-    actual = [
-        line.strip()[2:].strip().strip('"').strip("'")
-        for block in bindings for line in block.splitlines()
-        if line.strip().startswith("- ")
-    ]
-    assert sorted(actual) == sorted(expected)
+    assert services.keys() == expected.keys()
+    for name, bindings in expected.items():
+        assert services[name].get("ports", []) == bindings, name
+        assert "network_mode" not in services[name], name
+    api = services["api"]["environment"]
+    assert api["FINRAG_HOST"] == "0.0.0.0"
+    assert api["FINRAG_PORT"] == "8001"
+    for name in ("api", "worker"):
+        env = services[name]["environment"]
+        assert env["DB_HOST"] == "mysql", name
+        assert env["DB_PORT"] == "3306", name
+        assert env["REDIS_URL"] == "redis://redis:6379/0", name
 
 
 def test_refusal_sentence_exact() -> None:

@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from uuid import uuid4
 
+from active_corpus import current as current_corpus
 from cite_check import CITE_RE, find_cite_hit
 from evidence_spans import claim_spans
 from page_coordinates import boundaries, chunk_proof, continuous
@@ -114,7 +115,11 @@ def build_evidence(lease, windows: list[dict], *, parent: dict | None = None) ->
     for source in sources:
         if labels[source["id"]] > 1 or source.get("ambiguous"):
             source["id"] = uuid4().hex
+    versions = {}
+    if corpus := current_corpus():
+        versions["publication_versions"] = {s["doc_id"]: corpus.names[s["doc_id"]] for s in sources}
     return {
+        **versions,
         "version": 1, "turn_id": uuid4().hex, "answer_version": digest(answer),
         "doc_id": lease.scope, "scope": lease.scopes, "sources": sources,
         "claims": claims, **(parent or {}),

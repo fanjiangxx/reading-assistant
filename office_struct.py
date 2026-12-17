@@ -11,8 +11,12 @@ from __future__ import annotations
 
 import logging
 import os
-import re
+import posixpath
 import zipfile
+from bisect import bisect_right
+from collections import Counter
+from heapq import merge
+from io import BytesIO
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -24,6 +28,8 @@ _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _C = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+_P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _MAX_BLOCK = 2200
 _MAX_TOTAL = 5000
 
@@ -47,18 +53,22 @@ def _table_markdown(rows: list[list[str]]) -> str:
     return "\n".join(lines)[:_MAX_BLOCK]
 
 
-def _docx_tables(path: Path) -> list[tuple[str, str]]:
-    """返回 [(用于定位页面的关键文本, Markdown)]，只保留有合并/较宽的表。"""
+def _docx_tables(path: Path | BytesIO) -> list[tuple[str, str]]:
+    """返回 [(用于定位页面的原表文本, Markdown)]，只保留有合并/较宽的表。"""
     with zipfile.ZipFile(path) as zf:
         root = ET.fromstring(zf.read("word/document.xml"))
     result: list[tuple[str, str]] = []
     for tbl in root.iter(f"{_W}tbl"):
         rows: list[list[str]] = []
+        cells = []
         has_merge = False
         for tr in tbl.findall(f"{_W}tr"):
             row: list[str] = []
             for tc in tr.findall(f"{_W}tc"):
-                value = _clean_cell(_text(tc, f"{_W}t"))
+                raw = _text(tc, f"{_W}t")
+                if raw:
+                    cells.append(raw)
+                value = _clean_cell(raw)
                 span = 1
                 vmerge = None
                 pr = tc.find(f"{_W}tcPr")
@@ -88,58 +98,123 @@ def _docx_tables(path: Path) -> list[tuple[str, str]]:
         md = _table_markdown(rows)
         if not md:
             continue
-        key = next(
-            (c for r in rows for c in r if len(c) >= 4 and not c.isdigit()),
-            "",
-        )
-        if key:
-            result.append((key, md))
+        if any(len(t) >= 4 and not t.isdigit() for t in cells):
+            result.append((" ".join(cells), md))
     return result
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", "", text or "")
+    return " ".join(text.split())
 
 
-def _find_page(doc: pymupdf.Document, needle: str) -> int | None:
-    want = _norm(needle)
-    if not want:
-        return None
-    for i in range(doc.page_count):
-        if want in _norm(doc.load_page(i).get_text()):
-            return i + 1
-    return None
+def _occurrences(text: str, key: str):
+    pattern = f" {key} "
+    start = text.find(pattern)
+    while start >= 0:
+        yield start, -(start + len(key)), key
+        start = text.find(pattern, start + 1)
 
 
-def _append_to_page(chunks: list[dict], page: int, block: str) -> bool:
-    for ch in chunks:
-        if int(ch.get("page") or 0) == page:
-            ch["text"] = (ch.get("text") or "") + block
+def _split_rival(key, pages, owner):
+    words = key.split()
+    if len(words) < 2:
+        return False
+    first = f" {words[0]} "
+    tail = None
+    for i, page in enumerate(pages):
+        regions = (page,)
+        if i == owner:
+            left, _, right = page.partition(f" {key} ")
+            regions = (left + " ", " " + right)
+        if tail and any(tail in region for region in regions):
             return True
+        tail = None
+        if not any(first in region for region in regions):
+            continue
+        # The longest complete prefix leaves a suffix shared by every shorter split.
+        low, high = 1, len(words)
+        while high - low > 1:
+            mid = (low + high) // 2
+            prefix = " " + " ".join(words[:mid]) + " "
+            if any(prefix in region for region in regions):
+                low = mid
+            else:
+                high = mid
+        tail = " " + " ".join(words[low:]) + " "
     return False
 
 
-def _attach_docx_tables(chunks: list[dict], source: Path, pdf: Path) -> int:
-    tables = _docx_tables(source)
-    if not tables:
-        return 0
-    doc = pymupdf.open(pdf)
-    attached = 0
-    total = 0
-    try:
-        for key, md in tables:
-            if total >= _MAX_TOTAL:
-                break
-            page = _find_page(doc, key)
-            if not page:
+def _table_pages(keys, pages):
+    parts = []
+    ends = []
+    offset = 0
+    for number, page in enumerate(pages, 1):
+        if part := _norm(page):
+            parts.append(part)
+            offset += len(part) + 1
+            ends.append((offset, number))
+    text = " " + " ".join(parts) + " "
+    found = {}
+    excluded = set()
+    previous, right = None, 0
+    # At a shared start the containing table must be considered first.
+    for start, negative_end, key in merge(*(_occurrences(text, key) for key in keys if key)):
+        end = -negative_end
+        if end <= right:
+            excluded.add(key)
+            continue
+        if start < right:
+            excluded.update((previous, key))
+        previous, right = key, end
+        page = bisect_right(ends, start, key=lambda bound: bound[0])
+        if key in found or end >= ends[page][0]:
+            excluded.add(key)
+        found[key] = page
+    padded = [f" {part} " for part in parts]
+    return {
+        k: ends[i][1] for k, i in found.items()
+        if k not in excluded and keys[k] == 1 and not _split_rival(k, padded, i)
+    }
+
+
+def _table_blocks(tables, pages):
+    keys = Counter(_norm(anchor) for anchor, _ in tables)
+    locations = _table_pages(keys, pages)
+    blocks = {}
+    for anchor, md in tables:
+        if number := locations.get(_norm(anchor)):
+            blocks.setdefault(number, []).append("【表格结构】\n" + md)
+    return blocks
+
+
+def _points(column) -> dict[int, str]:
+    points = {}
+    for raw, value in column:
+        if not raw or not raw.isascii() or not raw.isdecimal():
+            continue
+        digits = raw.lstrip("0") or "0"
+        if len(digits) > 10 or int(digits) > 0xFFFFFFFF:
+            continue
+        index = int(digits)
+        points[index] = "" if index in points else value.strip()
+    return points
+
+
+def _render_chart(title, series):
+    header = "【图表】" + (title + "：" if title else "")
+    body = ""
+    for name, categories, values in series:
+        labels, numbers = _points(categories), _points(values)
+        prefix = ("；" if body else "") + (name + "：" if name else "")
+        for index, label in sorted(labels.items()):
+            if not label:
                 continue
-            block = "\n【表格结构】\n" + md
-            if _append_to_page(chunks, page, block):
-                attached += 1
-                total += len(block)
-    finally:
-        doc.close()
-    return attached
+            pair = f"{prefix}{label}={numbers.get(index, '')}"
+            if len(header) + len(body) + len(pair) > _MAX_BLOCK:
+                return header + body if body else ""
+            body += pair
+            prefix = "，"
+    return header + body if body else ""
 
 
 def _chart_text(chart_xml: bytes) -> str:
@@ -147,99 +222,156 @@ def _chart_text(chart_xml: bytes) -> str:
     title = ""
     t = root.find(f".//{_C}chart/{_C}title")
     if t is not None:
-        title = "".join(x.text or "" for x in t.iter(f"{_A}t")).strip()
-    if not title:
-        v = t.find(f".//{_C}v") if t is not None else None
-        title = (v.text or "").strip() if v is not None else ""
-    parts: list[str] = []
+        title = _text(t, f"{_A}t") or (t.findtext(f".//{_C}v") or "").strip()
+    series = []
     for ser in root.iter(f"{_C}ser"):
-        name_el = ser.find(f".//{_C}tx//{_C}v")
-        name = (name_el.text or "").strip() if name_el is not None else ""
-        cats = [p.findtext(f"{_C}v") or "" for p in ser.findall(f".//{_C}cat//{_C}pt")]
-        vals = [p.findtext(f"{_C}v") or "" for p in ser.findall(f".//{_C}val//{_C}pt")]
-        pairs = [
-            f"{c}={v}" for c, v in zip(cats, vals, strict=False) if (c or "").strip() or (v or "").strip()
+        name = (ser.findtext(f".//{_C}tx//{_C}v") or "").strip()
+        columns = [
+            [(p.get("idx"), p.findtext(f"{_C}v") or "") for p in ser.findall(f"./{_C}{tag}//{_C}pt")]
+            for tag in ("cat", "val")
         ]
-        if pairs:
-            parts.append((name + "：" if name else "") + "，".join(pairs))
-    if not parts:
-        return ""
-    body = "；".join(parts)
-    if title:
-        return f"【图表】{title}：{body}"[:_MAX_BLOCK]
-    return f"【图表】{body}"[:_MAX_BLOCK]
+        series.append((name, *columns))
+    return _render_chart(title, series)
 
 
-def _pptx_charts(source: Path) -> dict[int, list[str]]:
-    """slide 号 → 图表文本（1 起）。"""
-    result: dict[int, list[str]] = {}
-    with zipfile.ZipFile(source) as zf:
-        names = {
-            n
-            for n in zf.namelist()
-            if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)
-        }
-        for name in sorted(names, key=lambda x: int(re.search(r"(\d+)\.xml$", x).group(1))):
-            idx = int(re.search(r"(\d+)\.xml$", name).group(1))
-            rels_name = f"ppt/slides/_rels/slide{idx}.xml.rels"
-            if rels_name not in zf.namelist():
-                continue
-            rels = ET.fromstring(zf.read(rels_name))
-            for rel in rels.findall(f"{_REL}Relationship"):
-                target = rel.get("Target") or ""
-                if "/chart" not in target.lower():
-                    continue
-                part = "ppt/" + target.replace("../", "")
-                if part not in zf.namelist():
-                    continue
-                text = _chart_text(zf.read(part))
-                if text:
-                    result.setdefault(idx, []).append(text[:_MAX_BLOCK])
+def _slide_order(ids, refs):
+    mapping = dict(refs)
+    if len(refs) != len(mapping) or not all(key and mapping.get(key) for key in ids):
+        return []
+    order = [mapping[key] for key in ids]
+    return order if len(order) == len(set(order)) else []
+
+
+def _relations(zf, owner, kind):
+    folder, name = posixpath.split(owner)
+    rels = ET.fromstring(zf.read(f"{folder}/_rels/{name}.rels"))
+    result = []
+    for rel in rels.findall(f"{_REL}Relationship"):
+        if rel.get("Type") != f"{_R}/{kind}" or rel.get("TargetMode", "Internal") != "Internal":
+            continue
+        target = posixpath.normpath(posixpath.join(folder, rel.get("Target") or "")).lstrip("/")
+        if target.startswith("ppt/"):
+            result.append((rel.get("Id"), target))
     return result
 
 
-def _attach_pptx_charts(chunks: list[dict], source: Path) -> int:
-    charts = _pptx_charts(source)
-    attached = 0
-    for slide, texts in charts.items():
-        block = "\n" + "\n".join(texts)
-        if _append_to_page(chunks, slide, block):
-            attached += 1
-    return attached
+def _pptx_charts(source: Path | BytesIO):
+    slides = []
+    with zipfile.ZipFile(source) as zf:
+        members = zf.namelist()
+        if len(members) != len(set(members)):
+            return []
+        manifest = "ppt/presentation.xml"
+        root = ET.fromstring(zf.read(manifest))
+        ids = [s.get(f"{{{_R}}}id") for s in root.findall(f"{_P}sldIdLst/{_P}sldId")]
+        for part in _slide_order(ids, _relations(zf, manifest, "slide")):
+            slide = ET.fromstring(zf.read(part))
+            labels = tuple(t for p in slide.iter(f"{_A}p") if (t := _text(p, f"{_A}t")))
+            chart_ids = [c.get(f"{{{_R}}}id") for c in slide.iter(f"{_C}chart")]
+            texts = []
+            if chart_ids and slide.get("show", "1") in ("1", "true"):
+                refs = _relations(zf, part, "chart")
+                for name in _slide_order(chart_ids, refs):
+                    if value := _chart_text(zf.read(name)):
+                        texts.append(value)
+            slides.append((labels, texts))
+    return slides
+
+
+def _ordered(text, labels):
+    cursor = 0
+    for label in labels:
+        start = text.find(f" {label} ", cursor)
+        if start < 0:
+            return False
+        cursor = start + 1 + len(label)
+    return True
+
+
+def _slide_blocks(slides, pages):
+    if len(slides) != len(pages):
+        return {}
+    anchors = [tuple(_norm(t) for t in labels) for labels, _ in slides]
+    signatures = [frozenset(Counter(" ".join(group).split()).items()) for group in anchors]
+    sources = Counter(signatures)
+    candidates = Counter()
+    blocks = {}
+    for i, page in enumerate(pages):
+        text = " " + _norm(page) + " "
+        owners = [
+            j for j, labels in enumerate(anchors)
+            if labels and all(labels) and _ordered(text, labels)
+        ]
+        candidates.update(owners)
+        charts = slides[i][1]
+        if owners == [i] and charts and sources[signatures[i]] == 1:
+            blocks[i + 1] = charts
+    return {n: texts for n, texts in blocks.items() if candidates[n - 1] == 1}
+
+
+def _page_texts(pdf: Path) -> list[str]:
+    with pymupdf.open(pdf) as doc:
+        return [page.get_text() for page in doc]
+
+
+def _match_blocks(source: Path | BytesIO, suffix: str, read_pages) -> dict[int, list[str]]:
+    if suffix == ".pptx":
+        slides = _pptx_charts(source)
+        return _slide_blocks(slides, read_pages()) if slides else {}
+    if suffix == ".docx":
+        tables = _docx_tables(source)
+        return _table_blocks(tables, read_pages()) if tables else {}
+    return {}
+
+
+def _page_blocks(source: Path, pdf: Path | None) -> dict[int, list[str]]:
+    if pdf is None:
+        return {}
+    return _match_blocks(source, source.suffix.lower(), lambda: _page_texts(pdf))
+
+
+def published_blocks(source: bytes, suffix: str, preview: bytes, page: int) -> list[str] | None:
+    """Only use the two verified objects of this publication, without reopening paths."""
+    with pymupdf.open("pdf", stream=preview) as pdf:
+        if not 1 <= page <= pdf.page_count:
+            return None
+        blocks = _match_blocks(BytesIO(source), suffix, lambda: [p.get_text() for p in pdf])
+        return blocks.get(page, [])
 
 
 def structure_blocks(source: Path, pdf: Path | None, page: int) -> list[str]:
-    """某一页的结构文本（DOCX 表格 / PPTX 图表），供「看原件 → 结构」展示。"""
+    """返回可与预览页对应的结构文本。"""
     try:
-        suffix = source.suffix.lower()
-        if suffix == ".pptx":
-            return _pptx_charts(source).get(int(page), [])
-        if suffix == ".docx" and pdf is not None:
-            blocks: list[str] = []
-            doc = pymupdf.open(pdf)
-            try:
-                for key, md in _docx_tables(source):
-                    if _find_page(doc, key) == int(page):
-                        blocks.append("【表格结构】\n" + md)
-            finally:
-                doc.close()
-            return blocks
+        return _page_blocks(source, pdf).get(int(page), [])
     except Exception:  # noqa: BLE001
         logger.exception("读取页面结构失败：%s p.%s", source.name, page)
-    return []
+        return []
 
 
 def attach_office_structure(chunks: list[dict], source: Path, pdf: Path) -> int:
-    """把 DOCX 表格结构 / PPTX 图表数据追加到对应页的 chunk 文本里。"""
+    """把已定位的结构文本追加到对应页的首个块。"""
     raw = (os.getenv("FINRAG_OFFICE_STRUCT") or "1").strip().lower()
     if raw in ("0", "false", "no", "off"):
         return 0
     try:
-        suffix = source.suffix.lower()
-        if suffix == ".docx":
-            return _attach_docx_tables(chunks, source, pdf)
-        if suffix == ".pptx":
-            return _attach_pptx_charts(chunks, source)
+        pages = _page_blocks(source, pdf)
+        first = {}
+        for chunk in chunks:
+            first.setdefault(int(chunk.get("page") or 0), chunk)
+        attached = total = 0
+        for number, texts in pages.items():
+            if number not in first:
+                continue
+            chunk = first[number]
+            if source.suffix.lower() == ".pptx":
+                texts = ["\n".join(texts)]
+            for text in texts:
+                if source.suffix.lower() == ".docx" and total >= _MAX_TOTAL:
+                    return attached
+                chunk["text"] = (chunk.get("text") or "") + "\n" + text
+                attached += 1
+                total += 1 + len(text)
+        return attached
     except Exception:  # noqa: BLE001
         logger.exception("Office 结构补强失败：%s", source.name)
-    return 0
+        return 0

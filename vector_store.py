@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
+from active_corpus import binding as current_corpus
 from project_env import startup_environment
 
 _ROOT = Path(__file__).resolve().parent
@@ -91,32 +92,69 @@ def _get_store() -> Chroma:
         return _store
 
 
-def wipe_persist_dir() -> None:
-    """丢掉损坏的 Chroma 落盘目录并清空进程内句柄；下次 _get_store 会建空库。"""
-    global _store
-    with _STORE_LOCK:
-        _store = None
-    if _PERSIST_DIR.exists():
-        shutil.rmtree(_PERSIST_DIR, ignore_errors=True)
-        logger.warning("已清除损坏的 chroma_db：%s", _PERSIST_DIR)
+def _document_rows(store: Chroma, doc_id: str) -> dict[str, dict]:
+    current = store.get(where={"doc_id": doc_id}, include=["documents", "metadatas"])
+    rows = {}
+    for key, metadata, text in zip(
+        current["ids"], current["metadatas"], current["documents"], strict=True
+    ):
+        if metadata["doc_id"] != doc_id:
+            raise ValueError("向量索引返回了其他文档的切块。")
+        rows[key] = dict(id=key, doc_id=doc_id, page=metadata["page"], text=text)
+    return rows
+
+
+@contextmanager
+def replace_doc_chunks(doc_id: str, chunks: list[dict]):
+    """仅更新本书；沿用 Chroma 的 upsert，写入成功后才移除多余旧块。"""
+    store = _get_store()
+    old = _document_rows(store, doc_id)
+    expected = {c["id"]: {k: c[k] for k in ("id", "doc_id", "page", "text")} for c in chunks}
+    if len(expected) != len(chunks) or any(c["doc_id"] != doc_id for c in chunks):
+        raise ValueError("切块与文档不匹配。")
+    added = add_chunks(chunks)
+    stale = old.keys() - expected.keys()
+    try:
+        if stale:
+            store.delete(ids=sorted(stale))
+        if _document_rows(store, doc_id) != expected:
+            raise RuntimeError("未能确认文档索引写入。")
+        yield len(stale), added
+    except BaseException:
+        try:
+            current = _document_rows(store, doc_id)
+            restore = [
+                row for key, row in old.items()
+                if current.get(key) != row and current.get(key) == expected.get(key)
+            ]
+            if restore:
+                add_chunks(restore)
+            extra = [key for key in expected.keys() - old.keys() if current.get(key) == expected[key]]
+            if extra:
+                store.delete(ids=extra)
+        except Exception:
+            logger.exception("本书索引回滚失败，请核查索引")
+        raise
 
 
 def delete_doc_chunks(doc_id: str) -> int:
-    """按 doc_id 删除向量库中该书的切块；返回删除条数。用于增量 upsert 前清旧版。"""
+    """按 doc_id 删除向量库中该书的切块；返回删除条数。"""
     did = (doc_id or "").strip()
     if not did:
         return 0
     store = _get_store()
     got = store.get(where={"doc_id": did}, include=[])
-    ids = list(got.get("ids") or [])
+    ids = list(got["ids"])
     if not ids:
         return 0
     store.delete(ids=ids)
+    if store.get(where={"doc_id": did}, include=[])["ids"] != []:
+        raise RuntimeError("未能确认该书的索引已删除。")
     return len(ids)
 
 
 def add_chunks(chunks: list[dict]) -> int:
-    """只追加嵌入，不清空集合。返回写入条数。"""
+    """以块 ID 写入嵌入，不清空集合。返回写入条数。"""
     if not chunks:
         return 0
     store = _get_store()
@@ -145,7 +183,7 @@ def ensure_indexed(chunks: list[dict], rebuild: bool | None = None) -> None:
     BM25 能搜到，dense 搜不到，RRF 把问题掩盖成“偶尔答不好”。
     T4 的 vector-only 评测就是被这个缺口带偏的（有整本书缺失）。
     """
-    if not chunks:
+    if not chunks or current_corpus() is not None:
         return
     store = _get_store()
     if rebuild is None:
@@ -188,6 +226,8 @@ def search(
     """
     raw = (os.environ.get("FINRAG_MAX_DISTANCE") or "12").strip()
     max_distance = float(raw)
+    if corpus := current_corpus():
+        return corpus.dense(query, k, doc_ids, doc_id, max_distance)
     kwargs: dict = {"k": k}
     scopes = [d for d in (doc_ids or []) if d]
     if scopes:

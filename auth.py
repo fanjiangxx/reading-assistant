@@ -199,6 +199,7 @@ def user_from_request(request: Request) -> dict | None:
     user = _fetch_user("id", uid)
     if user is not None:
         user.pop("password_hash", None)
+        request.state.publication_identity = (uid, payload.get("exp"))
     return user
 
 

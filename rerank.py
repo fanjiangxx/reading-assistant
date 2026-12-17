@@ -9,8 +9,11 @@ https://docs.langchain.com/oss/python/langchain/retrieval-optimization#rerank-re
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
+from collections.abc import Mapping, Sequence
+from numbers import Real
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -47,6 +50,30 @@ def _get_model():
         return _MODEL
 
 
+class InvalidRerankScores(ValueError):
+    """The model did not return one finite score per candidate."""
+
+
+def _scores(raw, count):
+    if isinstance(raw, (str, bytes, bytearray, memoryview, Mapping)):
+        raise InvalidRerankScores
+    if not isinstance(raw, Sequence):
+        from numpy import ndarray
+
+        if not isinstance(raw, ndarray) or raw.ndim != 1 or raw.dtype.kind not in "iuf":
+            raise InvalidRerankScores
+    try:
+        values = list(raw)
+        if len(values) != count or any(isinstance(v, bool) or not isinstance(v, Real) for v in values):
+            raise InvalidRerankScores
+        scores = [float(v) for v in values]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InvalidRerankScores from exc
+    if not all(map(math.isfinite, scores)):
+        raise InvalidRerankScores
+    return scores
+
+
 def rerank_hits(
     query: str,
     hits: list[dict],
@@ -54,7 +81,7 @@ def rerank_hits(
     top_n: int = 5,
 ) -> list[dict]:
     """按 (query, text) 交叉编码打分，取 top_n；空列表原样返回。"""
-    if not hits:
+    if not hits or top_n <= 0:
         return []
     q = (query or "").strip()
     if not q:
@@ -68,12 +95,12 @@ def rerank_hits(
         pairs.append((q, text or " "))
 
     model = _get_model()
-    scores = model.predict(pairs)
-    scored = list(zip(hits, scores, strict=False))
-    scored.sort(key=lambda x: float(x[1]), reverse=True)
+    scores = _scores(model.predict(pairs), len(pairs))
+    scored = list(zip(hits, scores, strict=True))
+    scored.sort(key=lambda x: x[1], reverse=True)
     out: list[dict] = []
-    for hit, score in scored[: max(1, top_n)]:
+    for hit, score in scored[:top_n]:
         row = dict(hit)
-        row["rerank_score"] = float(score)
+        row["rerank_score"] = score
         out.append(row)
     return out

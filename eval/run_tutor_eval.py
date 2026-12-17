@@ -33,8 +33,10 @@ if str(_ROOT) not in sys.path:
 from project_env import startup_environment
 
 with startup_environment(__name__, override=False):
+    from eval.answer_checks import location_status
+    from eval.selection import select_cases
     from eval.tutor_calls import run_case
-    from eval.tutor_evidence import evidence_ok
+    from eval.tutor_evidence import evidence_ok as evidence_ok
     from tutor_agent import run_tutor
 
 _REFUSE_MARKERS = (
@@ -71,12 +73,13 @@ def answer_ok(item: dict, answer: str) -> bool:
     if item.get("type") == "refuse":
         return any(m in answer for m in _REFUSE_MARKERS)
     a = _norm(answer)
-    if not all(_norm(k) in a for k in item.get("must_include") or []):
+    required = item.get("must_include") or []
+    alternatives = item.get("must_include_any") or []
+    if not a.strip() or not (required or alternatives):
         return False
-    for group in item.get("must_include_any") or []:
-        if not any(_norm(k) in a for k in group):
-            return False
-    return True
+    if not all(_norm(k).strip() and _norm(k) in a for k in required):
+        return False
+    return all(any(_norm(k).strip() and _norm(k) in a for k in group) for group in alternatives)
 
 
 def _safe_print(text: str) -> None:
@@ -101,17 +104,12 @@ def main() -> None:
 
     qpath = Path(__file__).with_name("tutor_questions.json")
     items = json.loads(qpath.read_text(encoding="utf-8"))
-    want_ids = {x.strip() for x in args.ids.split(",") if x.strip()}
-    if want_ids:
-        items = [x for x in items if x.get("id") in want_ids]
     if args.category:
         items = [x for x in items if x.get("category") == args.category]
-    if args.limit and args.limit > 0:
-        items = items[: args.limit]
-
+    items = select_cases(items, args.ids, args.limit)
     if not items:
-        _safe_print("没有匹配的题。")
-        return
+        _safe_print("未评测：题目为空、编号重复或选择不完整。")
+        raise SystemExit(1)
     if args.timeout_note:
         for item in items:
             _safe_print(
@@ -142,7 +140,10 @@ def main() -> None:
             _safe_print(q)
             status, answer, hits, calls = run_case(run_tutor, q, doc_id=item.get("doc_id"))
             a_ok = status == "ok" and answer_ok(item, answer)
-            e_ok = status == "ok" and evidence_ok(item, hits)
+            declared = item.get("type") == "refuse" or item.get("must_include") or item.get("must_include_any")
+            checked = status == "ok" and declared
+            location = location_status(item, hits) if status == "ok" else "unmeasured"
+            e_ok = location in {"exempt", "matched"}
             strict = a_ok and e_ok
             tool_ok = status == "ok" and "search_book" in (calls.tools or [])
             citations = _CITE_RE.findall(answer)
@@ -178,7 +179,10 @@ def main() -> None:
                         "doc_id": item.get("doc_id"),
                         "question": q,
                         "answer_ok": a_ok,
+                        "answer_status": ("matched" if a_ok else "miss") if checked else "unmeasured",
                         "evidence_ok": e_ok,
+                        "location_status": location,
+                        "support_status": "unmeasured",
                         "strict_ok": strict,
                         "tool_ok": tool_ok,
                         "run_status": status,

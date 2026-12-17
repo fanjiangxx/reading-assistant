@@ -1,0 +1,116 @@
+name: zhiye
+
+x-reader: &reader
+  image: zhiye-reader:local
+  pull_policy: never
+  restart: unless-stopped
+
+x-settings: &settings
+  DB_HOST: mysql
+  DB_NAME: zhiye_local
+  DB_USER: root
+  REDIS_URL: redis://redis:6379/0
+  FINRAG_DEMO_USER: demo
+  FINRAG_DB: mysql
+  FINRAG_VLM_CAPTION: "0"
+  HF_HUB_OFFLINE: "1"
+  ANONYMIZED_TELEMETRY: "false"
+  PYTHON_DOTENV_DISABLED: "1"
+  OMP_NUM_THREADS: "2"
+  OPENBLAS_NUM_THREADS: "1"
+  PYTHONUNBUFFERED: "1"
+
+services:
+  init:
+    <<: *reader
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    command: ["python", "local_site.py", "init"]
+    volumes:
+      - database_key:/database
+      - reader_identity:/api-keys
+      - book_identity:/worker-keys
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    depends_on:
+      init: {condition: service_completed_successfully}
+    environment:
+      MYSQL_DATABASE: zhiye_local
+      MYSQL_ROOT_PASSWORD_FILE: /database/password
+    volumes:
+      - database_key:/database:ro
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--protocol=tcp", "-h", "127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  redis:
+    image: redis:8.12-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  worker:
+    <<: *reader
+    command: ["python", "local_site.py", "publisher"]
+    environment: *settings
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    volumes:
+      - database_key:/database:ro
+      - book_identity:/identity:ro
+      - channel:/channel
+      - books:/catalog
+      - type: bind
+        source: ${ZHIYE_BGE_DIR:-../运行环境/知页104/models/bge-small-zh-v1.5-7999e1d33597}
+        target: /models/bge-small-zh-v1.5
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect('/channel/books.sock'); s.close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+  api:
+    <<: *reader
+    command: ["python", "local_site.py", "api"]
+    depends_on:
+      worker: {condition: service_healthy}
+    environment:
+      <<: *settings
+      FINRAG_HOST: 0.0.0.0
+      FINRAG_PORT: "8001"
+      FINRAG_DEMO_PASSWORD: ${ZHIYE_READER_PASSWORD:-demo123}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-}
+      FINRAG_MODEL: ${FINRAG_MODEL:-}
+    ports:
+      - "127.0.0.1:${ZHIYE_PORT:-8610}:8001"
+    volumes:
+      - database_key:/database:ro
+      - reader_identity:/identity:ro
+      - channel:/channel:ro
+      - notes:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/health',timeout=2).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 16
+volumes:
+  database_key:
+  reader_identity:
+  book_identity:
+  channel:
+  mysql_data:
+  redis_data:
+  books:
+  notes:

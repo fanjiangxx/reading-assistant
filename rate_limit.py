@@ -1,12 +1,4 @@
-"""接口限流：Redis 滑动窗口（limits 官方库的 MovingWindow）。
-
-为什么用它：限流是横切能力，自己用 INCR 手搓容易在并发/窗口边界出错；
-`limits` 是 Flask-Limiter / slowapi 的底层库，RedisStorage 支持滑动窗口。
-连不上 Redis 时**放行**（fail-open）：本地没装 Redis 不能把问答堵死，只记日志。
-
-身份：N3 阶段还没有登录（N4 才做 JWT），先按客户端 IP；N4 后把
-`identity` 换成 `user:{id}` 即可，调用方只传一个字符串。
-"""
+"""按身份使用滑动窗口。显式关闭 Redis 时只在本进程计数。"""
 
 from __future__ import annotations
 
@@ -21,11 +13,14 @@ import cache
 logger = logging.getLogger(__name__)
 
 _RETRY_SECONDS = 30
-
-_lock = threading.Lock()
+_lock = threading.RLock()
 _limiter = None
-_failed_until = 0.0
-_reason = ""
+_local_state = "unprobed"
+_probing = False
+_shared = None
+_confirmed = None
+_retry_at = 0.0
+_stats_retry_at = 0.0
 
 
 def _config() -> tuple[int, int]:
@@ -42,67 +37,128 @@ def _config() -> tuple[int, int]:
 
 
 def _get_limiter():
-    """惰性建 limiter；失败返回 None（30 秒后再试）。"""
-    global _limiter, _failed_until, _reason
-    now = time.monotonic()
-    if _limiter is not None:
-        return _limiter
-    if now < _failed_until:
-        return None
-    with _lock:
-        if _limiter is not None:
-            return _limiter
-        if time.monotonic() < _failed_until:
-            return None
-        try:
-            from limits import storage, strategies
+    global _limiter, _shared
+    from limits import storage, strategies
 
-            store = storage.RedisStorage(cache.url())
-            _limiter = strategies.MovingWindowRateLimiter(store)
-            _reason = ""
-            logger.info("限流已接 Redis：%s", cache.safe_url())
-        except Exception as exc:  # noqa: BLE001
-            _reason = f"{type(exc).__name__}: {exc}"[:200]
-            _failed_until = time.monotonic() + _RETRY_SECONDS
-            logger.warning("限流不可用，暂时放行：%s", _reason)
-            return None
-    return _limiter
+    if cache.mode() == "off":
+        if _limiter is None:
+            _limiter = strategies.MovingWindowRateLimiter(storage.MemoryStorage())
+        return _limiter
+    if _shared is None and time.monotonic() >= _retry_at:
+        store = storage.RedisStorage(cache.url(), **cache.redis_options())
+        _shared = strategies.MovingWindowRateLimiter(store)
+    return _shared
+
+
+def _backoff(limiter):
+    global _shared, _retry_at, _confirmed, _stats_retry_at
+    with _lock:
+        if limiter is _shared:
+            _confirmed = _shared = None
+            _stats_retry_at = 0.0
+            _retry_at = time.monotonic() + _RETRY_SECONDS
+            logger.warning("共享限流暂不可用，本轮降级")
+
+
+def _delay(limiter, rate, who, window):
+    global _stats_retry_at
+    if limiter is _shared and time.monotonic() < _stats_retry_at:
+        return window
+    try:
+        stats = limiter.get_window_stats(rate, "finrag", who)
+        seconds = max(1, math.ceil(float(stats.reset_time) - time.time()))
+    except Exception:
+        # hit 已拒绝。窗口详情失败不能改变准入结果。
+        with _lock:
+            if limiter is _shared:
+                _stats_retry_at = time.monotonic() + _RETRY_SECONDS
+        return window
+    with _lock:
+        if limiter is _shared:
+            _stats_retry_at = 0.0
+    return seconds
+
+
+def _admit(limiter, rate, who, info):
+    global _confirmed
+    if limiter is None:
+        return True, dict(info, degraded=True)
+    try:
+        accepted = limiter.hit(rate, "finrag", who)
+    except Exception:
+        if limiter is _limiter:
+            raise
+        _backoff(limiter)
+        return True, dict(info, degraded=True)
+    if limiter is _shared and _confirmed is not limiter:
+        with _lock:
+            if limiter is _shared:
+                _confirmed = limiter
+    if accepted:
+        return True, info
+    return False, dict(info, retry_after=_delay(limiter, rate, who, info["window"]))
 
 
 def check(identity: str) -> tuple[bool, dict]:
-    """返回 (是否放行, 说明)。说明里带 limit/window/retry_after 给前端提示。"""
-    global _limiter, _failed_until, _reason
-    per, window = _config()
-    who = (identity or "anonymous").strip() or "anonymous"
-    limiter = _get_limiter()
-    if limiter is None:
-        return True, {"limit": per, "window": window, "degraded": True}
-
+    global _local_state, _probing
     from limits import RateLimitItemPerSecond
 
+    per, window = _config()
+    info = {"limit": per, "window": window}
+    who = (identity or "anonymous").strip() or "anonymous"
     rate = RateLimitItemPerSecond(per, window)
-    try:
-        if limiter.hit(rate, "finrag", who):
-            return True, {"limit": per, "window": window}
-        stats = limiter.get_window_stats(rate, "finrag", who)
-        retry = max(1, math.ceil(float(stats.reset_time) - time.time()))
-        return False, {"limit": per, "window": window, "retry_after": retry}
-    except Exception as exc:  # noqa: BLE001
-        _limiter = None  # 下次 check 走 _failed_until 的快速放行，不反复等超时
-        _reason = f"{type(exc).__name__}: {exc}"[:200]
-        _failed_until = time.monotonic() + _RETRY_SECONDS
-        logger.warning("限流检查失败，本轮放行：%s", _reason)
-        return True, {"limit": per, "window": window, "degraded": True}
+    if cache.mode() == "off":
+        try:
+            with _lock:
+                local = _get_limiter()
+            result = _admit(local, rate, who, info)
+        except Exception:
+            _local_state = "failed"
+            raise
+        _local_state = "ready"
+        return result
+    active = _confirmed
+    if active is not None:
+        return _admit(active, rate, who, info)
+    # RedisStorage 惰性连接，首个 hit 才能证实可用。
+    with _lock:
+        if _probing:
+            return True, dict(info, degraded=True)
+        _probing = True
+        try:
+            try:
+                shared = _get_limiter()
+            except Exception:
+                _backoff(None)
+                shared = None
+            return _admit(shared, rate, who, info)
+        finally:
+            _probing = False
 
 
 def status() -> dict:
-    """给 /version 用；不主动连 Redis，避免健康检查拖慢。"""
     per, window = _config()
+    mode = cache.mode()
+    local = mode == "off"
+    if local:
+        state, backend = _local_state, "memory"
+    elif _confirmed is not None:
+        state = "degraded" if _stats_retry_at else "ready"
+        backend = "redis"
+    elif _retry_at:
+        state, backend = "unavailable", "fallback"
+    else:
+        state, backend = "unprobed", "unknown"
     return {
-        "enabled": True,
+        "enabled": state in {"ready", "degraded"},
         "limit": per,
         "window": window,
-        # 有缓存连接就说明 Redis 在；_limiter 可能还没被第一次请求初始化。
-        "backend": "redis" if cache.client() is not None else "fallback",
-        "reason": _reason,
+        "mode": mode,
+        "backend": backend,
+        "state": state,
+        "reason": "unavailable"
+        if state in {"unavailable", "degraded"}
+        else "failed"
+        if state == "failed"
+        else "",
     }

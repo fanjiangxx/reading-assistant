@@ -176,6 +176,7 @@ def append(
     history=None,
     parent=None,
     explicit_scope=False,
+    before_write=None,
 ):
     sid = (session_id or "").strip()
     text = (content or "").strip()
@@ -192,6 +193,8 @@ def append(
             meta = {**(meta or {}), "question_id": parent.question_id}
     title = text[:_TITLE_LEN] if role == "user" else ""
     local = storage() == "memory"
+    if before_write is not None:
+        before_write()
     try:
         with access(cursor, sid, write=True) as cur:
             _verify(sid, owner_id)

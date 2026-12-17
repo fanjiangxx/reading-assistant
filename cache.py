@@ -1,19 +1,11 @@
-"""Redis 薄层：会话缓存 + 运行统计。
-
-设计约束与 db.py 一致：**调用方不被绑死**。Redis 连不上时 `client()` 返回 None，
-会话继续读 MySQL / 内存，限流放行；只是没有缓存加速。`FINRAG_REDIS=off` 可强制关。
-
-只做两件事：
-- JSON 读写（会话整段消息缓存，TTL 见 FINRAG_CACHE_TTL）
-- 轻量计数器（缓存命中/失效，给 /version 看，不参与业务判断）
-"""
+"""可选 Redis 缓存。只有实际读写建立连接，状态读取不执行服务命令。"""
 
 from __future__ import annotations
 
 import json
 import logging
 import os
-import re
+import threading
 import time
 
 logger = logging.getLogger(__name__)
@@ -24,9 +16,9 @@ _RETRY_SECONDS = 30
 # P3：书库列表短缓存。写 documents / 上传 / 删除时统一删这个 key。
 LIBRARY_KEY = "finrag:lib:v1"
 
-_cached: bool | None = None
-_reason = ""
+_lock = threading.RLock()
 _client = None
+_connecting = False
 _retry_at = 0.0
 
 
@@ -53,100 +45,104 @@ def library_ttl() -> int:
         return 15
 
 
-def safe_url() -> str:
-    """日志/接口里不暴露密码。"""
-    return re.sub(r"://[^/@]+@", "://***@", url())
+def redis_options():
+    from redis.backoff import NoBackoff
+    from redis.retry import Retry
+
+    return {"retry": Retry(NoBackoff(), 0), "socket_connect_timeout": 1, "socket_timeout": 1}
+
+
+def _offline(conn):
+    global _client, _retry_at
+    with _lock:
+        if _client is conn:
+            _client = None
+            _retry_at = time.monotonic() + _RETRY_SECONDS
+            logger.warning("缓存暂不可用")
 
 
 def client():
-    """惰性建连接并 ping 一次；不可用返回 None（进程内缓存结果，失败 30 秒后重试）。"""
-    global _cached, _reason, _client, _retry_at
-    if _cached is True:
-        return _client
-    now = time.monotonic()
-    if _cached is False and now < _retry_at:
-        return None
+    global _client, _retry_at, _connecting
     if mode() == "off":
-        _cached, _client, _reason = False, None, "FINRAG_REDIS=off（强制降级）"
         return None
-    try:
-        import redis  # 延迟导入：没装也能跑降级路径
+    with _lock:
+        if _client is not None or _connecting or time.monotonic() < _retry_at:
+            return _client
+        _connecting = True
+        try:
+            import redis
 
-        conn = redis.Redis.from_url(
-            url(),
-            decode_responses=True,
-            socket_connect_timeout=1,
-            socket_timeout=1,
-            health_check_interval=30,
-        )
-        conn.ping()
-    except Exception as exc:  # noqa: BLE001
-        _cached, _client = False, None
-        _reason = f"{type(exc).__name__}: {exc}"[:200]
-        _retry_at = now + _RETRY_SECONDS
-        logger.warning("Redis 不可用，缓存/限流降级：%s", _reason)
-        return None
-
-    _cached, _client, _reason = True, conn, ""
-    logger.info("Redis 已连接：%s", safe_url())
-    return _client
+            conn = redis.Redis.from_url(
+                url(), decode_responses=True, health_check_interval=30, **redis_options()
+            )
+            if not conn.ping():
+                _offline(None)
+                return None
+        except Exception:
+            _offline(None)
+            return None
+        finally:
+            _connecting = False
+        _client = conn
+        _retry_at = 0.0
+        return conn
 
 
 def get_json(key: str):
-    """读 JSON；未命中/不可用返回 None。"""
     conn = client()
     if conn is None:
         return None
     try:
         raw = conn.get(key)
-    except Exception:  # noqa: BLE001
-        logger.exception("Redis GET 失败：%s", key)
+    except Exception:
+        _offline(conn)
         return None
     if raw is None:
         return None
     try:
         return json.loads(raw)
-    except Exception:  # noqa: BLE001
-        logger.warning("缓存内容不是合法 JSON，忽略：%s", key)
+    except (TypeError, ValueError, RecursionError):
+        logger.warning("缓存内容无法读取")
         return None
 
 
 def set_json(key: str, value, ttl: int | None = None) -> bool:
-    """写 JSON；ttl 秒。不可用返回 False，不抛异常。"""
     conn = client()
     if conn is None:
         return False
     try:
         payload = json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError, RecursionError):
+        return False
+    try:
         if ttl and ttl > 0:
             conn.set(key, payload, ex=ttl)
         else:
             conn.set(key, payload)
         return True
-    except Exception:  # noqa: BLE001
-        logger.exception("Redis SET 失败：%s", key)
+    except Exception:
+        _offline(conn)
         return False
 
 
 def delete(*keys: str) -> None:
-    conn = client()
-    if conn is None or not keys:
+    if not keys:
         return
-    try:
-        conn.delete(*keys)
-    except Exception:  # noqa: BLE001
-        logger.exception("Redis DEL 失败：%s", keys)
+    conn = client()
+    if conn is not None:
+        try:
+            conn.delete(*keys)
+        except Exception:
+            _offline(conn)
 
 
 def bump(name: str, amount: int = 1) -> None:
-    """轻量统计计数器；失败静默（不能因为统计拖垮问答）。"""
     conn = client()
-    if conn is None:
-        return
-    try:
-        conn.incrby(f"finrag:stat:{name}", amount)
-    except Exception:  # noqa: BLE001
-        logger.debug("Redis 统计失败：%s", name, exc_info=True)
+    if conn is not None:
+        try:
+            conn.incrby(f"finrag:stat:{name}", amount)
+        except Exception:
+            _offline(conn)
 
 
 def stats(names: tuple[str, ...]) -> dict:
@@ -155,47 +151,27 @@ def stats(names: tuple[str, ...]) -> dict:
         return {}
     try:
         values = conn.mget([f"finrag:stat:{n}" for n in names])
+    except Exception:
+        _offline(conn)
+        return {}
+    try:
         return {n: int(v or 0) for n, v in zip(names, values, strict=False)}
-    except Exception:  # noqa: BLE001
-        logger.exception("Redis 统计读取失败")
+    except (TypeError, ValueError):
         return {}
 
 
 def status() -> dict:
-    """给 /version 用：缓存到底有没有真的接上（会 ping 一次，不只信缓存的旧结论）。"""
-    global _cached, _client, _reason, _retry_at
-    conn = client()
-    if conn is not None:
-        try:
-            conn.ping()
-        except Exception as exc:  # noqa: BLE001
-            _cached, _client = False, None
-            _reason = f"{type(exc).__name__}: {exc}"[:200]
-            _retry_at = time.monotonic() + _RETRY_SECONDS
-            logger.warning("Redis 连接已失效：%s", _reason)
-            conn = None
-    ok = conn is not None
-    out = {
-        "backend": "redis" if ok else "fallback",
-        "mode": mode(),
-        "url": safe_url(),
-        "reason": _reason,
+    selected = mode()
+    if selected == "off":
+        state = "disabled"
+    elif _client is not None:
+        state = "ready"
+    else:
+        state = "unavailable" if _retry_at else "unprobed"
+    return {
+        "backend": "redis" if state == "ready" else "fallback",
+        "mode": selected,
+        "state": state,
+        "url": "",
+        "reason": "unavailable" if state == "unavailable" else "",
     }
-    if ok:
-        try:
-            out["keys"] = int(conn.dbsize())
-            out["server"] = str(conn.info("server").get("redis_version") or "")
-            out["stats"] = stats(
-                (
-                    "sess_hit",
-                    "sess_miss",
-                    "sess_set",
-                    "sess_del",
-                    "lib_hit",
-                    "lib_miss",
-                    "lib_set",
-                )
-            )
-        except Exception:  # noqa: BLE001
-            logger.debug("Redis status 读取失败", exc_info=True)
-    return out

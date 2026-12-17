@@ -1,3 +1,4 @@
+import { finishedRound, observeTurn, receivedRound } from "./rounds.js";
 import { showAuthGate } from "./auth.js";
 import { openStream, stopOnUnload } from "./account-stream.js";
 import {
@@ -11,8 +12,8 @@ import {
 } from "./chat-render.js";
 import { showToast } from "./library.js";
 import { refreshNotes } from "./notes.js";
-import { refreshSessionTree } from "./sessions.js";
-import { discardFollowDraft, input, runs, state } from "./state.js";
+import { receiptFailure, reconcileRun, refreshSessionTree } from "./sessions.js";
+import { discardFollowDraft, input, returnQuestion, runs, state } from "./state.js";
 
 function stopUrl(run) {
   return "/sessions/stop?session_id=" + encodeURIComponent(run.sid) +
@@ -21,18 +22,21 @@ function stopUrl(run) {
 
 const failures = new Set(["rate_limited", "aborted", "error"]);
 
+function visible(run) {
+  return run.sid===state.currentSessionId && run.docId===state.selectedBook;
+}
+
 function live(run) {
-  return run && !run.done && runs.get(run.sid) === run;
+  return run && !run.done && !run.closing && runs.get(run.sid) === run;
 }
 
 async function boundedRequest(url, method) {
   const controller = new AbortController();
   let timer;
   try {
-    const request = fetch(url, {method, signal: controller.signal})
+    const request = fetch(url, {method, cache:"no-store", signal: controller.signal})
       .then(async (response) => {
-        if (!response.ok) throw new Error();
-        return {body: await response.json(), headers: response.headers};
+        return {ok:response.ok,body: await response.json(), headers: response.headers};
       });
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => {
@@ -49,7 +53,7 @@ async function boundedRequest(url, method) {
 function retryStop(run) {
   run.stopping = false;
   run.stopFailed = true;
-  if (run.sid === state.currentSessionId) {
+  if (visible(run)) {
     showToast("未确认停止，草稿已保留。请再次点停止重试。", "err");
   }
 }
@@ -57,7 +61,7 @@ function retryStop(run) {
 export async function stopRun(run) {
   if (!live(run) || run.stopping) return;
   if (run.committed) {
-    if (run.sid === state.currentSessionId) showToast("回答已保存，正在接收剩余内容");
+    if (visible(run)) showToast("回答已保存，正在接收剩余内容");
     return;
   }
   run.stopping = true;
@@ -69,17 +73,24 @@ export async function stopRun(run) {
     return;
   }
   if (!live(run)) return;
-  const {body, headers} = result;
+  const {body, headers, ok} = result;
+  if (body?.session_id!=null && body.session_id!==run.sid || body?.rid!=null && body.rid!==run.rid)
+    return retryStop(run);
+  const issue=receiptFailure(body);
+  if (issue) return failStorage(run,issue);
+  if (!ok) return retryStop(run);
+  const accepted=body && (body.ok===true || body.ok===undefined);
   if (failures.has(body?.status)) {
     settleRun(run, body.status);
-  } else if (body?.ok === true && body.status === "finished") {
+  } else if (accepted && body.status === "finished") {
     // 持久化先于最后一个事件的交付。仍由本轮流收尾。
     run.committed = true;
     run.stopping = run.stopFailed = false;
+    run.stopId = headers?.get?.("X-Question-Id");
     run.digest = headers?.get?.("X-Answer-SHA256");
     if (run.disconnected) recoverTail(run);
     else run.tailTimer = setTimeout(() => recoverTail(run), 8000);
-  } else if (body?.ok === true && (body.status === "stopped" || body.status === undefined)) {
+  } else if (accepted && (body.status==="stopped" || body.ok===true && body.status===undefined)) {
     settleRun(run, "stopped");
   } else {
     retryStop(run);
@@ -87,24 +98,15 @@ export async function stopRun(run) {
 }
 
 async function verifiedAnswer(run) {
-  if (!run.digest || !window.crypto?.subtle) return null;
+  if (!run.stopId || !run.digest || !window.crypto?.subtle) return null;
   const params = new URLSearchParams({session_id:run.sid, doc_id:run.docId});
-  const {body} = await boundedRequest("/sessions/messages?" + params, "GET");
-  if (!Array.isArray(body?.messages) || body.ok === false) return null;
-  const encoder = new TextEncoder();
-  for (let i = body.messages.length - 1; i >= 0; i--) {
-    const row = body.messages[i];
-    if (!live(run)) return null;
-    if (row?.role !== "assistant" || typeof row.content !== "string") continue;
-    const hash = await crypto.subtle.digest("SHA-256", encoder.encode(row.content));
-    const hex = Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, "0")).join("");
-    if (hex === run.digest) {
-      run.evidence=row.meta?.evidence_v1;
-      if (Array.isArray(row.hits) && !row.meta?.hits_source) run.hits=row.hits;
-      return row.content;
-    }
-  }
-  return null;
+  const {body,ok} = await boundedRequest("/sessions/messages?" + params, "GET");
+  if (!ok || !Array.isArray(body?.messages) || "ok" in body && body.ok!==true ||
+      body.session_id!=null && body.session_id!==run.sid ||
+      body.doc_id!=null && body.doc_id!==run.docId) return null;
+  if (!body.messages.every(m=>["user","assistant"].includes(m?.role) && typeof m.content==="string"))
+    return null;
+  return finishedRound(run,body.messages);
 }
 
 function recoverTail(run) {
@@ -112,16 +114,22 @@ function recoverTail(run) {
   run.recovery = verifiedAnswer(run).catch(() => null).then((answer) => {
     if (!live(run)) return;
     if (answer !== null) {
-      run.answer = answer;
+      run.answer=answer.message.content;
+      run.round=answer.round;
+      run.evidence=answer.graph;
+      run.hits=answer.message.meta?.hits_source!=="citations" && Array.isArray(answer.message.hits)
+        ? answer.message.hits : [];
+      if (visible(run)) renderSourcesFor(run);
       settleRun(run, "ok");
     } else {
       run.answer += "\n\n（回答未收全，请刷新页面查看已保存的内容）";
-      finalizeRun(run, "error");
+      failStorage(run,"unconfirmed");
     }
   });
 }
 
 function settleRun(run, status) {
+  run.outcome=status;
   if (status === "stopped") {
     run.stopped = true;
     run.answer = run.answer.trim() ? run.answer + "\n\n（已停止）" : "";
@@ -129,10 +137,6 @@ function settleRun(run, status) {
   } else if (failures.has(status)) {
     if (status === "rate_limited") {
       run.answer ||= "请求太频繁，请稍后再试。";
-    } else if (status === "aborted") {
-      run.answer += "\n\n（本轮已中断）";
-    } else {
-      run.answer += "\n\n（本轮出错，请重试）";
     }
     finalizeRun(run, "error");
   } else if (status === "ok" || status === "refused") {
@@ -144,17 +148,52 @@ function settleRun(run, status) {
   }
 }
 
+async function complete(run,status) {
+  if (!["ok","refused"].includes(status) ||
+      !("turn" in run || "receipt" in run || run.stopId)) return settleRun(run,status);
+  run.closing=true;
+  const round=await receivedRound(run).catch(()=>null);
+  if (runs.get(run.sid)!==run || run.done) return;
+  run.closing=false;
+  if (!round) {
+    run.invalidRound=true;
+    return failStorage(run,"unconfirmed");
+  }
+  run.round=round;
+  run.hits=run.pendingHits || run.hits;
+  if (visible(run)) renderSourcesFor(run);
+  settleRun(run,status);
+}
+
+function failStorage(run,issue) {
+  run.sessionIssue=issue;
+  run.outcome="error";
+  returnQuestion(run);
+  finalizeRun(run,"error");
+}
+
 function finalizeRun(run, status) {
   if (run.done) return;
+  if (run.pendingNoteNotice) {
+    const saved = run.noteStatus === "saved" ? "笔记已保存，" : "";
+    run.answer += "\n\n" + saved + "请先查看笔记列表，避免重复保存。";
+  }
   clearTimeout(run.tailTimer);
   run.stopping = run.stopFailed = false;
   run.done = true;
   run.endedAt = Date.now();
   run.phase = status;
+  run.think = "";
+  run.steps = [];
+  if (run.sessionIssue || status!=="done" && ("turn" in run || "receipt" in run)) {
+    run.evidence=null;
+    run.hits=[];
+    if (visible(run)) renderSourcesFor(run);
+  }
   if (status==="done" && run.parent) discardFollowDraft(run.sid,run.parent);
   if (status === "stopped" && !run.answer && !run.parent) {
     run.answer = "（已停止：这一轮还没有生成内容）";
-    if (run.sid === state.currentSessionId && !input.value.trim()) {
+    if (visible(run) && !input.value.trim()) {
       input.value = run.question || "";
       showToast("已停止，问题已放回输入框，可以直接重发");
     }
@@ -167,24 +206,43 @@ function finalizeRun(run, status) {
     cancelAnimationFrame(run.raf);
     run.raf = 0;
   }
-  if (run.sid === state.currentSessionId) {
+  if (visible(run)) {
     paintRun(run, true);
     syncLastAnswer(run);
     syncComposer();
   }
   updateJumpButton();
-  refreshSessionTree();
+  if (run.sessionIssue) reconcileRun(run,run.sessionIssue);
+  else if (run.docId===state.selectedBook) refreshSessionTree({detail:false,soft:!visible(run)});
   refreshNotes();
   pruneRuns();
 }
 
-export function bindRun(run, url, payload) {
-  const es = openStream(url, payload);
+const reviewMessages=new Map([
+  ["discontinuous","请分段选择。"],
+  ["ambiguous","请重选一段不重复的文字。"],
+  ["stale","原文有变，请重问。"]
+]);
+
+export function bindRun(run, url, payload, pending) {
+  if (payload) run.reviewPicks=payload.selections;
+  const es = openStream(url, payload, run.passageVersion);
   run.es = es;
-  const isCurrent = () => run.sid === state.currentSessionId;
+  const isCurrent = () => visible(run);
   const listen = (name, handler) => {
     es.addEventListener(name, (event) => {
       if (!live(run) || run.es !== es) return;
+      if (pending) {
+        const message=name==="rejected" && reviewMessages.get(event.data?.conflict);
+        const review=pending;
+        pending=null;
+        if (message) {
+          es.close();
+          review.rejected(message);
+          return;
+        }
+        review.begin();
+      }
       handler(event.data);
     });
   };
@@ -197,21 +255,29 @@ export function bindRun(run, url, payload) {
       handler(value);
     });
   };
-  listen("open", refreshSessionTree);
+  listen("open",()=>{if (isCurrent()) refreshSessionTree({soft:true});});
+  listenJson("turn",data=>observeTurn(run,"turn",data));
+  listenJson("receipt",data=>observeTurn(run,"receipt",data));
+  listenJson("session_error",body=>{
+    const issue=receiptFailure(body);
+    if (issue && body.rid===run.rid && body.session_id===run.sid) {
+      if ("question_id" in body) observeTurn(run,"issueTurn",body);
+      failStorage(run,issue);
+    }
+  });
   listenJson("phase", (meta) => {
     if (meta?.phase) run.phase = meta.phase;
     if (isCurrent()) paintRun(run, true);
     if (!run.listRefreshed) {
       run.listRefreshed = true;
-      refreshSessionTree();
+      if (isCurrent()) refreshSessionTree({soft:true});
     }
   });
-  listenJson("think", (piece) => {
-    if (typeof piece !== "string") return;
-    run.think += piece;
-    if (isCurrent()) schedulePaint(run);
+  listenJson("think",piece=>{
+    if (!run.turn && typeof piece==="string") run.think+=piece;
   });
   listen("token", (piece) => {
+    run.pendingNoteNotice = false;
     run.answer += piece;
     if (isCurrent()) {
       schedulePaint(run);
@@ -242,27 +308,13 @@ export function bindRun(run, url, payload) {
     if (isCurrent()) showToast("请求太频繁，请稍后再试", "err");
     settleRun(run, "rate_limited");
   });
-  listenJson("step", (step) => {
-    if (!step) return;
-    const kind = step.type === "tool_call" ? "call" : "result";
-    let text = String(step.label || "").trim();
-    if (!text) {
-      if (kind === "call") {
-        const args = step.args || {};
-        const name = step.name || "工具";
-        if (name === "search_book") text = "检索：" + (args.query || "");
-        else if (name === "open_passage") text = "打开原文：" + (args.chunk_id || "");
-        else if (name === "save_note") text = "保存笔记：" + (args.title || "");
-        else if (name === "list_notes") text = "查看已有笔记";
-        else if (name === "quiz_or_feynman") text = "准备要点：" + (args.topic || "");
-        else text = name;
-      } else {
-        text = step.preview || step.name || "完成";
-      }
-    }
-    run.steps.push({ kind, text });
-    run.traceDirty = true;
-    if (isCurrent()) schedulePaint(run);
+  listenJson("step",step=>{
+    if (run.turn || !step || run.steps.length>=24) return;
+    const kind=step.type==="tool_call" ? "call" : "result";
+    const lookup=step.name==="search_book" || step.name==="open_passage";
+    const fallback=kind==="result" ? step.preview : lookup ? "请求查阅原文" : "";
+    const text=step.label || fallback;
+    run.steps.push({kind,text:typeof text==="string" ? text : ""});
   });
   listenJson("rewrite", (meta) => {
     const q = String(meta?.retrieve_query || "").trim();
@@ -271,8 +323,22 @@ export function bindRun(run, url, payload) {
     run.rewriteNote = (m === "rewrite" ? "检索改写： " : "检索问句： ") + q;
     if (isCurrent()) renderSourcesFor(run);
   });
-  listenJson("evidence", data=>{run.evidence=data;});
-  listen("rejected", status=>{
+  listenJson("evidence",data=>{
+    if (run.evidence || !data) run.invalidRound=true;
+    run.evidence=data;
+  });
+  listen("rejected", response=>{
+    if (run.passageVersion) {
+      run.answer=response.status===403
+        ? "暂时无法访问这本书，请核对阅读权限。"
+        : "所选原文已失效，请重新选取或移除后再发送。";
+      returnQuestion(run,response.status);
+      settleRun(run,"error");
+      return;
+    }
+    const issue=receiptFailure(response?.session);
+    if (issue) return failStorage(run,issue);
+    const status=response?.status ?? response;
     const messages={
       404:"没有找到原回答，请重新打开会话。",
       409:"依据已变化，请重新打开原回答并选择材料。",
@@ -283,11 +349,21 @@ export function bindRun(run, url, payload) {
     finalizeRun(run,"error");
   });
   listenJson("sources", (hits) => {
-    run.hits = Array.isArray(hits) ? hits : [];
+    const pool=Array.isArray(hits)?hits:[];
+    if ("turn" in run) {
+      run.pendingHits=pool;
+      return;
+    }
+    run.hits=pool;
     if (isCurrent()) {
       renderSourcesFor(run);
       if (run.answer) schedulePaint(run);
     }
+  });
+  listenJson("note_result", result => {
+    if (run.noteStatus || !["unconfirmed", "incomplete", "failed", "invalid", "saved"].includes(result?.status)) return;
+    run.noteStatus = result.status;
+    run.pendingNoteNotice = ["unconfirmed", "incomplete", "saved"].includes(result.status);
   });
   listen("notes", () => refreshNotes());
   listenJson("near_miss", (hits) => {
@@ -295,7 +371,7 @@ export function bindRun(run, url, payload) {
     if (isCurrent()) renderSourcesFor(run);
   });
   listen("aborted", () => settleRun(run, "aborted"));
-  listen("done", (status) => settleRun(run, status));
+  listen("done", (status) => complete(run, status));
   listen("error", (status) => {
     if (failures.has(status)) {
       settleRun(run, status);
@@ -308,8 +384,10 @@ export function bindRun(run, url, payload) {
       return;
     }
     if (run.stopping || run.stopFailed) return;
-    run.answer += "\n\n（连接中断，请重试）";
-    finalizeRun(run, "error");
+    run.answer += run.noteStatus === "saved"
+      ? "\n\n（连接中断，回答记录尚未确认）"
+      : "\n\n（连接中断，保存未确认）";
+    failStorage(run,"unconfirmed");
     fetch("/auth/me")
       .then((res) => {
         if (res.status === 401 && runs.get(run.sid) === run && isCurrent()) {

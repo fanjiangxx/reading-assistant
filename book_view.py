@@ -6,11 +6,13 @@ R3 合同：阅读面是一条连续正文流（不是脏 TOC 拼章、也不是
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 
 from ebooklib import epub
 
 import store
+from active_corpus import binding as current_corpus
 from epub_order import ordered_documents
 from ingest_pdf import (
     _DATA_DIR,
@@ -25,6 +27,8 @@ from ingest_pdf import (
 from page_coordinates import checked_origin, checked_position
 from pdf_input import pdf_pages
 from pdf_preview import preview_pdf
+from publication_location import MissingTarget as MissingTarget
+from publication_location import published_location as published_location
 from source_identity import digest, unique_start
 from store import resident_chunks as load_chunks
 
@@ -58,8 +62,8 @@ def _split_spans(text: str, mode: str, size: int, overlap: int) -> list[tuple[in
     return split_spans(text, size, overlap)
 
 
-def _epub_unit_texts(path: Path) -> list[tuple[int, str]]:
-    book = epub.read_epub(str(path))
+def _epub_unit_texts(path: Path | BytesIO) -> list[tuple[int, str]]:
+    book = epub.read_epub(str(path) if isinstance(path, Path) else path)
     units: list[tuple[int, str]] = []
     n = 0
     for item in ordered_documents(book):
@@ -96,6 +100,10 @@ def _text_unit_texts(path: Path) -> list[tuple[int, str]]:
 
 
 def _load_units(doc_id: str) -> list[tuple[int, str]]:
+    if corpus := current_corpus():
+        if Path(doc_id).suffix.lower() not in _TEXT_SUFFIXES:
+            raise ValueError("此格式需要已发布的页坐标")
+        return [(1, corpus.read(doc_id, "text")["text"])]
     path = resolve_book_path(doc_id)
     if path is None:
         raise FileNotFoundError(f"书库中没有「{doc_id}」。")
@@ -162,6 +170,8 @@ def build_book_stream(doc_id: str) -> dict:
 
 
 def book_text(doc_id: str) -> dict:
+    if corpus := current_corpus():
+        return corpus.read(doc_id, "text")
     stream = build_book_stream(doc_id)
     return {
         "ok": True,
@@ -271,6 +281,8 @@ def book_locate(doc_id: str, chunk_id: str) -> dict:
     cid = (chunk_id or "").strip()
     if not name or not cid:
         raise ValueError("需要 doc_id 与 chunk_id")
+    if corpus := current_corpus():
+        return corpus.read(name, "locate", chunk_id=cid)
     stream = build_book_stream(name)
     loc = _locate(stream, cid)
     preview = loc["text"]
@@ -297,8 +309,9 @@ def book_locate(doc_id: str, chunk_id: str) -> dict:
 # --- 旧 R2 API（保留兼容；新 UI 不再依赖脏 TOC / 邻块碎片） ---
 
 
-def load_sections(doc_id: str) -> list[dict]:
-    units = _load_units(doc_id)
+def load_sections(doc_id: str, *, units=None) -> list[dict]:
+    if units is None:
+        units = _load_units(doc_id)
     return [
         {
             "section_id": str(page),
@@ -310,8 +323,8 @@ def load_sections(doc_id: str) -> list[dict]:
     ]
 
 
-def book_toc(doc_id: str) -> dict:
-    sections = load_sections(doc_id)
+def book_toc(doc_id: str, *, units=None) -> dict:
+    sections = load_sections(doc_id, units=units)
     return {
         "ok": True,
         "doc_id": doc_id,
@@ -326,9 +339,9 @@ def book_toc(doc_id: str) -> dict:
     }
 
 
-def book_section(doc_id: str, section_id: str) -> dict:
+def book_section(doc_id: str, section_id: str, *, units=None) -> dict:
     sid = (section_id or "").strip()
-    sections = load_sections(doc_id)
+    sections = load_sections(doc_id, units=units)
     for i, s in enumerate(sections):
         if str(s["section_id"]) == sid:
             prev_id = sections[i - 1]["section_id"] if i > 0 else None
@@ -343,23 +356,22 @@ def book_section(doc_id: str, section_id: str) -> dict:
                 "prev_id": prev_id,
                 "next_id": next_id,
             }
-    raise KeyError(f"没有章节/页 section_id={sid}")
+    raise MissingTarget(f"没有章节/页 section_id={sid}")
 
 
-def book_context(doc_id: str, chunk_id: str, neighbor: int = 1) -> dict:
+def book_context(doc_id: str, chunk_id: str, neighbor: int = 1, *, chunks=None) -> dict:
     """旧接口：邻块碎片。R3 请用 book_locate + 全书阅读面。"""
     name = (doc_id or "").strip()
     cid = (chunk_id or "").strip()
     if not name or not cid:
         raise ValueError("需要 doc_id 与 chunk_id")
-    from store import load_chunks as load_catalog
-
-    chunks = [c for c in load_catalog() if c.get("doc_id") == name]
+    if chunks is None:
+        chunks = [c for c in store.load_chunks() if c.get("doc_id") == name]
     if not chunks:
         raise FileNotFoundError(f"书库中没有「{name}」的切块。")
     idx = next((i for i, c in enumerate(chunks) if c.get("id") == cid), None)
     if idx is None:
-        raise KeyError(f"未找到切块 {cid}")
+        raise MissingTarget(f"未找到切块 {cid}")
     lo = max(0, idx - max(0, neighbor))
     hi = min(len(chunks), idx + max(0, neighbor) + 1)
     before = [

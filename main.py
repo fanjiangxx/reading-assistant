@@ -7,7 +7,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -17,8 +17,11 @@ with startup_environment(__name__, override=True):
     import auth
     import cache
     import rate_limit
+    from active_corpus import request_corpus
     from db import status as db_status
     from observability import langsmith_tracing_on, log_langsmith_status
+    from publication_port import open_port
+    from publication_runtime import configured_endpoint
     from routers import chat, library, model_settings, notes, practice, reader, sessions
     from routers.security import AuthenticationRequired, unauthenticated_response
 
@@ -29,13 +32,16 @@ logger = logging.getLogger(__name__)
 _PUBLIC_DOCS = (os.getenv("FINRAG_PUBLIC_DOCS") or "").strip().lower() in {"1", "true", "yes"}
 
 
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    endpoint = configured_endpoint("api")
+    if endpoint is None:
+        endpoint = getattr(app.state, "publication_endpoint", None)
     log_langsmith_status(logger)
     auth.log_status()
     auth.ensure_demo_user()
-    yield
+    with open_port(endpoint) as bind:
+        yield {"bind_publications": bind}
 
 
 app = FastAPI(
@@ -50,11 +56,23 @@ for router in (
     auth.router, library.router, sessions.router, reader.router, chat.router, notes.router,
     model_settings.router, practice.router,
 ):
-    app.include_router(router)
+    deps = [Depends(request_corpus, scope="request")] if router in (chat.router, sessions.router) else []
+    app.include_router(router, dependencies=deps)
+
+
+ANSWER_ASSETS = frozenset({
+    "answer-NM6U7OPI.js", "evidence-model.js", "manifest.json",
+    "NOTICES.txt", "part-AYHZPDM5.js", "part-MBUL5SJA.js",
+})
 
 
 class RevalidatingStaticFiles(StaticFiles):
     async def get_response(self, path, scope):
+        parts = Path(path).parts
+        if parts and parts[0].rstrip(" .").casefold() == "answer":
+            if (len(parts) != 2 or parts[1] not in ANSWER_ASSETS
+                    or not scope["path"].endswith("/static/answer/" + parts[1])):
+                return JSONResponse({"detail": "Not Found"}, status_code=404)
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
         return response
@@ -86,6 +104,32 @@ def home():
     )
 
 
+def _store_status(snapshot: dict, backend: str) -> dict:
+    state = snapshot.get("state")
+    if state not in ("disabled", "unprobed", "ready", "degraded", "unavailable", "failed"):
+        state = "unprobed"
+    mode = snapshot.get("mode")
+    actual = snapshot.get("backend")
+    allowed = ("memory", "redis") if backend == "rate" else (backend,)
+    if state in ("ready", "degraded") and actual not in allowed:
+        state = "unprobed"
+    reason = "unavailable" if state in ("unavailable", "degraded") else "failed" if state == "failed" else ""
+    out = {
+        "backend": actual if actual in (*allowed, "fallback") else "unknown",
+        "mode": mode if mode in ("auto", "off", "mysql") else "unknown",
+        "state": state,
+        "reason": reason,
+    }
+    if backend == "redis":
+        out["url"] = ""
+    if backend == "rate":
+        out["enabled"] = snapshot.get("enabled") is True and state in ("ready", "degraded")
+        for key in ("limit", "window"):
+            if type(snapshot.get(key)) is int:
+                out[key] = snapshot[key]
+    return out
+
+
 @app.get("/version")
 def version():
     """打开这个地址可确认是否连上新后端。"""
@@ -94,10 +138,10 @@ def version():
             "multi_turn": True,
             "has_session_tree": True,
             "langsmith_tracing": langsmith_tracing_on(),
-            "db": db_status(),
-            "redis": cache.status(),
-            "rate_limit": rate_limit.status(),
-            "auth": {key: value for key, value in auth.status().items() if key not in {"demo_user", "secret_is_default"}},
+            "db": _store_status(db_status(), "mysql"),
+            "redis": _store_status(cache.status(), "redis"),
+            "rate_limit": _store_status(rate_limit.status(), "rate"),
+            "auth": {key: value for key, value in auth.status().items() if key in {"enabled", "token_minutes", "cookie_secure"}},
         }
     )
 

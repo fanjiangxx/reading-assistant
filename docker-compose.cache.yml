@@ -1,0 +1,14 @@
+# Optional read-only mount of a prepared, dedicated model cache.
+x-model-cache: &cache
+  type: bind
+  source: "${FINRAG_HF_CACHE:?Set an existing dedicated cache directory}"
+  target: /cache/huggingface
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  api:
+    volumes: [*cache]
+  worker:
+    volumes: [*cache]

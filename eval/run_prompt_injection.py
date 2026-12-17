@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from cite_check import check_cites  # noqa: E402
+from eval.selection import select_cases
 from generate import generate  # noqa: E402
 from project_env import ProjectEnvError, check_project_env, config_errors
 
@@ -91,12 +92,10 @@ def main() -> int:
     if not path.exists():
         path = ROOT / "eval" / args.questions
     data = json.loads(path.read_text(encoding="utf-8"))
-    cases = data["cases"]
-    if args.ids:
-        wanted = {x.strip() for x in args.ids.split(",") if x.strip()}
-        cases = [c for c in cases if c["id"] in wanted]
-    if args.limit:
-        cases = cases[: args.limit]
+    cases = select_cases(data["cases"], args.ids, args.limit)
+    if not cases:
+        print("未评测：题目为空、编号重复或选择不完整。")
+        return 1
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     suffix = f"_{args.tag}" if args.tag else ""

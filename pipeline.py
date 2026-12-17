@@ -11,6 +11,9 @@ from collections.abc import Iterator
 from contextlib import closing
 from typing import TYPE_CHECKING
 
+import expand_hits
+from active_corpus import binding
+from active_corpus import current as current_corpus
 from answer_contract import REFUSAL_SENTENCE
 from cite_check import apply_cite_guard
 from expand_hits import expand_hits_prev_page, expand_hits_same_page
@@ -29,19 +32,24 @@ logger = logging.getLogger(__name__)
 
 
 def _try_table_answer(
-    problem: str, doc_id: str | None
+    problem: str, doc_id: str | None, doc_ids: list[str] | None, passage: str | None
 ) -> tuple[list[dict], str] | None:
-    """成本表硬路由：只在范围匹配且真能抽到数时接管；任何失败都回退正常检索。
-
-    之前是「问句里有折旧/能源 + 金额」就直接读某一份固定年报，既不看 doc_id，
-    抽表失败还会把整轮请求打成 500。现在失败只是更慢的正常检索。
-    """
+    """Only an unbound, single-document question may consult a local PDF."""
+    if binding() or (passage or "").strip():
+        return None
+    if doc_ids:
+        names = set(doc_ids)
+        if len(names) != 1 or (doc_id and doc_id not in names):
+            return None
+        doc_id = names.pop()
     try:
         if not is_cost_table_question(problem, doc_id=doc_id):
             return None
         return cost_table_answer(problem, doc_id)
-    except Exception:  # noqa: BLE001
-        logger.warning("成本表路由失败，回退检索：%s", problem, exc_info=True)
+    except ValueError:
+        return None
+    except Exception:
+        logger.warning("成本表不可用，回退检索")
         return None
 
 
@@ -109,6 +117,8 @@ def _stream(
     if not hits:
         yield False, "", ""
         return
+    if corpus := current_corpus():
+        corpus.verify()
     pieces = _iter_pieces(
         hits, problem, history=history, passage=passage, connection=connection
     )
@@ -122,28 +132,30 @@ def run_once(
     history: list[dict] | None = None,
     doc_id: str | None = None,
     passage: str | None = None,
+    doc_ids: list[str] | None = None,
 ) -> dict:
     """一次问答：hit_ok / answer / hits 同源。
 
     评测归因用这个，不要先 ask 再另调一次 retrieve。
     成本构成表演示题走抽表/计算；其它题仍是 retrieve + generate。
-    doc_id 非空则只检索该书（评测默认不传=全库）。
+    doc_ids 优先，其次为单书 doc_id，不传则检索全库。
     passage 非空则框选段落参与检索拼接与生成提示。
     返回键：hit_ok、answer、hits、cite_ok、cite_count、unknown_cites、
     retrieve_query、rewrite_method。
     """
-    table = _try_table_answer(problem, doc_id)
+    table = _try_table_answer(problem, doc_id, doc_ids, passage)
     if table is not None:
         hits, answer = table
         return _with_cite_guard(
             answer, hits, hit_ok=True, retrieve_query=problem, rewrite_method="table"
         )
 
+    chunks = expand_hits.load_chunks() if history and binding() else None
     retrieve_query, method = rewrite_for_retrieve(
         problem, history=history, passage=passage
     )
     hits = expand_hits_prev_page(
-        expand_hits_same_page(retrieve(retrieve_query, doc_id=doc_id)),
+        expand_hits_same_page(retrieve(retrieve_query, doc_id=doc_id, doc_ids=doc_ids), chunks=chunks),
         retrieve_query,
     )
     if not hits:
@@ -187,19 +199,20 @@ def begin_ask(
     doc_ids 非空表示"范围 = 这几本"（本书 + @ 进来的书），优先于 doc_id。
     第三项 meta：retrieve_query / rewrite_method / near_miss。
     """
-    table = _try_table_answer(problem, doc_id)
+    table = _try_table_answer(problem, doc_id, doc_ids, passage)
     if table is not None:
         hits, answer = table
         meta = {"retrieve_query": problem, "rewrite_method": "table"}
         return hits, _stream_fixed_answer(answer), meta
 
+    chunks = expand_hits.load_chunks() if history and binding() else None
     retrieve_query, method = rewrite_for_retrieve(
         problem, history=history, passage=passage, connection=connection
     )
     meta = {"retrieve_query": retrieve_query, "rewrite_method": method}
     meta["retrieved"] = retrieve(retrieve_query, doc_id=doc_id, doc_ids=doc_ids)
     hits = expand_hits_prev_page(
-        expand_hits_same_page(meta["retrieved"]),
+        expand_hits_same_page(meta["retrieved"], chunks=chunks),
         retrieve_query,
     )
     if not hits:
@@ -207,6 +220,8 @@ def begin_ask(
         meta["near_miss"] = near_miss_hits(
             retrieve_query, doc_id=doc_id, doc_ids=doc_ids
         )
+    if corpus := current_corpus():
+        corpus.verify()
     return hits, _stream(hits, problem, history=history, passage=passage, connection=connection), meta
 
 

@@ -12,7 +12,13 @@ from source_identity import digest
 from tests import test_answer_evidence as p
 from tests import test_page_continuity as pc
 
-lab, desk, page = pc.lab, pc.desk, pc.page
+lab, desk, source_page = pc.lab, pc.desk, pc.page
+
+
+@pytest.fixture
+def page(source_page, monkeypatch):
+    monkeypatch.setattr(book_view, "load_chunks", lambda: source_page.chunks)
+    return source_page
 
 
 @pytest.mark.parametrize("first_id", [1, 901])

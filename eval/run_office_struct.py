@@ -1,62 +1,46 @@
-"""复杂表格/图表样例评测：4 道题（2 表 + 2 图），验证结构补强是否真的被用上。
-
-跑法（容器内）：
-    python eval/run_office_struct.py
-    python eval/run_office_struct.py --keep   # 保留样例书，便于网页里手动看
-"""
+"""Office 结构样例评测。只读指定样例，--keep 另存本轮样例副本。"""
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import shutil
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from eval import scoring
+from eval.answer_checks import numeric_match
+from eval.isolated_index import (
+    require_isolation,
+    results_dir,
+    run_isolated,
+    separate_path,
+)
+from eval.selection import select_cases
 from project_env import startup_environment
-
-with startup_environment(__name__, override=True):
-    import pipeline
-    from reindex import remove_document, upsert_document
-    from store import load_chunks
 
 QUESTIONS = ROOT / "eval" / "office_struct_questions.json"
 FIXTURES = ROOT / "eval" / "fixtures"
-UPLOADS = ROOT / "data" / "uploads"
-RUNS = ROOT / "eval" / "runs"
-_CITE = re.compile(r"\[[^\]]*p\.\d+[^\]]*\]")
-_NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 
 
-def _ensure_doc(doc_id: str) -> None:
-    if any(c.get("doc_id") == doc_id for c in load_chunks()):
-        return
-    src = FIXTURES / doc_id
-    if not src.is_file():
-        raise FileNotFoundError(f"缺少样例文件：{src}")
-    UPLOADS.mkdir(parents=True, exist_ok=True)
-    dst = UPLOADS / doc_id
-    shutil.copyfile(src, dst)
-    info = upsert_document(dst)
-    print(f"已入库样例 {doc_id}：{info.get('added_chunks')} 块")
+def _numeric_ok(gold: str, answer: str, *, unit=None, item=None) -> bool | None:
+    return numeric_match(gold, answer, minimum=1e-9, unit=unit, item=item)
 
 
-def _numeric_ok(gold: str, answer: str) -> bool:
-    body = _CITE.sub("", answer or "")
-    want = float(str(gold).replace(",", ""))
-    for raw in _NUM.findall(body):
-        try:
-            got = float(raw.replace(",", ""))
-        except ValueError:
-            continue
-        if abs(got - want) <= max(abs(want) * 0.01, 1e-9):
-            return True
-    return False
+def _location_ok(case, answer, hits):
+    if not hits:
+        return None
+    doc, page = scoring.location_pair({"doc_id": case["doc_id"], "page": case.get("source_page")})
+    if not doc or not page:
+        return None
+    citations = scoring.resolve_citations(answer, hits)
+    return bool(citations) and all(
+        not cite["error"] and cite["doc_id"] == doc and cite["page"] == page
+        for cite in citations
+    )
 
 
 def main() -> int:
@@ -65,54 +49,75 @@ def main() -> int:
     ap.add_argument("--keep", action="store_true", help="保留样例书")
     args = ap.parse_args()
 
-    items = json.loads(QUESTIONS.read_text(encoding="utf-8"))
-    if args.ids:
-        wanted = {x.strip() for x in args.ids.split(",") if x.strip()}
-        items = [q for q in items if q["id"] in wanted]
+    items = json.loads(separate_path(QUESTIONS).read_text(encoding="utf-8"))
+    items = select_cases(items, args.ids)
+    if not items:
+        print("没有匹配的评测题目。")
+        return 1
+    return run_isolated(FIXTURES, _evaluate, items, args.keep)
+
+
+def _evaluate(items: list[dict], keep: bool) -> int:
+    require_isolation()
+    import pipeline
+    import store
 
     docs = sorted({q["doc_id"] for q in items})
-    for doc in docs:
-        _ensure_doc(doc)
+    work = store._CACHE_FILE.parent.parent
+    for name in docs:
+        if not name or any(c in name for c in "/\\:") or Path(name).suffix.lower() not in {".docx", ".pptx"}:
+            raise ValueError("无效的 Office 样例名。")
+        src = store._DATA_DIR / name
+        if not src.is_file():
+            raise FileNotFoundError(f"缺少样例文件：{name}")
+        if keep:
+            with src.open("rb") as source, (work / name).open("xb") as dest:
+                shutil.copyfileobj(source, dest)
 
-    RUNS.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d_%H%M%S")
-    out_path = RUNS / f"office_struct_{stamp}.jsonl"
+    chunks = store.load_chunks()
+    if set(docs) - {chunk["doc_id"] for chunk in chunks}:
+        raise ValueError("部分样例未能入库。")
+    out_path = results_dir() / f"office_struct_{work.name}.jsonl"
     passed = 0
     print(f"题目 {len(items)} 道，样例 {docs}")
-    for q in items:
-        try:
-            res = pipeline.run_once(q["question"], doc_id=q["doc_id"])
-            answer = res.get("answer") or ""
-            ok = _numeric_ok(q["gold_answer"], answer) and bool(_CITE.search(answer))
-            err = ""
-        except Exception as exc:  # noqa: BLE001
-            answer, ok, err = "", False, str(exc)
-        passed += 1 if ok else 0
-        row = {
-            "id": q["id"],
-            "category": q["category"],
-            "doc_id": q["doc_id"],
-            "question": q["question"],
-            "gold_answer": q["gold_answer"],
-            "answer": answer,
-            "ok": ok,
-            "error": err,
-        }
-        with out_path.open("a", encoding="utf-8") as fh:
+    with out_path.open("x", encoding="utf-8") as fh:
+        for q in items:
+            location = numeric = None
+            try:
+                res = pipeline.run_once(q["question"], doc_id=q["doc_id"])
+                answer = res.get("answer") or ""
+                location = _location_ok(q, answer, res.get("hits"))
+                numeric = _numeric_ok(q["gold_answer"], answer, unit=q.get("unit"), item=q)
+                ok = numeric is True and location is True
+                err = ""
+            except Exception as exc:  # noqa: BLE001
+                answer, ok, err = "", False, str(exc)
+            verdict = "pass" if ok else "fail"
+            if not err and location is True and numeric is None:
+                verdict = "review"
+            passed += 1 if ok else 0
+            row = {
+                "id": q["id"],
+                "category": q["category"],
+                "doc_id": q["doc_id"],
+                "question": q["question"],
+                "gold_answer": q["gold_answer"],
+                "answer": answer,
+                "ok": ok,
+                "location_ok": location,
+                "numeric_ok": numeric is True if not err else None,
+                "verdict": verdict,
+                "support_status": "unmeasured",
+                "error": err,
+            }
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-        print(f"{'PASS' if ok else 'FAIL'} {q['id']} {q['question']} -> {answer[:60]}")
+            print(f"{verdict.upper()} {q['id']} {q['question']} -> {answer[:60]}")
 
     print(f"\n合计 {passed}/{len(items)}；记录 {out_path}")
 
-    if not args.keep:
-        for doc in docs:
-            try:
-                remove_document(doc)
-                print(f"已清理样例 {doc}")
-            except Exception:  # noqa: BLE001
-                print(f"清理失败（可手动删）：{doc}")
     return 0 if passed == len(items) else 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with startup_environment(__name__, override=True):
+        raise SystemExit(main())

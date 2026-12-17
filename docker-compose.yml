@@ -8,7 +8,7 @@ services:
     # 宿主机端口可用 API_PORT 覆盖：Windows 重启后 Hyper-V 保留范围会变，
     # 8001 可能落进保留区（bind: 权限不足）。遇到就设 API_PORT 换个空闲端口。
     ports:
-      - "${API_PORT:-8001}:8001"
+      - "127.0.0.1:${API_PORT:-8001}:8001"
     env_file:
       - .env
     environment:
@@ -24,7 +24,6 @@ services:
       REDIS_URL: redis://redis:6379/0
       FINRAG_RATE_PER_MIN: ${FINRAG_RATE_PER_MIN:-12}
       FINRAG_RATE_WINDOW: ${FINRAG_RATE_WINDOW:-60}
-      # Reuse the host HuggingFace cache so first ask does not re-download the embedding model.
       HF_HOME: /cache/huggingface
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
     depends_on:
@@ -36,7 +35,7 @@ services:
       # 读写挂载：网页「导入书籍」「删除书籍」要改 ./data；只读挂载会报 Read-only file system
       - ./data:/app/data
       - chroma_data:/app/chroma_db
-      - ${USERPROFILE}/.cache/huggingface:/cache/huggingface
+      - api_models:/cache/huggingface
     restart: unless-stopped
 
   # P1：上传 worker。单副本，和 api 共用 data/chroma/Redis/MySQL；不做多 worker。
@@ -61,7 +60,7 @@ services:
     volumes:
       - ./data:/app/data
       - chroma_data:/app/chroma_db
-      - ${USERPROFILE}/.cache/huggingface:/cache/huggingface
+      - worker_models:/cache/huggingface
     restart: unless-stopped
 
   # 薄层：只存 users / documents / sessions 三张表。不做集群、不做主从。
@@ -72,7 +71,7 @@ services:
       MYSQL_DATABASE: ${DB_NAME:-finrag}
     ports:
       # 宿主机 3308：本机已装的 MySQL 占了 3307，避让
-      - "${MYSQL_PORT:-3308}:3306"
+      - "127.0.0.1:${MYSQL_PORT:-3308}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -96,7 +95,7 @@ services:
       - allkeys-lru
     ports:
       # 宿主机 6380：避开本机可能已占的 6379
-      - "${REDIS_PORT:-6380}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -110,3 +109,5 @@ volumes:
   chroma_data:
   mysql_data:
   redis_data:
+  api_models:
+  worker_models:

@@ -8,8 +8,6 @@ import {
   evidenceBody,
   evidenceMeta,
   input,
-  passageChip,
-  passagePreview,
   readerBody,
   readerMeta,
   state,
@@ -179,6 +177,10 @@ export function extendReadingWindow(body,model) {
 
 export async function loadBook(docId) {
   document.dispatchEvent(new Event("reader-loading"));
+  state.reading=null;
+  state.liveSelection="";
+  askFromSelectionBtn.disabled=true;
+  state.refreshPassage();
   clearTimeout(state.readerScrollTimer);
   state.bookFullText = "";
   state.bookIsLarge = false;
@@ -209,6 +211,8 @@ export async function loadBook(docId) {
       return;
     }
     state.bookFullText = data.text || "";
+    const version=res.headers?.get("X-Document-Version");
+    state.openReading(docId,data.doc_id===docId ? version : null);
     bookTextCache.set(docId, state.bookFullText);
     if (!state.evidenceDoc) {
       state.evidenceDoc = docId;
@@ -226,7 +230,7 @@ export async function loadBook(docId) {
       evidenceBody.textContent = "选择一条引证，在这里对照书中原文。";
     }
     document.dispatchEvent(new Event("reader-ready"));
-    refreshPageInfo(docId);
+    refreshPageInfo(docId,version);
   } catch (err) {
     if (token !== state.bookLoadToken) return;
     showReaderEmpty(
@@ -241,14 +245,10 @@ export function isEpubDoc(doc) {
 }
 
 export function setPendingPassage(text) {
-  state.pendingPassage = (text || "").trim();
-  if (!state.pendingPassage) {
-    passageChip.classList.remove("on");
-    passagePreview.textContent = "";
-    return;
-  }
-  passagePreview.textContent = state.pendingPassage;
-  passageChip.classList.add("on");
+  const quote=(text || "").trim();
+  state.passageRef=quote ? {quote,origin:state.reading} : null;
+  state.pendingPassage=quote;
+  state.refreshPassage();
 }
 
 function selectionInsideReader() {
@@ -277,13 +277,18 @@ export function bindReaderScroll() {
 }
 
 export function bindSelectionActions() {
+  input.addEventListener("input",()=>{
+    if (state.passageRef?.suggestion) delete state.passageRef.suggestion;
+  });
   document.addEventListener("selectionchange", refreshSelectionButton);
   askFromSelectionBtn.addEventListener("click", () => {
     const text = state.liveSelection || selectionInsideReader();
     if (!text) return;
+    const generated = state.passageRef?.suggestion===input.value;
     setPendingPassage(text);
     const suggest = !input.value.trim();
     if (suggest) input.value = "请解释我选中的这段话";
+    if (suggest || generated) state.passageRef.suggestion=input.value;
     document.dispatchEvent(new CustomEvent("desk-go",{detail:"chat"}));
     input.focus();
     if (suggest) input.select();

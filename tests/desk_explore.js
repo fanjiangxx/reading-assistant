@@ -2,30 +2,23 @@ const assert = require("node:assert/strict");
 
 const A="流域观察.pdf", B="沿岸年鉴.pdf";
 const hits=[
-  {id:"a_01",doc_id:A,page:7,text:"样点设在北岸。春季记录了 36 次通行。观测期为三个月。"},
-  {id:"b_01",doc_id:B,page:7,text:"渡船只在晴天开行。春季共开行 28 次。"},
-  {id:"a_02",doc_id:A,page:8,text:"水位回升。水位回升。"}
+  {id:"s0",doc_id:A,page:7,text:"样点设在北岸。春季记录了 36 次通行。观测期为三个月。"},
+  {id:"s1",doc_id:B,page:7,text:"渡船只在晴天开行。春季共开行 28 次。"},
+  {id:"s2",doc_id:A,page:8,text:"水位回升。水位回升。"}
 ];
 const first="春天有多少次通行？";
 const second="这两个数字是否矛盾？";
-const answer="北岸记录为 36 次，渡船为 28 次。[a_01 p.7] [b_01 p.7]\n\n两者统计范围不同，后者只计算晴天。[b_01 p.7]";
-const sources=hits.map((h,i)=>({...h,id:"s"+i,chunk_id:h.id,title:h.doc_id.slice(0,-4),
-  retrieved:i!==2?true:null,provided:i!==2,cited:i!==2}));
-const claims=[
-  {id:"c1",text:"北岸记录 36 次，渡船 28 次。",refs:[
-    {source_id:"s0",quote:"春季记录了 36 次通行。",support:null},
-    {source_id:"s1",quote:"春季共开行 28 次。",support:null}]},
-  {id:"c2",text:"渡船只统计晴天。",refs:[{source_id:"s1",quote:"渡船只在晴天开行。"}]}
-];
-let cursor=0;
-for (const [i,part] of answer.split("\n\n").entries()) {
-  Object.assign(claims[i],{text:part,start:cursor,end:cursor+part.length});
-  cursor+=part.length+2;
-}
-const record={version:1,turn_id:"turn-2",sources,claims};
-const history=[{role:"user",content:first},{role:"assistant",content:"北岸春季记录了 36 次通行。[a_01 p.7]",hits:[hits[0]],
-  meta:{evidence_v1:{version:1,turn_id:"turn-1",sources:[sources[0]],claims:[
-    {id:"one",text:"北岸的记录",refs:[claims[0].refs[0]]}]}}}];
+const packet=require("./desk_record");
+const answer="北岸记录为 36 次，渡船为 28 次。春季记录了 36 次通行。[s0 p.7] 春季共开行 28 次。[s1 p.7]\n\n两者统计范围不同，后者只计算晴天。渡船只在晴天开行。[s1 p.7]";
+const sources=hits.map((h,i)=>packet.source(h,{retrieved:i!==2?true:null,provided:i!==2,cited:i!==2}));
+const [p1,p2]=answer.split("\n\n");
+const record=packet.record("turn-2",answer,sources,[
+  [p1,["春季记录了 36 次通行。","春季共开行 28 次。"]],[p2,[null,"渡船只在晴天开行。"]]
+]);
+const claims=record.claims;
+const priorText="北岸春季记录了 36 次通行。[s0 p.7]";
+const history=[{role:"user",content:first},{role:"assistant",content:priorText,hits:[hits[0]],
+  meta:{evidence_v1:packet.record("turn-1",priorText,[sources[0]],[[priorText,[claims[0].refs[0].quote]]])}}];
 const posted=[],located=[];
 let stream, failure=0;
 function frame(name,data) {
@@ -47,7 +40,8 @@ exports.fixture=(url,req,res)=>{
     hits.filter(h=>h.doc_id===doc).map(h=>h.text).join("\n\n")+"\n\n"+("沿河两岸的村落有不同的渡运习惯。\n\n").repeat(25);
   if(path==="/book/text")return json({text:body,char_count:body.length,ok:true});
   if(path==="/book/locate") {
-    const id=url.searchParams.get("chunk_id"), h=hits.find(h=>h.id===id&&h.doc_id===doc);
+    const id=url.searchParams.get("chunk_id");
+    const h=hits.concat(exports.extraChunks || []).find(h=>h.id===id&&h.doc_id===doc);
     located.push([doc,id]);
     if(!h)return json({ok:false});
     const start=body.indexOf(h.text);
@@ -69,11 +63,13 @@ exports.fixture=(url,req,res)=>{
         if(failure===401)res.setHeader("X-FinRAG-Account-Changed","1");
         return json({detail:"unsafe-upstream"},failure===401?409:failure);
       }
-      const data={...record,turn_id:"turn-"+(posted.length+2),parent_turn_id:item.turn_id,selections:item.selections};
-      const reply="保留原判断。"+answer;
-      history.push({role:"user",content:item.question},{role:"assistant",content:reply,hits,meta:{evidence_v1:data}});
+      const selected=item.selections.map(s=>packet.selected(sources.find(h=>h.id===s.source_id),s.quote));
+      const reply="保留原判断。"+selected.map(h=>"["+h.id+" p."+h.page+"]").join(" ");
+      const data=packet.record("turn-"+(posted.length+2),reply,selected,[[reply]],item.turn_id);
+      const reviewHits=packet.hits(selected);
+      history.push({role:"user",content:item.question},{role:"assistant",content:reply,hits:reviewHits,meta:{evidence_v1:data}});
       res.writeHead(200,{"Content-Type":"text/event-stream"});
-      res.end(frame("sources",hits)+frame("token",reply)+frame("evidence",data)+frame("done","ok"));
+      res.end(frame("sources",reviewHits)+frame("token",reply)+frame("evidence",data)+frame("done","ok"));
     });
     return true;
   }
@@ -149,7 +145,9 @@ exports.check=async ctx=>{
   assert.deepEqual(await scroll(),prior);
   await press("Escape");
   const open=async(selector,book)=>{
+    await js("document.addEventListener('click',e=>window.citeTarget=e.target.closest('.cite'),{once:true,capture:true})");
     await click(selector);
+    assert(await js("citeTarget===document.querySelector("+JSON.stringify(selector)+")"),"hit the intended citation");
     await until("!!document.querySelector('#evidence-hit') && document.querySelector('#evidence-meta').textContent.includes('"+book+"')");
     assert(await js("document.querySelector('#thread').clientHeight>50"));
   };
@@ -245,7 +243,7 @@ exports.check=async ctx=>{
     assert(await js("document.querySelector('#go').getBoundingClientRect().bottom<=innerHeight"));
   }
   await size(1280,800);
-  history.push({role:"assistant",content:"旧答 [a_01 p.7]",hits:{},meta:{evidence_v1:{version:1}}},
+  history.push({role:"assistant",content:"旧答 [s0 p.7]",hits:{},meta:{evidence_v1:{version:1}}},
     {role:"assistant",content:"没有足够的资料。"});
   await load("explore",1280,800);
   assert.equal(await js("document.querySelector('.assistant-turn:last-child')?.textContent"),"助手没有足够的资料。");
@@ -255,12 +253,13 @@ exports.check=async ctx=>{
   console.log("Verified #, touch close, missing evidence and old records");
   const raw=hits[0], extra="补记：水面稳定。";
   const combined=extra+"\n"+raw.text;
-  const merge={...sources[0],id:"a_01",text:combined,boundary:"page_window",retrieved_text:raw.text};
-  const bookTurn={version:1,turn_id:"whole",sources:[merge,{...sources[2],provided:true}],claims:[
-    {id:"p",text:extra,refs:[{source_id:"a_01",quote:extra}]},
-    {id:"q",text:"水位回升。",refs:[{source_id:"s2",quote:"水位回升。"}]}]};
+  const merge=packet.source({...raw,text:combined},{boundary:"page_window",window_breaks:[],retrieved_text:raw.text});
   const long="长句核对。".repeat(110);
-  history.push({role:"user",content:"水情"},{role:"assistant",content:long+extra+"[a_01 p.7] 水位回升。[a_02 p.8]",
+  const partA=long+extra+"[s0 p.7]", partB="水位回升。[s2 p.8]";
+  const full=partA+" "+partB;
+  const bookTurn=packet.record("whole",full,[merge,{...sources[2],provided:true,cited:true}],
+    [[partA,[extra]],[partB,[null,"水位回升。"]]]);
+  history.push({role:"user",content:"水情"},{role:"assistant",content:full,
     hits:[{...raw,text:combined},hits[2]],meta:{evidence_v1:bookTurn}});
   await load("explore",1600,920);
   await open(cite,"流域观察");
@@ -276,23 +275,23 @@ exports.check=async ctx=>{
   assert.match(await js("document.querySelector('#proof-hint').textContent"),/整段/);
   await click("#add-paragraph");
   assert.equal(await js("document.querySelectorAll('#chosen-evidence button').length"),2);
-  const fragments=[{...sources[0],id:"part1",text:"样点设在北岸。",origin:"selection",boundary:"chunk",clipped:true},
-    {...sources[0],id:"part2",text:"春季记录了 36 次通行。",origin:"selection",boundary:"chunk",clipped:true}];
-  history.push({role:"user",content:"复查"},{role:"assistant",content:"两段 [part1 p.7] [part2 p.7]",
-    hits:fragments.map(({id,doc_id,page,text})=>({id,doc_id,page,text})),meta:{evidence_v1:{
-      version:1,turn_id:"parts",sources:fragments,claims:[{text:"内容核查",refs:fragments.map(s=>({source_id:s.id,quote:s.text}))}]
-    }}});
+  const fragments=[packet.selected(sources[0],"样点设在北岸。","part1"),
+    packet.selected(sources[0],"春季记录了 36 次通行。","part2")];
+  const parts="两段 样点设在北岸。[part1 p.7] 春季记录了 36 次通行。[part2 p.7]";
+  history.push({role:"user",content:"复查"},{role:"assistant",content:parts,hits:packet.hits(fragments),
+    meta:{evidence_v1:packet.record("parts",parts,fragments,[[parts,fragments.map(s=>s.text)]],record.turn_id)}});
   await load("explore",1280,800);
   await open(next,"流域观察");
   assert.deepEqual(located.at(-1),[A,raw.id]);
   assert.equal(await js("document.querySelector('#evidence-hit mark')?.textContent"),fragments[1].text);
   console.log("Verified long answer, page context, ambiguous text and two IDs for a shared chunk");
   const makeWindows=async(count,length)=>{
-    const windows=Array.from({length:count},(_,i)=>({...merge,id:"part"+i,text:String(i).padStart(length,"文")}));
-    history.push({role:"assistant",content:"核对 [part0 p.7]",
-      hits:windows.map(({id,doc_id,page,text})=>({id,doc_id,page,text})),meta:{evidence_v1:{
-        version:1,turn_id:"limits"+count,sources:windows,claims:[]
-      }}});
+    const windows=Array.from({length:count},(_,i)=>packet.source({...raw,id:"part"+i,text:String(i).padStart(length,"文")},
+      {boundary:"page_window",window_breaks:[],retrieved_text:raw.text,cited:i===0}));
+    exports.extraChunks=windows.map(s=>({...raw,id:s.id}));
+    const content="核对 [part0 p.7]";
+    history.push({role:"assistant",content,hits:packet.hits(windows),meta:{evidence_v1:
+      packet.record("limits"+count,content,windows,[[content]])}});
     await load("explore",1280,800);
     await open(cite,"流域观察");
     for(let i=0;i<count;i++) {
@@ -309,7 +308,7 @@ exports.check=async ctx=>{
   assert.equal(posted.length,1);
   await load("explore",1280,800);
   await open(cite,"流域观察");
-  await click("#ask-proof");await click("#evidence-question");
+  await click("#ask-proof");await click("#problem");
   await text("文".repeat(4001));
   await click("#send-followup");
   await settle();
@@ -328,7 +327,7 @@ exports.check=async ctx=>{
   await open(cite,"流域观察");
   await click("#add-paragraph");await click("#challenge");await click("#send-followup");
   await until("!!document.querySelector('#auth-gate.open')");
-  assert(await js("!document.querySelector('#thread').textContent && !document.querySelector('#chosen-evidence').textContent && !document.querySelector('#evidence-question').value"));
+  assert(await js("!document.querySelector('#thread').textContent && !document.querySelector('#chosen-evidence').textContent && !document.querySelector('#problem').value"));
   console.log("Verified three turns, evidence, graph, selections, account isolation and widths");
   failure=0;
   const turn="phone-pair";

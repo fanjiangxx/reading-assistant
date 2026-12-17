@@ -14,6 +14,7 @@ import openai
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from published_pdf_sample import published_pdf
 
 import auth
 import book_view
@@ -133,17 +134,18 @@ def pdf(monkeypatch):
 def read_three(pdf, caption=""):
     expected = BODY + ("\n【图表说明】" + caption if caption else "")
     counts = []
-    for action in ("text", "locate", "locate"):
-        before = len(pdf.calls)
-        res = pdf.client.get("/book/" + action, params=dict(doc_id=PDF.name, chunk_id=PDF.name + "_001"))
-        assert res.status_code == 200
-        counts.append(len(pdf.calls) - before)
-        obj = res.json()
-        if action == "text":
-            body = obj["text"]
-        else:
-            assert body[obj["start"]:obj["end"]] == expected
-    assert body == expected
+    with published_pdf(pdf, PDF) as get:
+        for action in ("text", "locate", "locate"):
+            before = len(pdf.calls)
+            res = get(action)
+            assert res.status_code == 200
+            counts.append(len(pdf.calls) - before)
+            obj = res.json()
+            if action == "text":
+                body = obj["text"]
+            else:
+                assert body[obj["start"]:obj["end"]] == expected
+        assert body == expected
     assert counts == [0, 0, 0]
 
 
@@ -152,11 +154,12 @@ def test_get_text_and_two_locations_do_not_authorize_captioning(pdf, monkeypatch
     pdf.reply = reply
     monkeypatch.setenv("FINRAG_VLM_CAPTION", enabled)
     counts = []
-    for action in ("text", "locate", "locate"):
-        before = len(pdf.calls)
-        response = pdf.client.get("/book/" + action, params=dict(doc_id=PDF.name, chunk_id=PDF.name + "_001"))
-        assert response.status_code == 200
-        counts.append(len(pdf.calls) - before)
+    with published_pdf(pdf, PDF) as get:
+        for action in ("text", "locate", "locate"):
+            before = len(pdf.calls)
+            response = get(action)
+            assert response.status_code == 200
+            counts.append(len(pdf.calls) - before)
     assert counts == [0, 0, 0]
     assert pdf.rendered == pdf.writes == 0
 

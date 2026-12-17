@@ -1,7 +1,5 @@
 # Minimal runtime for the reading-assistant API (local demo, not production hardening).
-FROM python:3.13-slim-bookworm
-
-WORKDIR /app
+FROM python:3.13-slim-bookworm AS deps
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -9,48 +7,39 @@ RUN apt-get update \
         libreoffice-writer \
         libreoffice-impress \
         fonts-noto-cjk \
-        nodejs \
         tesseract-ocr \
         tesseract-ocr-chi-sim \
     && rm -rf /var/lib/apt/lists/*
 
-# Install deps before copying app code so rebuilds stay faster when only .py changes.
-# README 放在 pip 之后：改文档不会让依赖层失效（否则每次改 README 都要重装 4 分钟）。
-COPY pyproject.toml ./
-# CPU torch first: default PyPI torch pulls multi-GB CUDA wheels and can fail in slim images.
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir \
-        torch \
-        --index-url https://download.pytorch.org/whl/cpu \
-    # Keep in sync with pyproject.toml runtime deps (API image; mcp CLI not required here).
-    && pip install --no-cache-dir \
-        "beautifulsoup4>=4.12.0" \
-        "dbutils>=3.1" \
-        "ebooklib>=0.18" \
-        "fastapi[standard]>=0.142.2" \
-        "langchain>=1.0" \
-        "langchain-chroma>=1.1.0" \
-        "langchain-core>=1.6.7" \
-        "langchain-huggingface>=1.2.2" \
-        "langchain-openai>=1.0" \
-        "langchain-text-splitters>=1.0" \
-        "langgraph>=1.0" \
-        "limits[redis]>=5.8" \
-        "openai>=3.24.0" \
-        "pwdlib[argon2]>=0.4" \
-        "pyjwt>=2.15" \
-        "pymupdf>=1.28.2" \
-        "pytesseract>=0.3.13" \
-        "pymysql>=1.1" \
-        "python-dotenv>=1.2.4" \
-        "rank-bm25>=0.2.2" \
-        "sentence-transformers>=3.0.0,<4" \
-        "transformers>=4.44,<5"
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+COPY tools/locked_deps.py tools/
+RUN python tools/locked_deps.py constraints > constraints.txt \
+    && python tools/locked_deps.py cpu > cpu.txt \
+    && python tools/locked_deps.py runtime > runtime.txt \
+    && python -m pip install --no-cache-dir --no-deps --only-binary=:all: \
+        --index-url https://download.pytorch.org/whl/cpu -r cpu.txt \
+    && python -m pip install --no-cache-dir --index-url https://pypi.org/simple \
+        -c constraints.txt -r runtime.txt \
+    && python -m pip check \
+    && python -c "import markdown_it, torch, sentence_transformers; assert torch.version.cuda is None"
 
-# 测试依赖单独一层：只多几 MB，`docker compose exec api pytest -q` 开箱可用。
-RUN pip install --no-cache-dir "pytest>=8"
+# Test inputs are mounted separately from a reviewed source snapshot.
+FROM deps AS cpu-test
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+RUN python tools/locked_deps.py full > full.txt \
+    && python -m pip install --no-cache-dir --index-url https://pypi.org/simple \
+        -c constraints.txt -r full.txt \
+    && python -m pip check \
+    && node --version
+WORKDIR /suite
+CMD ["python", "-m", "pytest", "-p", "no:cacheprovider"]
 
-COPY . .
+FROM deps AS runtime
+WORKDIR /app
+COPY *.py ./
+COPY routers/ ./routers/
+COPY static/ ./static/
 
 ENV FINRAG_HOST=0.0.0.0
 ENV FINRAG_PORT=8001

@@ -49,7 +49,7 @@ export function accountChanged() {
   authSubmit.textContent = "重新进入";
   authGate.classList.add("open");
   authGate.setAttribute("aria-hidden","false");
-  authSubmit.focus();
+  if (!authGate.inert) authSubmit.focus({preventScroll:true});
 }
 
 function checkIdentity(status,changed) {
@@ -97,9 +97,9 @@ export function showAuthGate(message) {
   authGate.classList.add("open");
   authGate.setAttribute("aria-hidden", "false");
   if (message) authError.textContent = message;
-  setTimeout(() => {
-    if (authUser) authUser.focus();
-  }, 60);
+  if (!authGate.inert && !authGate.contains?.(document.activeElement)) {
+    authUser?.focus({preventScroll:true});
+  }
 }
 
 function hideAuthGate() {

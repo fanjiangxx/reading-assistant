@@ -24,13 +24,14 @@ from answer_contract import REFUSAL_SENTENCE
 from bm25_store import ensure_bm25
 from book_view import book_locate, book_text
 from model_transport import RequestModel, project_http
-from notes_store import list_notes as list_saved_notes
 from notes_store import save_note as persist_note
+from notes_store import scan_notes as list_saved_notes
 from retrieve import retrieve
+from routers.notes import NoteFeedback
 from source_identity import passage_hit as _passage_hit
 from source_identity import scoped_hits
 from store import load_chunks
-from tutor_budget import CallLog, TutorBudget
+from tutor_budget import CallLog, TutorBudget, TutorFailure, TutorNoteFailure
 from tutor_evidence import TutorEvidence, excerpt
 from tutor_usage import TutorChatOpenAI as ChatOpenAI
 from vector_store import ensure_indexed
@@ -165,7 +166,14 @@ def _make_tools(
     saved: list[dict],
     doc_ids: list[str] | None = None,
     evidence: TutorEvidence | None = None,
+    feedback: list[NoteFeedback] | None = None,
 ):
+    def attempt():
+        record = NoteFeedback()
+        if feedback is not None:
+            feedback.append(record)
+        return record
+
     trace = evidence or TutorEvidence()
     scope = (doc_id or "").strip() or None
     scopes = [d for d in (doc_ids or []) if d] or ([scope] if scope else [])
@@ -227,23 +235,14 @@ def _make_tools(
     @tool(response_format="content_and_artifact")
     def save_note(title: str, body: str) -> tuple[str, dict]:
         """把学习要点存成 Markdown 笔记（长期沉淀）。用户要求记下来时调用。"""
-        note = persist_note(title, body, doc_id=scope, source="tutor")
-        if not note.get("id"):
-            raise ValueError("笔记未保存。")
+        note = attempt().save(persist_note, title, body, doc_id=scope, source="tutor")
         saved.append(note)
         return f"已保存笔记 id={note['id']} title={note['title']}", note
 
     @tool
     def list_notes() -> str:
         """列出最近保存的学习笔记。"""
-        notes = list_saved_notes(limit=20)
-        if not notes:
-            return "还没有笔记。"
-        lines = [
-            f"- {n['id']} · {n['title']} · {n.get('created') or ''}"
-            for n in notes
-        ]
-        return "\n".join(lines)
+        return attempt().list_titles(list_saved_notes)
 
     @tool
     def quiz_or_feynman(topic: str, mode: str = "feynman") -> str:
@@ -345,6 +344,17 @@ def _tool_result_label(name: str, content: Any) -> str:
     return _short_text(text, 50) or "完成"
 
 
+def _note_events(events, feedback):
+    try:
+        yield from events
+    except TutorFailure as exc:
+        issues = [item for item in feedback if item.notice]
+        if not issues and "save_note" not in exc.calls.results:
+            raise
+        issue = max(issues, default=None, key=lambda item: (item.status == "unconfirmed", bool(item.status)))
+        raise TutorNoteFailure(exc, issue) from None
+
+
 def stream_tutor(
     problem: str,
     *,
@@ -378,7 +388,8 @@ def stream_tutor(
     saved: list[dict] = []
     budget = TutorBudget(text, *_step_limits())
     evidence = TutorEvidence(candidate_hits)
-    tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids, evidence=evidence)
+    feedback = []
+    tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids, evidence=evidence, feedback=feedback)
     # 主线程先把索引暖起来，避免首个 tool 在线程池里撞 Chroma 初始化。
     chunks = load_chunks()
     ensure_indexed(chunks)
@@ -416,7 +427,7 @@ def stream_tutor(
     final_text = ""
     sent_hits: list[dict] | None = None
     # messages：token；updates：模型/tool 节点的完整消息（工具调用和执行结果）
-    for item in budget.events(graph, messages, config):
+    for item in _note_events(budget.events(graph, messages, config), feedback):
         kind = item.get("type")
         if kind == "updates":
             data = item.get("data") or {}

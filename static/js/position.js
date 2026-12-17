@@ -2,13 +2,17 @@ import { BOOK_WINDOW_RADIUS, accountKey, evidenceBody, readerBody, state } from 
 import { paintMidPane } from "./reader.js";
 
 function locationKey(kind,id,text) {
+  return accountKey("read-position")+":"+JSON.stringify([kind,id,...fingerprint(text)]);
+}
+
+function fingerprint(text) {
   let hash=0, check=2166136261;
   for (let i=0;i<text.length;i++) {
     const c=text.charCodeAt(i);
     hash=(hash*31+c)>>>0;
     check=Math.imul(check^c,16777619)>>>0;
   }
-  return accountKey("read-position")+":"+JSON.stringify([kind,id,text.length,hash,check]);
+  return [text.length,hash,check];
 }
 
 function bounds(model) {
@@ -97,7 +101,13 @@ export function trackPosition(body,slider,output,model,paint) {
     if (model.bookIsLarge) paint(anchor?.center ?? progress*model.bookFullText.length);
     align();
   }
+  function flush() {
+    if (!loaded || !body.clientHeight || body.scrollTop===alignedTop) return;
+    if (alignedTop>distance() && body.scrollTop===distance()) align();
+    else measure();
+  }
   function unload() {
+    flush();
     clearTimeout(saveTimer);
     save();
     loaded=false;
@@ -130,12 +140,9 @@ export function trackPosition(body,slider,output,model,paint) {
     clearTimeout(saveTimer);
     saveTimer=setTimeout(save,250);
   }
-  body.addEventListener("scroll",()=>{
-    if (!body.clientHeight || body.scrollTop===alignedTop) return;
-    if (alignedTop>distance() && body.scrollTop===distance()) align();
-    else measure();
-  },{signal});
+  body.addEventListener("scroll",flush,{signal});
   slider.oninput=()=>{seek(slider.valueAsNumber/1000); save();};
+  document.addEventListener("reading-leave",flush,{signal});
   window.addEventListener("pagehide",save,{signal});
   document.addEventListener("type-changed",align,{signal});
   function dispose() {
@@ -194,7 +201,63 @@ function bindEvidencePosition(body) {
   body.addEventListener("scroll",capture);
 }
 
+function bindHistoryPosition(thread) {
+  const positions=new Map();
+  let pending;
+  const key=()=>state.sessionKey(state.selectedBook,state.currentSessionId);
+  const signature=()=>fingerprint(thread.textContent).join(":");
+
+  function remember() {
+    if (!thread.clientHeight || !state.currentSessionId || !state.sessionReady) return;
+    const id=key();
+    if (thread.scrollTop+thread.clientHeight>=thread.scrollHeight) {
+      positions.delete(id);
+      return;
+    }
+    const point=textPoint(thread);
+    if (point) positions.set(id,{point,signature:signature(),token:state.bookSwitchToken});
+  }
+  function align() {
+    if (!pending || !thread.clientHeight) return;
+    const {choice,id,last}=pending;
+    pending=null;
+    if (!state.ownsChoice(choice) || !state.sessionReady || key()!==id ||
+        last!==thread.children[thread.children.length-1]) return;
+    const saved=positions.get(id);
+    positions.delete(id);
+    if (!saved || saved.token===state.bookSwitchToken || saved.signature!==signature()) {
+      thread.scrollTop=thread.scrollHeight;
+      state.stickToBottom=true;
+      return;
+    }
+    const target=textPoint(thread,saved.point.index);
+    if (target) {
+      thread.scrollTop+=target.inset-saved.point.inset;
+      state.stickToBottom=thread.scrollTop+thread.clientHeight>=thread.scrollHeight;
+    }
+  }
+  document.addEventListener("reading-leave",remember);
+  document.addEventListener("history-rendered",()=>{
+    const choice=state.sessionChoice;
+    pending=choice && state.currentSessionId ? {
+      id:key(),choice,last:thread.children[thread.children.length-1]
+    } : null;
+    align();
+  });
+  const cancel=()=>{if (thread.clientHeight) pending=null;};
+  thread.addEventListener("scroll",()=>{
+    // 显示隐藏栏时，浏览器会先把旧滚动值压到新上限，再通知 ResizeObserver。
+    if (pending && thread.scrollTop+thread.clientHeight<thread.scrollHeight) cancel();
+  },{passive:true});
+  for (const event of ["wheel","touchmove","pointerdown","keydown"]) {
+    thread.addEventListener(event,cancel,{passive:true});
+  }
+  document.addEventListener("account-clearing",()=>{positions.clear();pending=null;});
+  new ResizeObserver(align).observe(thread);
+}
+
 export function bindPosition() {
+  bindHistoryPosition(document.querySelector("#thread"));
   bindEvidencePosition(evidenceBody);
   const slider=document.querySelector("#progress");
   const output=document.querySelector(".progress-bar output");

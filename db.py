@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from contextlib import contextmanager, suppress
 
 logger = logging.getLogger(__name__)
@@ -63,8 +64,58 @@ _DDL = (
     """,
 )
 
+# 只供显式增量迁移。启用版本读写前先在事务外执行。
+_CATALOG_ENGINE = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
+CATALOG_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS catalog_clock (
+        slot TINYINT PRIMARY KEY,
+        revision BIGINT UNSIGNED NOT NULL
+    )""" + _CATALOG_ENGINE,
+    "INSERT INTO catalog_clock (slot, revision) VALUES (1, 0) ON DUPLICATE KEY UPDATE slot=slot",
+    """
+    CREATE TABLE IF NOT EXISTS catalog_jobs (
+        job_id VARCHAR(64) PRIMARY KEY,
+        actor_user_id BIGINT UNSIGNED NULL,
+        doc_id VARCHAR(255) NOT NULL,
+        base_generation CHAR(32),
+        input_sha CHAR(64) NOT NULL,
+        operation VARCHAR(8) NOT NULL,
+        status VARCHAR(8) NOT NULL,
+        attempt_no BIGINT UNSIGNED NOT NULL DEFAULT 0,
+        lease_until BIGINT UNSIGNED,
+        KEY idx_pending (status, lease_until)
+    )""" + _CATALOG_ENGINE,
+    """
+    CREATE TABLE IF NOT EXISTS catalog_versions (
+        generation CHAR(32) PRIMARY KEY,
+        job_id VARCHAR(64) NOT NULL,
+        attempt_no BIGINT UNSIGNED NOT NULL,
+        owner_token CHAR(32) NOT NULL,
+        phase VARCHAR(12) NOT NULL,
+        manifest JSON,
+        proof_sha CHAR(64),
+        revision BIGINT UNSIGNED UNIQUE,
+        UNIQUE (job_id, attempt_no),
+        FOREIGN KEY (job_id) REFERENCES catalog_jobs(job_id)
+    )""" + _CATALOG_ENGINE,
+    """
+    CREATE TABLE IF NOT EXISTS catalog_caption_budget (
+        scope_sha CHAR(64) PRIMARY KEY,
+        used_slots BIGINT UNSIGNED NOT NULL
+    )""" + _CATALOG_ENGINE,
+    """
+    CREATE TABLE IF NOT EXISTS catalog_heads (
+        doc_id VARCHAR(255) PRIMARY KEY,
+        generation CHAR(32) NOT NULL UNIQUE,
+        FOREIGN KEY (generation) REFERENCES catalog_versions(generation)
+    )""" + _CATALOG_ENGINE,
+)
+
 _cached: bool | None = None
 _reason = ""
+_probe_lock = threading.Lock()
+_retry_at = 0.0
 _pool = None
 _pool_lock = threading.Lock()
 
@@ -99,25 +150,50 @@ def _dbname() -> str:
 
 
 def ensure() -> bool:
-    """探测一次并建表；结果在进程内缓存。失败只记 warning，不抛异常。"""
-    global _cached, _reason
-    if _cached is not None:
-        return _cached
+    """Retry a failed first handshake only, never replay uncertain migrations."""
     if mode() == "off":
-        _cached, _reason = False, "FINRAG_DB=off（强制内存）"
         return False
-    try:
-        import pymysql  # 延迟导入：没装也能降级跑
-    except Exception as exc:  # noqa: BLE001
-        _cached, _reason = False, f"未安装 pymysql：{exc}"
-        logger.warning("MySQL 驱动缺失，降级内存/目录扫描：%s", _reason)
-        return False
+    with _probe_lock:
+        if _cached is True or _reason == "failed" or time.monotonic() < _retry_at:
+            return _cached is True
+        return _bootstrap()
 
+
+def _first_connection(cfg):
+    import pymysql
+    from pymysql.constants import CR
+
+    if not 1 <= cfg["port"] <= 65535:
+        raise ValueError("Invalid database port")
+    try:
+        return pymysql.connect(**cfg)
+    except pymysql.OperationalError as exc:
+        cause = getattr(exc, "original_exception", None)
+        if exc.args[:1] == (CR.CR_CONN_HOST_ERROR,) and (
+            cause is None or isinstance(cause, (ConnectionError, TimeoutError))
+        ):
+            return None
+        raise
+
+
+def _bootstrap() -> bool:
+    global _cached, _reason, _retry_at
     cfg = _cfg()
     name = _dbname()
     try:
-        # 先连服务器（不指定库）建库，再连库建表，避免「先手动 createdb」的前置步骤。
-        conn = pymysql.connect(**cfg)
+        conn = _first_connection(cfg)
+    except Exception:
+        _cached, _reason = False, "failed"
+        logger.warning("数据库首连失败，请检查后重启")
+        return False
+    if conn is None:
+        _cached, _reason = False, "unavailable"
+        _retry_at = time.monotonic() + 30
+        logger.warning("数据库暂不可用")
+        return False
+    import pymysql
+
+    try:
         try:
             with conn.cursor() as cur:
                 cur.execute(
@@ -159,14 +235,13 @@ def ensure() -> bool:
                 )
         finally:
             conn.close()
-    except Exception as exc:  # noqa: BLE001
-        _cached = False
-        _reason = f"{type(exc).__name__}: {exc}"[:200]
-        logger.warning("MySQL 不可用，降级内存/目录扫描：%s", _reason)
+    except Exception:
+        _cached, _reason = False, "failed"
+        logger.warning("数据库初始化未完成，请检查后重启")
         return False
 
     _cached, _reason = True, ""
-    logger.info("MySQL 已连接：%s:%s/%s", cfg["host"], cfg["port"], name)
+    _retry_at = 0.0
     return True
 
 
@@ -197,6 +272,33 @@ class TransactionUnavailable(RuntimeError):
 
 class CommitUnknown(TransactionUnavailable):
     """提交回执未知，必须在主库核对。"""
+
+
+def require_account(cur, uid, *, lock=False):
+    if type(uid) is not int or uid < 1:
+        raise PermissionError
+    cur.execute("SELECT id FROM users WHERE id=%s" + (" FOR UPDATE" if lock else ""), (uid,))
+    if cur.fetchone() != (uid,):
+        raise PermissionError
+
+
+def _actor_column(cur):
+    cur.execute("""SELECT COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+                   FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+                   AND TABLE_NAME='catalog_jobs' AND COLUMN_NAME='actor_user_id'""")
+    return cur.fetchone()
+
+
+def require_catalog_actors(cur):
+    if _actor_column(cur) != ("bigint unsigned", "YES", None):
+        raise TransactionUnavailable
+
+
+def upgrade_catalog_actors(cur):
+    """Explicit administrative DDL only, on a separate connection outside a transaction."""
+    if _actor_column(cur) is None:
+        cur.execute("ALTER TABLE catalog_jobs ADD COLUMN actor_user_id BIGINT UNSIGNED NULL")
+    require_catalog_actors(cur)
 
 
 @contextmanager
@@ -253,10 +355,17 @@ def cursor():
 
 
 def status() -> dict:
-    """给 /version 用：一眼看出现在用的是谁。"""
-    ok = ensure()
+    """Last bootstrap result only. Never initialize the database from /version."""
+    selected = mode()
+    if selected == "off":
+        state = "disabled"
+    elif _cached is True:
+        state = "ready"
+    else:
+        state = _reason or "unprobed"
     return {
-        "backend": "mysql" if ok else "fallback",
-        "mode": mode(),
-        "reason": _reason,
+        "backend": "mysql" if state == "ready" else "fallback",
+        "mode": selected,
+        "state": state,
+        "reason": state if state in ("failed", "unavailable") else "",
     }

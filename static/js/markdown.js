@@ -214,40 +214,71 @@ function queueHide() {
   },200);
 }
 
+export function bindPreview(button,link) {
+  const show=()=>previewCitation(button,link.source.hit,link.source,link);
+  button.onpointerenter=e=>{if (e.pointerType==="mouse") show();};
+  button.onfocus=show;
+  button.onpointerleave=button.onblur=queueHide;
+  button.addEventListener("click",hidePreview);
+}
+
 function previewCitation(button,hit,entry,link) {
   if (previewButton===button) return;
   hidePreview();
   const box=preview();
   const title=document.createElement("strong");
   const excerpt=document.createElement("p");
-  title.textContent=(entry?.info?.title || hit.doc_id)+" · "+hitLocator(hit);
-  const focus=link || (entry?.links.length===1?entry.links[0]:null);
+  title.textContent="回答时摘录 · "+(entry?.title || hit.doc_id)+" · "+hitLocator(hit);
+  const focus=link;
   const text=focus?.quote || entry?.info?.text || hit.text;
   excerpt.textContent=text ? text.slice(0,210)+(text.length>210?"…":"") : "未记录原文短摘";
   box.append(title,excerpt);
   previewButton=button;
   button.setAttribute("aria-describedby",box.id);
   box.hidden=false;
+  box.scrollTop=0;
   positionPreview();
 }
 
 function positionPreview() {
   const box=preview();
   const r=previewButton.getBoundingClientRect();
-  const left=Math.min(innerWidth-box.offsetWidth-10,Math.max(10,r.left+r.width/2-box.offsetWidth/2));
-  const top=r.top>box.offsetHeight+12 ? r.top-box.offsetHeight-4 : r.bottom+4;
+  const thread=previewButton.closest("#thread")?.getBoundingClientRect();
+  const start=Math.max(10,thread?.left ?? 0);
+  const end=Math.min(innerWidth-10,thread?.right ?? innerWidth);
+  box.style.maxWidth=Math.max(0,end-start)+"px";
+  const left=Math.min(end-box.offsetWidth,Math.max(start,r.left+(r.width-box.offsetWidth)/2));
+  const above=r.top-Math.max(6,thread?.top ?? 0)-4;
+  const below=Math.min(innerHeight-6,thread?.bottom ?? innerHeight)-r.bottom-4;
+  box.style.maxHeight="";
+  box.style.paddingBlock="";
+  const up=above>=box.offsetHeight || above>=below;
+  const room=up ? above : below;
+  if (room<=0) return hidePreview();
+  if (box.offsetHeight>room) {
+    box.style.maxHeight=room+"px";
+    box.style.paddingBlock="0.25em";
+  }
   box.style.left=left+"px";
-  box.style.top=Math.max(6,Math.min(top,innerHeight-box.offsetHeight-6))+"px";
+  box.style.top=(up ? r.top-box.offsetHeight-4 : r.bottom+4)+"px";
 }
 
 export function bindCitationPreview() {
   const box=preview();
   box.onpointerenter=()=>clearTimeout(timer);
   box.onpointerleave=queueHide;
+  document.addEventListener("focusin",e=>{
+    if (previewButton && e.target!==previewButton && !box.contains(e.target)) hidePreview();
+  });
   for (const name of ["proof-clear","proof-reset","book-changed","dismiss-preview"]) document.addEventListener(name,hidePreview);
   document.addEventListener("keydown",e=>{
-    if (e.key==="Escape" && !box.hidden) {
+    if (box.hidden || e.defaultPrevented) return;
+    if (e.key==="Escape") {
       hidePreview();
+      e.preventDefault();
+    } else if (e.target===previewButton && !e.altKey && !e.ctrlKey && !e.metaKey &&
+        (e.key==="ArrowUp" || e.key==="ArrowDown") && box.scrollHeight>box.clientHeight) {
+      box.scrollTop+=(e.key==="ArrowDown" ? 1 : -1)*box.clientHeight/2;
       e.preventDefault();
     }
   },true);

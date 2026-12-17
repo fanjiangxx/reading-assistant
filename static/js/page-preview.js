@@ -1,5 +1,4 @@
 import {
-  closePageSheetBtn,
   pageNextBtn,
   pagePos,
   pagePrevBtn,
@@ -14,31 +13,77 @@ import {
   viewOriginalBtn
 } from "./state.js";
 
-export async function refreshPageInfo(doc) {
-  state.bookPageTotal = 0;
+let infoRequest, pageRequest, pageImage;
+let imageElement = pageSheetImg;
+
+const versionHeader = "X-Document-Version";
+let pageVersion;
+
+function versionOf(response) {
+  return response.headers?.get(versionHeader) ?? null;
+}
+
+function validVersion(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function beginRequest(doc, version) {
+  const {currentUser, bookLoadToken, bookSwitchToken} = state;
+  const controller = new AbortController();
+  return {
+    controller,
+    options: {
+      signal: controller.signal,
+      cache: "no-store",
+      headers: version ? {[versionHeader]:version} : {}
+    },
+    accepts: response => response.ok && versionOf(response) === version,
+    current: () => !controller.signal.aborted && doc === state.selectedBook &&
+      currentUser === state.currentUser && bookLoadToken === state.bookLoadToken &&
+      bookSwitchToken === state.bookSwitchToken
+  };
+}
+
+function setPageCount(total) {
+  state.bookPageTotal = total;
+  if (!viewOriginalBtn) return;
+  viewOriginalBtn.disabled = viewOriginalBtn.hidden = !total;
+  viewOriginalBtn.title = total
+    ? "查看 PDF 原件页"
+    : "这个格式没有页面图像，原文请看中间阅读区";
+}
+
+function resetPages() {
+  infoRequest?.abort();
+  infoRequest = null;
+  pageVersion = null;
+  closePageSheet();
+  setPageCount(0);
+}
+
+export async function refreshPageInfo(doc, version = null) {
+  resetPages();
   state.bookPageCurrent = 1;
-  if (viewOriginalBtn) viewOriginalBtn.disabled = true;
-  if (!doc) return;
+  if (!doc || doc !== state.selectedBook || (version !== null && !validVersion(version))) return;
+  const request = beginRequest(doc, version);
+  infoRequest = request.controller;
   try {
-    const res = await fetch("/book/pages?doc_id=" + encodeURIComponent(doc));
+    const res = await fetch("/book/pages?doc_id=" + encodeURIComponent(doc), request.options);
     const data = await res.json();
-    if (state.selectedBook !== doc) return;
-    state.bookPageTotal = data && data.ok ? Number(data.pages) || 0 : 0;
-    if (viewOriginalBtn) {
-      // EPUB 没有"原件页"（页面图像只有 PDF 才有），别留一个点了没反应的按钮。
-      const noPages = state.bookPageTotal < 1;
-      viewOriginalBtn.disabled = noPages;
-      viewOriginalBtn.hidden = noPages;
-      viewOriginalBtn.title = noPages
-        ? "这个格式没有页面图像，原文请看中间阅读区"
-        : "查看 PDF 原件页";
-    }
-  } catch (err) {
-    state.bookPageTotal = 0;
+    if (!request.current() || !res.ok || !data?.ok) return;
+    const received = versionOf(res);
+    if (received !== null && !validVersion(received)) return;
+    if (version !== null && received !== version) return;
+    const total = Number(data.pages);
+    if (!Number.isSafeInteger(total) || total <= 0) return;
+    pageVersion = received;
+    setPageCount(total);
+  } catch {
+    if (request.current()) setPageCount(0);
   }
 }
 
-async function loadPageStructure(doc, page) {
+function clearStructure() {
   state.pageStructBlocks = [];
   if (pageStructureEl) {
     pageStructureEl.hidden = true;
@@ -48,51 +93,49 @@ async function loadPageStructure(doc, page) {
     pageStructureBtn.disabled = true;
     pageStructureBtn.textContent = "结构";
   }
+}
+
+async function loadPageStructure(doc, page, request) {
   try {
-    const res = await fetch(
-      "/book/structure?doc_id=" +
-        encodeURIComponent(doc) +
-        "&page=" +
-        encodeURIComponent(page)
-    );
+    const query = new URLSearchParams({doc_id:doc, page});
+    const res = await fetch("/book/structure?" + query, request.options);
     const data = await res.json();
-    if (!res.ok || !data || !data.ok) return;
-    if (state.selectedBook !== doc || state.bookPageCurrent !== page) return;
-    state.pageStructBlocks = data.blocks || [];
-    if (pageStructureEl) {
-      pageStructureEl.textContent = state.pageStructBlocks.join("\n\n");
-    }
-    if (pageStructureBtn) {
-      pageStructureBtn.disabled = state.pageStructBlocks.length === 0;
-    }
-  } catch (err) {
-    state.pageStructBlocks = [];
+    if (!request.current() || !request.accepts(res) || !data?.ok || !Array.isArray(data.blocks)) return;
+    state.pageStructBlocks = data.blocks;
+    if (pageStructureEl) pageStructureEl.textContent = data.blocks.join("\n\n");
+    if (pageStructureBtn) pageStructureBtn.disabled = !data.blocks.length;
+  } catch {
+    if (request.current()) clearStructure();
   }
 }
 
-let pageRequest, pageImage;
-
 function releasePage() {
   pageRequest?.abort();
+  pageRequest = null;
+  clearStructure();
+  imageElement.removeAttribute("src");
   if (pageImage) URL.revokeObjectURL(pageImage);
   pageImage = null;
-  pageSheetImg.removeAttribute("src");
 }
 
-async function loadPageImage(doc,page) {
-  releasePage();
-  pageRequest = new AbortController();
-  const {signal} = pageRequest;
+async function loadPageImage(doc, page, request) {
   try {
-    const query = new URLSearchParams({doc_id:doc,page,dpi:130});
-    const response = await fetch("/book/page?"+query,{signal});
-    if (!response.ok) throw new Error();
+    const query = new URLSearchParams({doc_id:doc, page, dpi:130});
+    const response = await fetch("/book/page?" + query, request.options);
+    if (!request.accepts(response)) throw new Error();
     const blob = await response.blob();
-    if (signal.aborted || state.selectedBook!==doc) return;
+    if (!request.current()) return;
+    // An error queued on the previous image carries no request identity.
+    const image = imageElement.cloneNode(false);
+    imageElement.replaceWith(image);
+    imageElement = image;
+    image.addEventListener("error", () => {
+      if (request.current()) pageSheetMeta.textContent = "原件页加载失败（可能还在转换，稍后再试）。";
+    }, {once:true});
     pageImage = URL.createObjectURL(blob);
-    pageSheetImg.src = pageImage;
+    image.src = pageImage;
   } catch {
-    if (!signal.aborted) pageSheetMeta.textContent = "原件页加载失败，请稍后再试。";
+    if (request.current()) pageSheetMeta.textContent = "原件页加载失败，请稍后再试。";
   }
 }
 
@@ -105,12 +148,15 @@ function renderPageSheet() {
   pageSheetTitle.textContent = state.selectedBook;
   pageSheetMeta.textContent =
     (fmt ? fmt + " 原件 · " : "") + "第 " + page + " / " + total + " 页";
-  loadPageImage(state.selectedBook,page);
-  pageSheetImg.alt = "第 " + page + " 页";
+  releasePage();
+  const request = beginRequest(state.selectedBook, pageVersion ?? null);
+  pageRequest = request.controller;
+  loadPageImage(state.selectedBook, page, request);
+  imageElement.alt = "第 " + page + " 页";
   pagePos.textContent = page + " / " + total;
   pagePrevBtn.disabled = page <= 1;
   pageNextBtn.disabled = page >= total;
-  loadPageStructure(state.selectedBook, page);
+  loadPageStructure(state.selectedBook, page, request);
 }
 
 function openPageSheet(page) {
@@ -130,12 +176,6 @@ export function closePageSheet() {
   releasePage();
   pageSheet.classList.remove("open");
   pageSheet.setAttribute("aria-hidden", "true");
-  if (pageStructureEl) {
-    pageStructureEl.hidden = true;
-  }
-  if (pageStructureBtn) {
-    pageStructureBtn.textContent = "结构";
-  }
   if (pageSheetBackdrop) {
     pageSheetBackdrop.classList.remove("open");
     pageSheetBackdrop.hidden = true;
@@ -143,6 +183,8 @@ export function closePageSheet() {
 }
 
 export function bindOriginalPage() {
+  document.addEventListener("reader-loading", resetPages);
+  document.addEventListener("account-clearing", resetPages);
   if (viewOriginalBtn) {
     viewOriginalBtn.addEventListener("click", () => openPageSheet(state.bookPageCurrent));
   }
@@ -159,11 +201,6 @@ export function bindOriginalPage() {
     pageNextBtn.addEventListener("click", () => {
       state.bookPageCurrent = Math.min(state.bookPageTotal, state.bookPageCurrent + 1);
       renderPageSheet();
-    });
-  }
-  if (pageSheetImg) {
-    pageSheetImg.addEventListener("error", () => {
-      pageSheetMeta.textContent = "原件页加载失败（可能还在转换，稍后再试）。";
     });
   }
   if (pageStructureBtn) {

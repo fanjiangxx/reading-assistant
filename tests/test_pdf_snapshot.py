@@ -11,6 +11,7 @@ from types import SimpleNamespace as NS
 
 import pymupdf as pm
 import pytest
+from published_pdf_sample import published_pdf
 
 import ocr
 import pdf_input
@@ -49,6 +50,7 @@ def images(blobs, *, scanned=False):
 def case(monkeypatch):
     gen = base.pdf.__wrapped__(monkeypatch)
     env = next(gen)
+    env.native_pdf = True
     env.reads = 0
     env.sent = []
     env.ocr = []
@@ -105,7 +107,12 @@ def read(case, action):
         return base.store.load_chunks()[0]["text"]
     if action == "ingest":
         return base.ingest_pdf.ingest_path(PDF)[0]["text"]
-    response = case.client.get("/book/" + action, params=dict(doc_id=PDF.name, chunk_id=PDF.name + "_001"))
+    with published_pdf(case, PDF) as get:
+        return projected(get, action)
+
+
+def projected(get, action):
+    response = get(action)
     assert response.status_code == 200
     data = response.json()
     if action == "locate":
@@ -116,12 +123,15 @@ def read(case, action):
 
 
 def check(case, tag, marker):
-    body = read(case, "text")
-    assert tag + " chart." in body
-    assert ("MARK_" in body) is marker
-    if marker:
-        assert "MARK_" + tag in body
-    assert read(case, "locate") == read(case, "chunks") == body
+    with published_pdf(case, PDF) as get:
+        body = projected(get, "text")
+        assert tag + " chart." in body
+        assert ("MARK_" in body) is marker
+        if marker:
+            assert "MARK_" + tag in body
+        assert projected(get, "locate") == body
+        assert get("chunks").json()["chunks"][0]["text"] == body
+    assert read(case, "chunks") == body
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -172,9 +182,28 @@ def test_scan_and_ocr_are_bound_to_open_content(case, action, reverse):
     case.images = images(pair, scanned=True)
     first, second = ("NEW", "OLD") if reverse else ("OLD", "NEW")
     case.blob, case.swap = pair[first], pair[second]
-    assert read(case, action) == "SCAN_" + first
-    assert read(case, "text") == "SCAN_" + second
-    assert read(case, "locate") == read(case, "chunks") == "SCAN_" + second
+    from publication_sample import final_source, published_library
+    from test_published_budget import NAME, exercise
+    from test_published_pages import directory, submit
+
+    with published_library() as (medium, channel, _):
+        api = channel.api
+        submit(api, case.blob, NAME)
+        assert case.blob == pair[second]
+        old = directory(api)[NAME]
+        if action == "ingest":
+            assert final_source(medium, NAME) == pair[first]
+            assert exercise(api, "chunks", old) == "SCAN_" + first
+        else:
+            assert exercise(api, action, old) == "SCAN_" + first
+        assert case.ocr == [first]
+        submit(api, case.blob, NAME, old)
+        current = directory(api)[NAME]
+        assert current != old
+        assert case.ocr == [first, second]
+        assert exercise(api, "text", current) == "SCAN_" + second
+        assert exercise(api, "locate", current) == exercise(api, "chunks", current) == "SCAN_" + second
+        assert medium.db.publish.call_count == 2
     assert case.ocr == [first, second]
     assert not case.sent
 
@@ -184,7 +213,8 @@ def test_scan_legacy_without_proof_is_not_reused(case):
     case.images = images({"OLD": case.blob}, scanned=True)
     path = ocr._cache_file(PDF.name)
     case.files[path] = old = json.dumps(dict(sig=[len(case.blob), 1], pages={"1": "UNVERIFIED"}))
-    assert read(case, "text") == read(case, "locate") == "SCAN_OLD"
+    with published_pdf(case, PDF) as get:
+        assert projected(get, "text") == projected(get, "locate") == "SCAN_OLD"
     assert case.files[path] == old
     assert case.ocr == ["OLD"]
     assert not case.sent
@@ -212,7 +242,15 @@ def test_constant_pdf_passes_regardless_of_page_count(case, count, monkeypatch):
     assert case.reads == 2
     assert hashes == ["snapshot", "stream"]
     assert len(case.sent) == count
-    for action in ("text", "locate", "chunks", "ingest") * 2:
+    from test_published_budget import observe
+
+    with published_pdf(case, PDF) as get:
+        for action in ("text", "locate") * 2:
+            with monkeypatch.context() as mp:
+                costs = observe(mp, case.blob, name=PDF.name)
+                assert "MARK_OLD" in projected(get, action)
+                assert costs == {"reads": 1, "hashes": 1}
+    for action in ("chunks", "ingest") * 2:
         case.reads = 0
         hashes.clear()
         assert "MARK_OLD" in read(case, action)
@@ -228,9 +266,10 @@ def test_reader_404_is_traceable_and_safe(case, monkeypatch, action, exc, caplog
     def missing(*args, **kw):
         raise exc("private-path-marker")
 
-    monkeypatch.setattr(pm, "open", missing)
-    response = case.client.get("/book/" + action, params=dict(doc_id=PDF.name, chunk_id=PDF.name + "_001"))
-    assert response.status_code == 404
+    with published_pdf(case, PDF) as get, monkeypatch.context() as mp:
+        mp.setattr(pm, "open", missing)
+        response = get(action)
+    assert response.status_code == 503
     assert response.json()["ok"] is False
     assert "private-path-marker" not in response.text + caplog.text
     assert PDF.name not in response.text
@@ -306,11 +345,15 @@ def test_large_legacy_pdf_does_not_get_an_unbounded_snapshot_or_derived_content(
     case.images = images({"OLD": case.blob})
     monkeypatch.setattr(pdf_input, "SNAPSHOT_LIMIT", len(case.blob))
     assert "MARK_OLD" in read(case, "ingest")
-    case.reads = 0
-    monkeypatch.setattr(pdf_input, "SNAPSHOT_LIMIT", len(case.blob) - 1)
-    for action in ("text", "locate", "ingest"):
-        body = read(case, action)
-        assert "OLD chart." in body
-        assert "MARK_" not in body
+    with published_pdf(case, PDF) as get:
+        case.reads = 0
+        monkeypatch.setattr(pdf_input, "SNAPSHOT_LIMIT", len(case.blob) - 1)
+        for action in ("text", "locate"):
+            body = projected(get, action)
+            assert "OLD chart." in body
+            assert "MARK_OLD" in body
+    body = read(case, "ingest")
+    assert "OLD chart." in body
+    assert "MARK_" not in body
     assert case.reads == 0
     assert case.sent == ["OLD"]

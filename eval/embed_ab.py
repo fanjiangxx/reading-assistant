@@ -24,23 +24,30 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from eval.scoring import location_pair  # noqa: E402
+from eval.selection import select_cases  # noqa: E402
+from eval.tutor_evidence import gold_locations  # noqa: E402
 from store import load_chunks  # noqa: E402
 
 BGE_INSTR = "为这个句子生成表示以用于检索相关文章："
-
-CAT_DOC = {
-    "精力管理": "精力管理",
-    "阅读方法": "如何阅读一本书",
-    "面试准备": "程序员面试金典",
-    "美的财报": "2025年美的财务报告",
-}
-
 
 def _cosine_topk(doc_vecs, qvec, k):
     # 向量已归一化，点积即 cosine
     scores = [sum(a * b for a, b in zip(v, qvec, strict=False)) for v in doc_vecs]
     order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:k]
     return [(i, scores[i]) for i in order]
+
+
+def _questions(filename):
+    qpath = Path(__file__).with_name(filename)
+    items = json.loads(qpath.read_text(encoding="utf-8"))
+    items = [x for x in items if x.get("type") != "refuse"]
+
+    if not select_cases(items) or any(
+        not gold_locations(item.get("doc_id"), item.get("gold_pages")) for item in items
+    ):
+        raise SystemExit(1)
+    return items
 
 
 def main() -> None:
@@ -50,15 +57,12 @@ def main() -> None:
     ap.add_argument("--limit-docs", type=int, default=0, help="只取前 N 个 chunk，快速冒烟")
     args = ap.parse_args()
 
-    qpath = Path(__file__).with_name(args.questions)
-    items = json.loads(qpath.read_text(encoding="utf-8"))
-    items = [x for x in items if x.get("type") != "refuse"]
-
+    items = _questions(args.questions)
     chunks = load_chunks()
     if args.limit_docs:
         chunks = chunks[: args.limit_docs]
     texts = [(c.get("text") or "")[:2000] for c in chunks]
-    meta = [(str(c.get("doc_id") or ""), str(c.get("page"))) for c in chunks]
+    meta = [location_pair(c) for c in chunks]
 
     models = [
         ("minilm", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2", ""),
@@ -84,14 +88,8 @@ def main() -> None:
             q = (prefix + item["question"]).strip()
             qv = emb.embed_query(q)
             top = _cosine_topk(doc_vecs, qv, args.topk)
-            gold = {str(p) for p in (item.get("gold_pages") or [])}
-            hint = CAT_DOC.get(item.get("category") or "", "")
-            rank = 0
-            for pos, (idx, _score) in enumerate(top, 1):
-                doc_id, page = meta[idx]
-                if page in gold and hint and hint in doc_id:
-                    rank = pos
-                    break
+            gold = gold_locations(item["doc_id"], item["gold_pages"])
+            rank = next((pos for pos, (idx, _) in enumerate(top, 1) if meta[idx] in gold), 0)
             per[item["id"]] = {
                 "rank": rank,
                 "hit": rank > 0,

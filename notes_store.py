@@ -5,9 +5,17 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from datetime import UTC, datetime
+from io import StringIO
+from os import fsync
 from pathlib import Path
+from stat import S_ISREG
+from tempfile import NamedTemporaryFile
+from typing import TextIO, TypedDict
+from uuid import uuid4
 
 _ROOT = Path(__file__).resolve().parent
 _NOTES_DIR = _ROOT / "data" / "notes"
@@ -19,32 +27,218 @@ def notes_dir() -> Path:
     return _NOTES_DIR
 
 
-def _slug(text: str, fallback: str = "note") -> str:
-    raw = (text or "").strip() or fallback
-    cleaned = _SAFE.sub("_", raw).strip("._") or fallback
-    return cleaned[:80]
+# Windows rename refuses existing targets. POSIX rename replaces them, so use link there.
+_publish = os.rename if os.name == "nt" else os.link
+
+
+def _write_pending(stream: TextIO, content: str) -> None:
+    if stream.write(content) != len(content):
+        raise OSError("笔记未写完整。")
+    stream.flush()
+    fsync(stream.fileno())
+
+
+def _store_markdown(content: str) -> Path:
+    directory = notes_dir()
+    windows = os.name == "nt"
+    with NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="", dir=directory, prefix=".note-", suffix=".part", delete=not windows,
+    ) as pending:
+        _write_pending(pending, content)
+        if windows:
+            pending.close()
+        for _ in range(8):
+            target = directory / f"{uuid4().hex}.md"
+            try:
+                _publish(pending.name, target)
+            except FileExistsError:
+                continue
+            return target
+    raise FileExistsError("暂时无法分配笔记编号，请重试。")
 
 
 def _now_iso() -> str:
     return datetime.now(UTC).astimezone().isoformat(timespec="seconds")
 
 
-def _parse_frontmatter(raw: str) -> tuple[dict[str, str], str]:
-    text = raw or ""
-    if not text.startswith("---\n"):
-        return {}, text
-    end = text.find("\n---\n", 4)
-    if end < 0:
-        return {}, text
-    meta_block = text[4:end]
-    body = text[end + 5 :]
-    meta: dict[str, str] = {}
-    for line in meta_block.splitlines():
-        if ":" not in line:
-            continue
-        key, val = line.split(":", 1)
-        meta[key.strip()] = val.strip().strip('"').strip("'")
+_VERSION = "note_format: 2"
+_LINE_CONTROLS = re.compile(r"[\x7f-\x9f\u2028\u2029]")
+
+
+def _markdown(metadata: dict[str, str], body: str) -> str:
+    lines = ["---", _VERSION]
+    for key, value in metadata.items():
+        encoded = json.dumps(value, ensure_ascii=False)
+        scalar = _LINE_CONTROLS.sub(lambda m: f"\\u{ord(m[0]):04x}", encoded)
+        lines.append(f"{key}: {scalar}")
+    return "\n".join([*lines, "---", "", body, ""])
+
+
+def _read_v2(text: str) -> tuple[dict[str, str], str]:
+    lines = StringIO(text)
+    if lines.readline() != "---\n" or lines.readline() != _VERSION + "\n":
+        raise ValueError
+    meta = {}
+    line = lines.readline()
+    for key in ("title", "created", "source", "doc_id"):
+        if key == "doc_id" and line == "---\n":
+            break
+        prefix = key + ": "
+        if not line.startswith(prefix + '"'):
+            raise ValueError
+        value = json.loads(line[len(prefix):])
+        if not value.strip() or (key in ("title", "doc_id") and value != value.strip()):
+            raise ValueError
+        meta[key] = value
+        line = lines.readline()
+    if line != "---\n" or lines.readline() != "\n":
+        raise ValueError
+    body = lines.read().strip()
+    if not body or datetime.fromisoformat(meta["created"]).tzinfo is None or text != _markdown(meta, body):
+        raise ValueError
     return meta, body
+
+
+_BARE = r"""(?![\s'"])[^\r\n]+"""
+_MANUAL_VALUE = rf"""(?:"[^"\r\n]*"|'(?:[^'\r\n]|'')*+'|{_BARE})"""
+_MANUAL_END = re.compile(
+    rf"source: (?P<source>{_MANUAL_VALUE})\n"
+    rf'(?:doc_id: (?P<doc_id>{_MANUAL_VALUE})\n)?'
+    r"---\n"
+)
+_DOC_END = '"\n---\n\n'
+
+
+def _title_end(text: str, start: int) -> tuple[str, int]:
+    quote = text[start]
+    pos = start + 1
+    while True:
+        end = text.index(quote, pos)
+        if quote != "'" or not text.startswith("''", end):
+            break
+        pos = end + 2
+    if not text.startswith("\n", end + 1):
+        raise ValueError
+    value = text[start + 1:end]
+    if quote == "'":
+        value = value.replace("''", "'")
+        if not value or value != value.strip():
+            raise ValueError
+    return value, end + 2
+
+
+def _manual_tail(text: str, pos: int, meta: dict) -> tuple[dict, str]:
+    match = _MANUAL_END.match(text, pos)
+    if match is None:
+        raise ValueError
+    for key, value in match.groupdict().items():
+        if value is None:
+            continue
+        if value.startswith("'"):
+            value = value[1:-1].replace("''", "'")
+        elif value.startswith('"'):
+            value = value[1:-1]
+        if not value.strip():
+            raise ValueError
+        meta[key] = value
+    body = text[match.end():].strip()
+    if not body:
+        raise ValueError
+    return meta, body
+
+
+def _trimmed(text: str, start: int, end: int) -> bool:
+    return start < end and not text[start].isspace() and not text[end - 1].isspace()
+
+
+def _legacy_tail(text: str, pos: int, meta: dict) -> tuple[dict, str]:
+    if not text.endswith("\n"):
+        raise ValueError
+    last = len(text) - 1
+    if text.startswith("---\n\n", pos):
+        if not _trimmed(text, pos + 5, last):
+            raise ValueError
+        return meta, text[pos + 5:last]
+    prefix = 'doc_id: "'
+    if not text.startswith(prefix, pos):
+        raise ValueError
+    start = pos + len(prefix)
+    cursor = start
+    cut = None
+    # 两个合法闭引号必然对应不同长度的书标。唯一切口确定前只检查端点。
+    while (end := text.find(_DOC_END, cursor)) >= 0:
+        cursor = end + len(_DOC_END)
+        if _trimmed(text, start, end) and _trimmed(text, cursor, last):
+            if cut is not None:
+                raise ValueError
+            cut = end
+    if cut is None:
+        raise ValueError
+    meta["doc_id"] = text[start:cut]
+    return meta, text[cut + len(_DOC_END):last]
+
+
+def _read_legacy(raw: str) -> tuple[dict[str, str], str]:
+    text = raw
+    if raw.startswith("---\r\n"):
+        text = raw.replace("\r\n", "\n")
+        if text.replace("\n", "\r\n") != raw:
+            raise ValueError
+    if not text.startswith("---\n"):
+        raise ValueError
+    pos = 4
+    meta = {}
+    quoted = text.startswith(('title: "', "title: '"), pos)
+    if quoted:
+        meta["title"], pos = _title_end(text, pos + len("title: "))
+    elif text.startswith("title: ", pos):
+        start = pos + len("title: ")
+        end = text.index("\n", start)
+        if not re.fullmatch(_BARE, text[start:end]):
+            raise ValueError
+        meta["title"] = text[start:end]
+        pos = end + 1
+    if not text.startswith("created: ", pos):
+        return _manual_tail(text, pos, meta)
+    start = pos + len("created: ")
+    end = text.index("\n", start)
+    created = text[start:end]
+    meta["created"] = created
+    if not re.fullmatch(_BARE, created):
+        raise ValueError
+    if not created[0].isdigit():
+        return _manual_tail(text, end + 1, meta)
+    when = datetime.fromisoformat(created)
+    if not quoted or when.tzinfo is None or when.isoformat(timespec="seconds") != created:
+        raise ValueError
+    pos = end + 1
+    if not text.startswith("source: ", pos):
+        raise ValueError
+    start = pos + len("source: ")
+    end = text.index("\n", start)
+    source = text[start:end]
+    if not source.strip() or "\r" in source:
+        raise ValueError
+    meta["source"] = source
+    return _legacy_tail(text, end + 1, meta)
+
+
+def _read_note(path: Path) -> tuple[dict, str] | None:
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8")
+        parser = _read_v2 if text.startswith("---\nnote_format:") else _read_legacy
+        meta, body = parser(text)
+    except ValueError:
+        return None
+    return {
+        "id": path.stem,
+        "title": meta.get("title", path.stem),
+        "doc_id": meta.get("doc_id"),
+        "source": meta["source"],
+        "created": meta.get("created", ""),
+        "path": str(path.relative_to(_ROOT)).replace("\\", "/"),
+    }, body
 
 
 def save_note(
@@ -60,23 +254,13 @@ def save_note(
     if not body_clean:
         raise ValueError("笔记正文不能为空。")
     created = _now_iso()
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    note_id = f"{stamp}_{_slug(title_clean)}"
     doc = (doc_id or "").strip()
-    front = [
-        "---",
-        f'title: "{title_clean.replace(chr(34), "")}"',
-        f"created: {created}",
-        f"source: {source}",
-    ]
+    metadata = {"title": title_clean, "created": created, "source": source}
     if doc:
-        front.append(f'doc_id: "{doc}"')
-    front.append("---")
-    content = "\n".join(front) + "\n\n" + body_clean + "\n"
-    path = notes_dir() / f"{note_id}.md"
-    path.write_text(content, encoding="utf-8")
+        metadata["doc_id"] = doc
+    path = _store_markdown(_markdown(metadata, body_clean))
     return {
-        "id": note_id,
+        "id": path.stem,
         "title": title_clean,
         "doc_id": doc or None,
         "source": source,
@@ -86,46 +270,60 @@ def save_note(
     }
 
 
+class NoteScan(TypedDict):
+    notes: list[dict]
+    skipped: int
+    complete: bool
+
+
+def _scan_files(limit: int) -> NoteScan:
+    files = []
+    for path in notes_dir().iterdir():
+        if path.match("*.md"):
+            info = path.stat(follow_symlinks=False)
+            if S_ISREG(info.st_mode):
+                files.append((info.st_mtime, path))
+    files.sort(key=lambda pair: pair[0], reverse=True)
+    skipped = 0
+    out = []
+    for _, path in files:
+        record = _read_note(path)
+        if record is None:
+            skipped += 1
+            continue
+        note, body = record
+        preview = re.sub(r"\r\n?|\n", " ", body)
+        note["preview"] = preview[:160] + ("…" if len(preview) > 160 else "")
+        out.append(note)
+        if len(out) == limit:
+            break
+    return {"notes": out, "skipped": skipped, "complete": len(out) + skipped == len(files)}
+
+
+def scan_notes(limit: int = 50) -> NoteScan:
+    """按新到旧扫描。未扫尽时，skipped 只计已读范围；I/O 失败不返回部分结果。"""
+    count = max(1, min(int(limit), 200))
+    try:
+        return _scan_files(count)
+    except OSError as exc:
+        error = PermissionError if isinstance(exc, PermissionError) else OSError
+    raise error("Note storage is not readable.")
+
+
 def list_notes(limit: int = 50) -> list[dict]:
-    root = notes_dir()
-    files = sorted(root.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
-    out: list[dict] = []
-    for path in files[: max(1, min(int(limit), 200))]:
-        raw = path.read_text(encoding="utf-8")
-        meta, body = _parse_frontmatter(raw)
-        note_id = path.stem
-        preview = body.strip().replace("\n", " ")
-        if len(preview) > 160:
-            preview = preview[:160] + "…"
-        out.append(
-            {
-                "id": note_id,
-                "title": meta.get("title") or note_id,
-                "doc_id": meta.get("doc_id") or None,
-                "source": meta.get("source") or "user",
-                "created": meta.get("created") or "",
-                "path": str(path.relative_to(_ROOT)).replace("\\", "/"),
-                "preview": preview,
-            }
-        )
-    return out
+    return scan_notes(limit)["notes"]
 
 
 def get_note(note_id: str) -> dict:
-    nid = _SAFE.sub("_", (note_id or "").strip()).strip("._")
+    nid = _SAFE.sub("_", (note_id or "").strip()).lstrip("._")
     if not nid:
         raise KeyError("缺少 note id")
     path = notes_dir() / f"{nid}.md"
-    if not path.is_file():
+    try:
+        record = _read_note(path) if S_ISREG(path.stat().st_mode) else None
+    except FileNotFoundError:
+        record = None
+    if record is None:
         raise KeyError(f"没有笔记 {nid}")
-    raw = path.read_text(encoding="utf-8")
-    meta, body = _parse_frontmatter(raw)
-    return {
-        "id": nid,
-        "title": meta.get("title") or nid,
-        "doc_id": meta.get("doc_id") or None,
-        "source": meta.get("source") or "user",
-        "created": meta.get("created") or "",
-        "path": str(path.relative_to(_ROOT)).replace("\\", "/"),
-        "body": body.strip(),
-    }
+    note, body = record
+    return {**note, "body": body}

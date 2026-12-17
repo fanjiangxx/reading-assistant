@@ -7,6 +7,8 @@ from typing import Any
 
 from rank_bm25 import BM25Okapi
 
+from active_corpus import current as current_corpus
+
 _chunks: list[dict] | None = None
 _bm25: BM25Okapi | None = None
 _tokenized: list[list[str]] | None = None
@@ -22,6 +24,8 @@ def tokenize(text: str) -> list[str]:
 def ensure_bm25(chunks: list[dict], rebuild: bool = False) -> None:
     """按当前 chunks 建/复用 BM25。rebuild=True 或语料变了则重建。"""
     global _chunks, _bm25, _tokenized
+    if current_corpus() is not None:
+        return
     if (
         not rebuild
         and _bm25 is not None
@@ -74,21 +78,26 @@ def search_bm25(
     scopes = {d for d in (doc_ids or []) if d}
     if not scopes and doc_id:
         scopes = {doc_id}
+    if corpus := current_corpus():
+        names = corpus.scope(doc_ids, doc_id)
+        rows = [c for c in corpus.rows() if c["doc_id"] in names]
+        return _scored(rows, query, k)
     if scopes:
         if not _chunks:
             return []
         scoped = [c for c in _chunks if c.get("doc_id") in scopes]
-        if not scoped:
-            return []
-        tokenized = [tokenize(c.get("text") or "") for c in scoped]
-        bm25 = BM25Okapi(tokenized) if tokenized else None
-        if bm25 is None:
-            return []
-        return _hits_from_scores(scoped, bm25.get_scores(tokenize(query)), k)
+        return _scored(scoped, query, k)
 
     if _bm25 is None or not _chunks:
         return []
     return _hits_from_scores(_chunks, _bm25.get_scores(tokenize(query)), k)
+
+
+def _scored(rows, query, k):
+    if not rows:
+        return []
+    index = BM25Okapi([tokenize(c.get("text") or "") for c in rows])
+    return _hits_from_scores(rows, index.get_scores(tokenize(query)), k)
 
 
 def reset_bm25() -> None:

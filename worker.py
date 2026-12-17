@@ -9,14 +9,18 @@ from __future__ import annotations
 import logging
 import signal
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 
 import doc_store
 import job_queue
+from job_state import FAILED_MESSAGE, TERMINAL, Attempt, Delivery, Pending
 from project_env import startup_environment
+from upload_stage import UploadStage
 
 with startup_environment(__name__, override=True):
-    from reindex import upsert_document
+    from reindex import index_upload, upsert_document
 
 logging.basicConfig(
     level=logging.INFO,
@@ -35,90 +39,185 @@ def _handle_stop(signum, frame) -> None:  # noqa: ARG001
     logger.info("收到停止信号 %s，处理完当前任务后退出", signum)
 
 
-def _fail(job_id: str, error: str) -> None:
-    job_queue.set_job(
-        job_id,
-        status="failed",
-        error=error[:500],
-        updated_at=int(time.time()),
-    )
-    logger.warning("上传任务失败 %s：%s", job_id, error)
+def _register(path: Path, added: int) -> None:
+    try:
+        doc_store.record(path.name, path.name, path.suffix.lower(), path.stat().st_size, added)
+    except Exception:
+        logger.warning("资料已索引，附加登记未完成")
+
+
+def _run(item: dict, attempt: Attempt) -> dict:
+    path = Path(item["path"])
+
+    published = False
+
+    @contextmanager
+    def publication():
+        nonlocal published
+        job_queue.set_job(attempt, phase="publishing")
+        yield
+        published = True
+
+    try:
+        if attempt.delivery.legacy:
+            job_queue.set_job(attempt, phase="publishing")
+            info = upsert_document(path)
+        else:
+            stage = UploadStage.resume(_DATA_ROOT, item)
+            info = index_upload(stage.prepare(attempt, publication()))
+    except Pending:
+        raise
+    except Exception:
+        if published:
+            raise Pending from None
+        return {"status": "failed", "error": FAILED_MESSAGE}
+    added = int(info.get("added_chunks") or 0)
+    return dict(status="ready", chunks=added, total_chunks=int(info.get("chunks") or 0),
+                mode=info.get("mode") or "incremental")
+
+
+def _settle(item: dict, delivery: Delivery, row: dict) -> None:
+    if row["status"] in TERMINAL:
+        return
+    if row["status"] == "running":
+        prior = Attempt.from_row(delivery, row)
+        outcome = prior.outcome(_DATA_ROOT)
+        if outcome is not None:
+            job_queue.set_job(prior, **outcome)
+            return
+    attempt = job_queue.claim(delivery)
+    try:
+        outcome = _run(item, attempt)
+    except Pending:
+        job_queue.set_job(attempt, phase="retry")
+        raise
+    attempt.record(_DATA_ROOT, outcome)
+    if outcome["status"] == "failed":
+        job_queue.set_job(attempt, phase="settling")
+    else:
+        _register(Path(item["path"]), outcome["chunks"])
+    job_queue.set_job(attempt, **outcome)
 
 
 def process(item: dict) -> None:
-    job_id = str(item.get("job_id") or "")
-    raw = str(item.get("_raw") or "")
-    if not job_id or not raw:
-        return
-    path = Path(str(item.get("path") or "")).resolve()
     try:
-        path.relative_to(_DATA_ROOT)
-    except ValueError:
-        _fail(job_id, "文件路径不在 data 目录内")
-        job_queue.ack(raw)
-        return
+        delivery = Delivery.identify(item)
+        path = Path(item["path"])
+        if (not path.is_absolute() or path.resolve() != path
+                or not path.is_relative_to(_DATA_ROOT)
+                or path.is_relative_to(_DATA_ROOT / "previews")
+                or path.is_relative_to(_DATA_ROOT / "notes")
+                or path.name != delivery.name):
+            raise Pending
+        _settle(item, delivery, job_queue.current(delivery))
+        if not job_queue.ack(delivery):
+            raise Pending
+    except Exception:
+        logger.warning("上传任务尚未确认，保留待核对")
 
-    job_queue.set_job(
-        job_id,
-        status="running",
-        updated_at=int(time.time()),
-    )
-    logger.info("开始索引 %s（%s）", path.name, job_id)
-    t0 = time.perf_counter()
-    if not path.is_file():
-        _fail(job_id, f"文件不存在：{path.name}")
-        job_queue.ack(raw)
-        return
+
+def _scan_catalog(service, stopping) -> None:
+    import doc_catalog
 
     try:
-        info = upsert_document(path)
-        added = int(info.get("added_chunks") or 0)
-        _ = doc_store.record(
-            path.name,
-            path.name,
-            path.suffix.lower(),
-            path.stat().st_size,
-            added,
-        )
-        job_queue.set_job(
-            job_id,
-            status="ready",
-            doc_id=info.get("doc_id") or path.name,
-            filename=path.name,
-            chunks=added,
-            total_chunks=int(info.get("chunks") or 0),
-            mode=str(info.get("mode") or "incremental"),
-            updated_at=int(time.time()),
-        )
-        logger.info(
-            "索引完成 %s（%s）用时=%.1fs 新增块=%s 全库块=%s",
-            path.name,
-            job_id,
-            time.perf_counter() - t0,
-            added,
-            info.get("chunks"),
-        )
-    except Exception as exc:  # noqa: BLE001
-        # 文件的生命周期由 upsert_document 负责：失败时它会把同名旧书还原，
-        # 新书则删掉自己；这里再删会把刚还原的原件又删了。
-        logger.exception("索引失败 %s", path.name)
-        _fail(job_id, f"{type(exc).__name__}: {exc}")
-    finally:
-        job_queue.ack(raw)
+        for req in doc_catalog.recoverable():
+            if stopping():
+                break
+            try:
+                service.execute(req)
+            except (Pending, doc_catalog.Conflict):
+                continue
+    except Pending:
+        logger.warning("任务账本暂不可读")
 
 
-def main() -> None:
+def run_catalog(service, shutdown: Event | None = None) -> None:
+    """An explicit lifecycle keeps scanning even when notification transport is disabled."""
+    import doc_catalog
+
+    def stopping():
+        return shutdown.is_set() if shutdown is not None else _stop
+
+    next_recovery = 0
+    while not stopping():
+        if job_queue.cache.mode() == "off":
+            _scan_catalog(service, stopping)
+            if shutdown is None or shutdown.wait(30):
+                return
+            next_recovery = 0
+            continue
+        if time.monotonic() >= next_recovery:
+            _scan_catalog(service, stopping)
+            if stopping() or job_queue.cache.mode() == "off":
+                continue
+            try:
+                job_queue.recover_notices()
+            except Pending:
+                logger.warning("通知暂不可读，按任务账本核对")
+            next_recovery = time.monotonic() + 30
+        if stopping() or job_queue.cache.mode() == "off":
+            continue
+        try:
+            raw = job_queue.take_notice()
+        except Pending:
+            if shutdown is None:
+                time.sleep(1)
+            else:
+                shutdown.wait(1)
+            continue
+        if raw is not None:
+            try:
+                job = job_queue.resolve_notice(raw)
+                if job.status not in TERMINAL:
+                    try:
+                        service.execute(job.request)
+                    except doc_catalog.Conflict:
+                        pass
+                job_queue.confirm_notice(raw)
+            except Pending:
+                logger.warning("版本任务尚未确认，保留待核对")
+
+
+def main(publications=None, *, resources=None, eligible=None, shutdown=None, started=None) -> None:
+    from publication_runtime import configured_endpoint
+
+    endpoint = configured_endpoint("publisher")
+    if endpoint is not None:
+        import asyncio
+
+        from publication_listener import serve
+
+        if publications is not None or not callable(resources) or not callable(eligible):
+            raise ValueError("发布端缺少受信资源或权限策略")
+        stop = shutdown or Event()
+        if shutdown is None:
+            signal.signal(signal.SIGTERM, lambda *_: stop.set())
+            signal.signal(signal.SIGINT, lambda *_: stop.set())
+        asyncio.run(serve(endpoint, resources, eligible, stop, started))
+        return
+    if any(arg is not None for arg in (resources, eligible, shutdown, started)):
+        raise ValueError("发布通道未配置")
     signal.signal(signal.SIGTERM, _handle_stop)
     signal.signal(signal.SIGINT, _handle_stop)
-    logger.info("FinRAG worker 启动，队列=%s", job_queue.QUEUE_KEY)
-    job_queue.recover()
-    while not _stop:
-        item = job_queue.dequeue(timeout=5)
-        if not item:
-            time.sleep(0.2)
+    if publications is not None:
+        run_catalog(publications)
+        return
+    next_recovery = 0
+    while not _stop and job_queue.cache.mode() != "off":
+        if time.monotonic() >= next_recovery:
+            if job_queue.recover() is None:
+                time.sleep(1)
+                continue
+            next_recovery = time.monotonic() + 30
+        try:
+            item = job_queue.dequeue(timeout=5)
+        except Pending:
+            next_recovery = 0
+            time.sleep(1)
             continue
-        process(item)
-    logger.info("FinRAG worker 已退出")
+        if item:
+            process(item)
+    logger.info("上传任务处理已停止")
 
 
 if __name__ == "__main__":

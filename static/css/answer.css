@@ -1,0 +1,92 @@
+.typeset {min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.typeset :is(pre,.answer-table,.answer-math-block,.answer-math) {
+  max-width:100%;overflow:auto;overscroll-behavior-inline:contain;scrollbar-width:thin
+}
+.typeset :is(pre,.answer-table,.answer-math-block) {margin-block:.8em}
+.typeset pre {white-space:pre;background:var(--sidebar);padding:.75em;border-radius:8px}
+.typeset :is(.answer-math-block,.answer-math) {white-space:pre}
+.answer-math {display:inline-block;vertical-align:middle}
+.answer-math-block math {min-width:max-content}
+.answer-table table {border-collapse:collapse;table-layout:auto;width:100%;font-size:.95em}
+.answer-table :is(td,th) {
+  border:1px solid var(--line);padding:.55em .7em;min-width:7.5em;max-width:23em;
+  vertical-align:top;white-space:normal;text-align:start;word-break:normal;overflow-wrap:anywhere
+}
+.answer-table th {background:var(--sidebar);font-weight:600;color:var(--deep)}
+.answer-table td.long {min-width:17em}
+.answer-table td.number {white-space:nowrap;text-align:end;font-variant-numeric:tabular-nums}
+.typeset .cite {font:600 .77rem/1.6 var(--sans);padding-inline:.45em;margin-inline:2px;
+  color:var(--deep);background:var(--mark-soft);border-radius:6px;vertical-align:.16em}
+.typeset .cite:is(:focus-visible,:hover) {background:var(--mark);color:var(--card)}
+.typeset :focus-visible,#relations :focus-visible {outline:2px solid var(--mark);outline-offset:-2px}
+#sources-list.compact {display:flex;flex:none;align-items:center;gap:4px;min-height:0;max-height:none;
+  padding:4px 12px;overflow:auto;scrollbar-width:thin}
+.compact .hit {padding:0;flex:none;border:none}
+.compact .hit :is(.preview,.source-status) {display:none}
+.compact .hit button {min-width:32px;min-height:32px;text-align:center;border:1px solid var(--line);border-radius:8px;color:var(--deep)}
+.compact .hit.active button {background:var(--mark);color:var(--card)}
+.compact .hit button:disabled {opacity:.55}
+#evidence-meta summary {cursor:pointer;color:var(--deep)}
+#evidence-hit .window-break {display:block;position:relative;height:.65em;white-space:pre;color:transparent}
+#evidence-hit .window-break::before {
+  content:"";position:absolute;inset:50% 0 auto;border-block-start:1px dashed var(--muted)
+}
+#relations {display:flex;flex-direction:column;max-height:52%;min-height:90px;padding:4px 10px;
+  border-bottom:1px solid var(--line);font-size:13px;overflow:auto}
+.relation-head {gap:8px;font-weight:600}
+.relation-head button {min-width:30px;margin:0;font-size:14px}
+.relation-head button:first-child {margin-right:auto;font-size:12px}
+.relation-viewport {overflow:auto;overscroll-behavior:contain;min-height:6em;scrollbar-width:thin}
+.relation-viewport:has(.relation-map) {cursor:grab}
+.relation-viewport:active {cursor:grabbing}
+.relation-map {position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:11%;row-gap:12px}
+.relation-map svg {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.relation-map path {stroke:var(--muted);stroke-width:1.2;fill:none;opacity:.6}
+.relation-map path.related {stroke:var(--mark);stroke-width:2;opacity:1}
+.relation-map>div {display:grid;grid-row:1/-1;grid-template-rows:subgrid;align-items:center;min-width:0}
+.relation-map>div:last-child {grid-column:2}
+.relation-map section {display:grid;min-width:0;gap:5px}
+.relation-map button,.relation-list button {padding:6px;border:1px solid var(--line);background:var(--sidebar);
+  text-align:left;overflow-wrap:anywhere;line-height:1.5;min-width:0;color:var(--ink)}
+#relations .source-node {display:block;background:var(--card);color:var(--mark);font-size:12px}
+.source-node span,.relation-map .claim-node {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.source-node span {font-size:13px;color:var(--ink);-webkit-line-clamp:2}
+#relations button[aria-pressed=true] {background:var(--mark-soft);border-color:var(--mark);color:var(--deep)}
+.relation-list p {margin-block:8px;overflow-wrap:anywhere}
+.relation-list button {margin:0 3px 3px 0;max-width:100%}
+.relation-detail {flex:none;max-height:42%;overflow:auto;overflow-wrap:anywhere}
+.relation-detail:has(details:not([open])) {max-height:5.5em}
+.relation-detail:has(details[open]) {height:42%}
+.relation-detail:has(details[open]) summary {white-space:normal}
+.relation-detail:not(:empty) {margin-top:6px;padding-block:5px;border-top:1px solid var(--line)}
+.relation-detail summary {cursor:pointer;color:var(--deep)}
+.relation-detail details:not([open]) summary,.relation-detail details:not([open]) ~ p {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#follow-label {display:flex;justify-content:space-between;color:var(--mark);font-size:12px;margin-bottom:6px}
+#cancel-follow {color:var(--deep)}
+#ask-form[data-follow=true] .mode-row,.ask-block:has([data-follow=true]) .question-context {display:none}
+#ask-form[data-follow=true] #send-followup {margin-left:auto;display:block}
+@media(max-width:739px){
+  #assistant.proof-open:has(#relations:not([hidden])) #chat-panel {flex-basis:clamp(5em,17%,9em)}
+  #sources:has(#relations:not([hidden])) {overflow:auto}
+  #sources:has(#relations:not([hidden])) #evidence-body {min-height:calc(3.25lh + 16px)}
+  #relations {min-height:10em;max-height:43%;flex-shrink:1}
+  #sources:has(#relations:not([hidden])) #evidence-meta:not(:has(details[open])) {
+    max-height:2.8em;line-height:1.4
+  }
+  #relations .source-node {padding:4px}
+  #relations .source-node span {-webkit-line-clamp:1}
+  #sources:has(#followup-form:not([hidden])) #relations {
+    min-height:7em;
+    & .relation-detail:not(:has(details[open])) {display:none}
+  }
+  .relation-viewport {min-height:4em}
+  .relation-detail details:not([open]) ~ p {display:none}
+  .relation-detail:has(details:not([open])) {max-height:2.4em}
+  #followup-form #ask-form {display:flex;align-items:center;padding:0;gap:6px;min-width:0;width:100%;border:none;box-shadow:none}
+  #followup-form #ask-form :is(#follow-label,#question-edge) {display:none}
+  #followup-form #problem {flex:1;min-width:0;background:var(--paper);padding:4px 6px;border:1px solid var(--line);
+    field-sizing:content;height:auto!important;min-height:calc(1lh + 8px);max-height:calc(3lh + 8px);
+    line-height:1.375;font-size:16px}
+  #followup-form #problem:focus {border-color:var(--mark)}
+  #followup-form button {flex:none}
+}

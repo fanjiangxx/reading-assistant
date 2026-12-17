@@ -1,5 +1,15 @@
 # 知页 · Reading Assistant（FinRAG）
 
+**本机单人版使用独立书库。** 已配置本机模型时，在项目目录执行下面的命令，再打开 <http://localhost:8610/>。更新后按 Ctrl+F5。书库、笔记和登录信息保存在独立的数据卷中，首次启动不会迁入其他站点的书。
+
+```powershell
+docker compose -f compose.zhiye.yml up -d --build --wait
+```
+
+首次启动需 Docker Desktop 使用 Linux 容器。将 `ZHIYE_BGE_DIR` 指向本机完整的 BGE-small-zh-v1.5 模型目录（含分词文件和 model.safetensors），本机已有默认挂载可省略。端口可用 `ZHIYE_PORT` 修改。页面登录名为 `demo`，本机演示初始密码为 `demo123`，如需独立密码，在首次初始化数据库前设置 `ZHIYE_READER_PASSWORD`。改变量不会重置已有密码。限本人独享的本机，禁止对外转发端口。
+
+导入与阅读可在本机完成。此配置关闭 PDF 在线配图描述。在线提问会使用配置的模型服务，可能发送问题和相关原文并计费。启动后先验证登录和导入，再点开书核对正文。仅访问健康检查无法确认导入成功。
+
 [![unit tests](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml)
 
 面向本地文档的检索增强问答（RAG）阅读工具：将 PDF / TXT / Markdown / EPUB / DOCX / PPTX 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
@@ -63,7 +73,7 @@
 - 退出 0 仍需看提示。只有“未发现重复定义”表示已检查，空文件也可能通过。找不到文件或禁用加载时提示“未检查源文件”。预检不验证密钥、地址或模型能否使用。容器中的环境变量已经合并，无法倒查源文件中的重复行。
 - 网站从源文件加载时以文件为先。导师基础和难题评测按字段优先用进程值，文件只补缺项。注入评测只在启动时预检，不从文件加载模型配置，须事先在评测进程中提供上述三项。页面保存的连接不供这些独立进程使用。
 
-**启动完整应用。** 确认预检结果后，打开 Docker Desktop，运行 `docker compose up -d --build`。等 MySQL 可用后打开 <http://127.0.0.1:8001/>（如改过端口，用实际映射端口），按 Ctrl+F5 强制刷新，用预设账号登录。数据库不可用时无法正常完成首次登录。
+**旧部署说明。** 默认配置的 `docker compose up -d --build` 对应旧环境，未接入独立书库。已有旧站请保留原状。当前单人版按页首命令启动，使用独立目录和端口。
 
 启动时可创建预设名称的新用户，或为缺少密码哈希的账号补上密码记录。已有密码不会被覆盖，旧账号不会自动撤销。页面没有自助注册或改密入口。已有部署请使用原有独立账号，不能靠修改预设值重置密码或取得独占权限。
 

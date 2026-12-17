@@ -3,8 +3,8 @@ from __future__ import annotations
 from contextlib import ExitStack, closing, nullcontext
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import EventSourceResponse, JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.sse import ServerSentEvent
 from langsmith import trace as ls_trace
 
@@ -14,10 +14,11 @@ from answer_evidence import ask_windows, build_evidence
 from observability import langsmith_tracing_on
 from pipeline import begin_ask
 from round_receipt import start_turn
-from routers.evidence import Review, resolve_review, review_stream
+from routers.evidence import Review, _conflict, resolve_review, review_stream
 from routers.security import AUTHENTICATED
 from session_backend import SessionError
 from session_store import owned_session
+from sse_response import EVENT_RESPONSES, ChatEventResponse
 from stream_lifecycle import _STOPPED as _STOPPED
 from stream_lifecycle import (
     RunLease,
@@ -30,10 +31,57 @@ from stream_lifecycle import (
 from tutor_agent import stream_tutor
 
 router = APIRouter(dependencies=AUTHENTICATED)
-_streams = APIRouter(route_class=StreamRoute, dependencies=[Depends(stream_scope, scope="request")])
+_streams = APIRouter(
+    route_class=StreamRoute, dependencies=[Depends(stream_scope, scope="request")], responses=EVENT_RESPONSES
+)
 
 
-@_streams.get("/ask", response_class=EventSourceResponse)
+def _validate_passage(request: Request):
+    params = request.query_params
+    quote = params.get("passage", "").strip()
+    if not quote:
+        return
+
+    from active_corpus import binding
+    from doc_catalog import Conflict
+    from job_state import Pending
+    from publication_intent import target_version
+    from published_book import Selection, checked
+    from routers.library import _catalog
+
+    stale = _conflict("所选原文已失效，请重新选取或移除后再发送。")
+    try:
+        version = target_version(request)
+        name = params.get("doc_id", "").strip()
+        if not version or len(params.getlist("doc_id")) != 1 or len(params.getlist("passage")) != 1:
+            raise stale
+        text = Selection(doc_id=name, part="text", version=version)
+    except ValueError as exc:
+        raise stale from exc
+
+    try:
+        corpus = binding()
+        if corpus is None or corpus.request is not request:
+            raise Pending
+        port, uid = _catalog(request)
+        page = checked(text, port.books(uid, reading=text))
+        if "absent" in page or quote not in page["data"]["text"]:
+            raise stale
+        stamp = Selection(doc_id=name, part="stamp", version=version)
+        if "absent" in checked(stamp, port.books(uid, reading=stamp)):
+            raise stale
+        corpus.rows()
+        if corpus.names.get(name) != version:
+            raise stale
+    except Conflict as exc:
+        raise stale from exc
+    except PermissionError as exc:
+        raise HTTPException(403, "当前账号无权操作这份资料。") from exc
+    except (Pending, TypeError, ValueError) as exc:
+        raise HTTPException(503, "暂时无法读取这份资料，请稍后重试。") from exc
+
+
+@_streams.get("/ask", response_class=ChatEventResponse, dependencies=[Depends(_validate_passage)])
 def ask_api(
     request: Request,
     problem: str,
@@ -47,7 +95,7 @@ def ask_api(
     yield from run_stream(request, problem, lease, _ask_stream, passage)
 
 
-@_streams.post("/ask/evidence", response_class=EventSourceResponse)
+@_streams.post("/ask/evidence", response_class=ChatEventResponse)
 def review_api(request: Request, review: Annotated[Review, Depends(resolve_review)]):
     body = review.body
     lease = RunLease("ask", body.rid, body.sid, review.doc_id, "")
@@ -148,7 +196,7 @@ def _ask_sources(hits, meta):
             )
 
 
-@_streams.get("/tutor", response_class=EventSourceResponse)
+@_streams.get("/tutor", response_class=ChatEventResponse)
 def tutor_api(
     request: Request,
     problem: str,

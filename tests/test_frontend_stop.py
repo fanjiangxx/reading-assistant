@@ -41,7 +41,7 @@ function deferred() {
 }
 
 const drain = () => new Promise(resolve => setImmediate(resolve));
-const actual = ["chat", "chat-stream", "chat-render", "sessions", "state", "evidence"];
+const actual = ["rounds","chat", "chat-stream", "chat-render", "sessions", "state", "evidence", "answer", "relations"];
 const sources = new Map(actual.map(name =>
   ["./"+name+".js", fs.readFileSync("static/js/"+name+".js", "utf8")]));
 const no = () => {};
@@ -110,7 +110,7 @@ async function setup(history = null) {
     "./auth.js": {showAuthGate:no},
     "./notes.js": {refreshNotes:()=>emit("notes")},
     "./library.js": {showToast:msg=>emit("toast",msg),formatWhen:no},
-    "./markdown.js": {paintRich:(node,text)=>{node.textContent=text;},stripCiteNote:s=>s},
+    "./markdown.js": {bindPreview:no,paintRich:(node,text)=>{node.textContent=text;},stripCiteNote:s=>s},
     "./scope.js": {renderScopeChips:no, shortBookName:s=>s},
     "./reader.js": {setPendingPassage:no,isEpubDoc:()=>false,paintBookWindow:no,paintMidPane:no},
   };

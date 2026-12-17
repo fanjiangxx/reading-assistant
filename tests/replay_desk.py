@@ -13,12 +13,16 @@ from urllib.parse import parse_qsl, urlsplit
 
 LABEL = "离线回放·预设回答"
 STATIC = Path(__file__).resolve().parents[1] / "static"
-STYLES = "desk dialogs preferences reading sidebar workspace workbench"
+STYLES = "desk dialogs preferences reading sidebar workspace workbench answer"
 SCRIPTS = (
     "account-stream app auth chat-render chat-stream chat desk evidence illustrations layout library "
-    "markdown model-settings notes page-preview position reader scope sessions state upload "
-    "docking reading-view workbench"
+    "markdown model-settings notes page-preview position reader rounds scope sessions state upload "
+    "docking reading-view workbench answer relations evidence-model"
 )
+ANSWER_ASSETS = frozenset({
+    "answer-NM6U7OPI.js", "evidence-model.js", "manifest.json",
+    "NOTICES.txt", "part-AYHZPDM5.js", "part-MBUL5SJA.js",
+})
 SSE = "text/event-stream; charset=utf-8"
 
 
@@ -28,9 +32,14 @@ def static_files():
         files[f"/static/{name}.css"] = (name + ".css", "text/css")
     for name in SCRIPTS.split():
         files[f"/static/js/{name}.js"] = (f"js/{name}.js", "text/javascript")
+    for name in ANSWER_ASSETS:
+        mime = "text/javascript" if name.endswith(".js") else "application/json" if name.endswith(".json") else "text/plain"
+        files["/static/answer/" + name] = ("answer/" + name, mime)
     assets = {}
     for route, (name, mime) in files.items():
         path = STATIC / name
+        if name.startswith("answer/") and not path.exists():
+            continue
         if path.resolve() != path or not path.is_file():
             raise ValueError(f"页面资源缺失或不是普通文件：{name}")
         assets[route] = (200, mime + "; charset=utf-8", path.read_bytes())

@@ -28,8 +28,9 @@ function eventReader(target,signal) {
   };
 }
 
-async function receive(url,target,signal,payload) {
+async function receive(url,target,signal,payload,passageVersion) {
   const headers={Accept:"text/event-stream"};
+  if (passageVersion) headers["X-Document-Version"]=passageVersion;
   const init={headers,cache:"no-store",signal};
   if (payload) {
     headers["Content-Type"]="application/json";
@@ -37,8 +38,19 @@ async function receive(url,target,signal,payload) {
     init.body=JSON.stringify(payload);
   }
   const response=await fetch(url,init);
-  if (payload && !response.ok) {
-    target.dispatchEvent(new MessageEvent("rejected",{data:response.status}));
+  if (!response.ok) {
+    const conflict=response.status===409 && response.headers.get("X-FinRAG-Account-Changed")!=="1"
+      ? response.headers.get("X-FinRAG-Evidence-Error") : null;
+    if (!payload && !(passageVersion && (conflict==="stale" || response.status===403))) return;
+    let session;
+    if (response.status===503 || response.status===404 || response.status===400) {
+      try {
+        const body=await response.json();
+        if ((body?.session_id==null || body.session_id===payload.sid) &&
+            (body?.rid==null || body.rid===payload.rid)) session={ok:body?.ok,status:body?.status};
+      } catch {}
+    }
+    target.dispatchEvent(new MessageEvent("rejected",{data:{status:response.status,conflict,session}}));
     return;
   }
   if (response.status!==200 || !/^text\/event-stream(?:;|$)/i.test(response.headers.get("Content-Type"))) return;
@@ -57,14 +69,14 @@ async function receive(url,target,signal,payload) {
   }
 }
 
-export function openStream(url,payload) {
+export function openStream(url,payload,passageVersion) {
   const controller=new AbortController();
   const events=new EventTarget();
   events.close=()=>controller.abort();
   function disconnected() {
     if (!controller.signal.aborted) events.dispatchEvent(new Event("error"));
   }
-  receive(url,events,controller.signal,payload).then(disconnected,disconnected);
+  receive(url,events,controller.signal,payload,passageVersion).then(disconnected,disconnected);
   return events;
 }
 

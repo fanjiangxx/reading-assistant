@@ -1,5 +1,7 @@
+import { projectRounds } from "./rounds.js";
 import {
   defaultSourcesHtml,
+  historicalHits,
   historyTurn,
   isRunActive,
   renderRun,
@@ -10,7 +12,7 @@ import {
   updateJumpButton
 } from "./chat-render.js";
 import { formatWhen, showToast } from "./library.js";
-import { accountKey, storageDigest, SESSION_MAP_KEY, bookList, clearEvidence, keepDraft, restoreDraft, input, runs, sourcesList, state, thread } from "./state.js";
+import { accountKey, storageDigest, SESSION_MAP_KEY, bookList, clearEvidence, keepDraft, restoreDraft, offerFirstDraft, input, runs, sourcesList, state, thread } from "./state.js";
 
 function clearLegacySessionMaps() {
   const prefix=SESSION_MAP_KEY+":";
@@ -53,27 +55,70 @@ async function recallSession(doc,list) {
   return "";
 }
 
-async function sessionRequest(path,params,method="GET") {
+const statuses=new Set(["missing","unavailable","failed","invalid","unconfirmed"]);
+
+export function receiptFailure(body) {
+  return body?.ok===false && statuses.has(body.status) ? body.status : "";
+}
+
+function problem(action,status) {
+  if (status==="missing") return "原会话已失效，请重新选择或新建会话";
+  if (status==="unavailable") return "会话存储暂时不可用，"+action+"失败";
+  if (status==="unconfirmed") return action+"未确认，请核对会话记录";
+  return action+"失败，请检查后再试";
+}
+
+async function sessionRequest(path,params,method="GET",payload) {
+  const user=state.currentUser;
+  const unknown={issue:method==="POST"?"unconfirmed":"unavailable"};
   try {
-    const res=await fetch(path+"?"+new URLSearchParams(params),{method,cache:"no-store"});
-    if (!res.ok) return null;
+    const init={method,cache:"no-store"};
+    if (payload) {
+      init.headers={"Content-Type":"application/json"};
+      init.body=JSON.stringify(payload);
+    }
+    const res=await fetch(path+"?"+new URLSearchParams(params),init);
     const data=await res.json();
-    if (data?.ok===false || data?.doc_id!=null && data.doc_id!==params.doc_id ||
-        params.session_id && data?.session_id!=null && data.session_id!==params.session_id) return null;
-    return data;
-  } catch { return null; }
+    if (user!==state.currentUser || !data || typeof data!=="object" ||
+        data.doc_id!=null && data.doc_id!==params.doc_id ||
+        params.session_id && data.session_id!=null && data.session_id!==params.session_id) return unknown;
+    const issue=receiptFailure(data);
+    if (issue) return {issue,reported:true};
+    if (data.ok===false) return {issue:"failed"};
+    if (!res.ok || !Number.isInteger(res.status) || res.status<200 || res.status>=300 ||
+        (method==="POST" || "ok" in data) && data.ok!==true) return unknown;
+    if (data.storage==="memory" && state.selectedBook===params.doc_id && !state.temporaryHistory) {
+      state.temporaryHistory=true;
+      showToast("当前会话仅存于内存，重启后会丢失");
+    }
+    return {data};
+  } catch { return unknown; }
+}
+
+function available(doc,rows) {
+  return rows.filter(r=>state.sessionOp(doc,r.session_id)?.phase!=="missing");
 }
 
 async function fetchSessions(doc) {
-  const data=await sessionRequest("/sessions",{doc_id:doc});
+  const {data}=await sessionRequest("/sessions",{doc_id:doc});
   if (!Array.isArray(data?.sessions)) return null;
   const ids=new Set();
   for (const row of data.sessions) {
     const sid=row?.session_id;
-    if (typeof sid!=="string" || !sid || ids.has(sid) || row.doc_id!=null && row.doc_id!==doc) return null;
+    if (typeof sid!=="string" || !sid.trim() || ids.has(sid) || row.doc_id!=null && row.doc_id!==doc) return null;
     ids.add(sid);
   }
   return data.sessions;
+}
+
+async function history(doc,sid) {
+  const {data,issue}=await sessionRequest("/sessions/messages",{session_id:sid,doc_id:doc});
+  if (!Array.isArray(data?.messages) || !data.messages.every(row=>
+    ["assistant","user"].includes(row?.role) && typeof row.content==="string"))
+    return {issue:issue || "unavailable"};
+  const messages=data.messages.slice();
+  Object.defineProperty(messages,"rounds",{value:await projectRounds(messages)});
+  return {messages,confirmed:data.ok===true};
 }
 
 function beginChoice(mode,sid) {
@@ -81,7 +126,7 @@ function beginChoice(mode,sid) {
     doc:state.selectedBook,user:state.currentUser,token:state.bookSwitchToken,
     draftId:mode==="enter"?"":state.sessionChoice?.draftId ?? state.currentSessionId,
     sid,phase:"checking",list:null,refresh:null,read:0,
-    firstDraft:mode==="first" || mode==="resume"
+    manual:mode==="switch",firstDraft:mode==="first" || mode==="resume"
   };
   state.sessionChoice=choice;
   if (mode!=="first") state.starting=false;
@@ -125,10 +170,10 @@ function unavailable(choice,message) {
 }
 
 function listed(choice) {
-  return choice.list.some(row=>row.session_id===choice.sid);
+  return choice.list.length>=100 || choice.list.some(row=>row.session_id===choice.sid);
 }
 
-export async function refreshSessionTree() {
+export async function refreshSessionTree({soft=false,detail=true}={}) {
   const choice=state.sessionChoice;
   if (!choice || !state.ownsChoice(choice) || choice.phase==="checking" && !choice.list) return;
   const pending=fetchSessions(choice.doc);
@@ -136,30 +181,36 @@ export async function refreshSessionTree() {
   const list=await pending;
   if (!state.ownsChoice(choice) || choice.refresh!==pending) return;
   choice.refresh=null;
-  if (list) choice.list=list;
-  if (choice.phase!=="blocked" && choice.sid && !isRunActive(runs.get(choice.sid))) {
+  if (list) {
+    choice.list=list;
+    renderSessions(list);
+  }
+  if (soft) return !!list;
+  if (choice.phase!=="blocked" && choice.sid && !isRunActive(runs.get(choice.sid)) &&
+      !state.sessionOp(choice.doc,choice.sid)) {
     if (!list) return unavailable(choice,"会话列表暂时不可用");
     if (!listed(choice)) return unavailable(choice,"列表中未找到这段会话");
+    if (detail) await reloadPendingAnswer(choice);
   }
-  if (list) renderSessions(list);
 }
 
 export async function fetchMessages(sid,verifyEmpty=true) {
   const choice=state.sessionChoice;
   const read=choice && ++choice.read;
   const valid=()=>!choice || state.ownsChoice(choice) && choice.read===read &&
-    choice.sid===sid && choice.phase!=="blocked";
+    choice.sid===sid && choice.phase!=="blocked" && !state.sessionOp(choice.doc,sid);
   if (!valid()) return null;
-  const data=await sessionRequest("/sessions/messages",{session_id:sid,doc_id:state.selectedBook});
+  const {messages,issue}=await history(state.selectedBook,sid);
   if (!valid()) return null;
-  if (!Array.isArray(data?.messages)) {
-    if (choice) unavailable(choice,"这段会话暂时无法读取");
+  if (!messages) {
+    if (choice && issue==="missing") retire(reserve(choice.doc,sid,"读取会话"),problem("",issue));
+    else if (choice) unavailable(choice,problem("读取会话",issue));
     return null;
   }
-  // 已删除的会话和新空会话都可能返回成功的空历史。
-  if (choice && verifyEmpty && !data.messages.length && !choice.refresh) await refreshSessionTree();
+  if (choice && verifyEmpty && !messages.length && !choice.refresh)
+    await refreshSessionTree({detail:false});
   while (choice?.refresh && valid()) await choice.refresh;
-  return valid()?data.messages:null;
+  return valid()?messages:null;
 }
 
 function displayMessages(messages) {
@@ -168,51 +219,117 @@ function displayMessages(messages) {
 }
 
 async function reloadPendingAnswer(choice) {
-  const idle=()=>state.ownsChoice(choice) && state.sessionReady && !state.starting && !runs.has(choice.sid);
+  const run=runs.get(choice.sid);
+  const idle=()=>state.ownsChoice(choice) && state.sessionReady && !state.starting &&
+    !isRunActive(run) && runs.get(choice.sid)===run;
   if (!idle()) return;
-  const messages=await fetchMessages(choice.sid);
-  if (messages && idle()) displayMessages(messages);
+  const messages=await fetchMessages(choice.sid,false);
+  if (messages && idle()) {
+    if (run) runs.delete(choice.sid);
+    displayMessages(messages);
+  }
+}
+
+async function create(choice) {
+  const key=state.sessionKey(choice.doc,"");
+  if (state.sessionOps.has(key)) return;
+  state.sessionOps.set(key,{phase:"pending",choice});
+  const {data,issue}=await sessionRequest("/sessions/new",{doc_id:choice.doc},"POST");
+  if (choice.user!==state.currentUser || state.sessionOps.get(key)?.choice!==choice) return;
+  const pending=state.sessionOps.get(key);
+  state.sessionOps.delete(key);
+  if (pending.phase==="superseded") return;
+  if (!state.ownsChoice(choice)) {
+    if (!issue || issue==="unconfirmed") state.uncertainCreates.add(choice.doc);
+    return;
+  }
+  const sid=data?.session_id;
+  if (typeof sid==="string" && sid.trim() && !state.sessionOp(choice.doc,sid) && !runs.has(sid)) {
+    state.uncertainCreates.delete(choice.doc);
+    return sid;
+  }
+  const reason=issue || "unconfirmed";
+  if (reason==="unconfirmed") {
+    state.uncertainCreates.add(choice.doc);
+    if (state.ownsChoice(choice)) choice.list=await fetchSessions(choice.doc);
+  }
+  unavailable(choice,problem("会话创建",reason));
+}
+
+function selectDraft(choice,mode) {
+  if (mode!=="enter" && !choice.firstDraft) keepDraft();
+  choice.draftId=choice.sid;
+  if (!choice.firstDraft) restoreDraft();
+  choice.firstDraft=false;
+}
+
+function ready(choice,verified) {
+  choice.phase="ready";
+  state.currentSessionId=choice.sid;
+  if (verified && choice.manual && choice.sid) {
+    state.uncertainCreates.delete(choice.doc);
+    const pending=state.sessionOp(choice.doc,"");
+    if (pending) pending.phase="superseded";
+  }
+  offerFirstDraft(choice,()=>showToast("请先处理当前问题和选段，再取回首稿"));
 }
 
 async function chooseSession(mode,sid="") {
+  const prior=state.sessionChoice;
+  const replace=mode==="new" && prior?.draftId && prior.draftId===prior.sid &&
+    state.sessionOp(state.selectedBook,prior.sid)?.phase==="missing";
   const choice=beginChoice(mode,sid);
-  if (mode==="new" || mode==="first") {
-    const created=await sessionRequest("/sessions/new",{doc_id:choice.doc},"POST");
-    if (!state.ownsChoice(choice)) return;
-    if (typeof created?.session_id!=="string" || !created.session_id)
-      return unavailable(choice,"会话创建失败");
-    choice.sid=created.session_id;
+  if (replace) choice.firstDraft=true;
+  const created=mode==="new" || mode==="first";
+  if (created) {
+    const id=await create(choice);
+    if (!id || !state.ownsChoice(choice)) return;
+    choice.sid=id;
   }
   choice.list=await fetchSessions(choice.doc);
   if (!state.ownsChoice(choice)) return;
-  if (!choice.list) return unavailable(choice,"会话列表暂时不可用");
+  if (!choice.list) return unavailable(choice,created?"会话已创建，列表刷新失败":"会话列表暂时不可用");
   if (mode==="retry" && choice.list.length) return unavailable(choice,"请选择要继续的会话");
+  const creating=state.sessionOp(choice.doc,"")?.phase==="pending";
+  if (mode==="enter" && (state.uncertainCreates.has(choice.doc) || creating)) {
+    if (!input.value && !state.pendingPassage && !state.scopeBooks.length) restoreDraft();
+    return unavailable(choice,"上次创建未确认，请核对后选择会话");
+  }
   if (mode==="enter") {
-    const saved=await recallSession(choice.doc,choice.list);
+    const rows=available(choice.doc,choice.list);
+    const saved=await recallSession(choice.doc,rows);
     if (!state.ownsChoice(choice)) return;
-    choice.sid=saved || choice.list[0]?.session_id || "";
+    choice.sid=saved || rows[0]?.session_id || "";
+  }
+  if (!choice.sid && state.uncertainCreates.has(choice.doc))
+    return unavailable(choice,"会话创建未确认，请核对后手动新建");
+  const op=state.sessionOp(choice.doc,choice.sid);
+  if (op) {
+    selectDraft(choice,mode);
+    if (op.phase==="unconfirmed") {
+      showToast(problem(op.action,op.phase),"err");
+      return readBack(op,choice);
+    }
+    return unavailable(choice,op.phase==="missing"?problem("",op.phase):"正在核对会话，请稍后再试");
   }
   if (choice.sid && !listed(choice)) return unavailable(choice,"列表中未找到这段会话");
   const run=runs.get(choice.sid);
-  const created=mode==="new" || mode==="first";
-  const messages=choice.sid && !isRunActive(run) ? await fetchMessages(choice.sid,!created) : [];
+  const active=isRunActive(run);
+  const messages=choice.sid && !active ? await fetchMessages(choice.sid,!created) : [];
   if (!state.ownsChoice(choice) || !messages || choice.phase!=="checking") return;
-
   if (choice.firstDraft && (messages.length || run)) {
     choice.firstDraft=false;
     return unavailable(choice,"会话已有记录，请确认后再发送");
   }
-  if (mode!=="enter" && !choice.firstDraft) keepDraft();
-  choice.phase="ready";
-  choice.draftId=choice.sid;
-  state.currentSessionId=choice.sid;
-  if (!choice.firstDraft) restoreDraft();
-  choice.firstDraft=false;
+  selectDraft(choice,mode);
+  ready(choice,!active);
   renderSessions(choice.list);
   if (choice.sid) rememberSession(choice);
   if (!choice.sid) showEmptyThread("问第一个问题，会自动新建会话。");
-  else if (run) renderRun(run);
+  else if (active) renderRun(run);
   else {
+    if (run?.sessionIssue) showToast(problem("保存会话",run.sessionIssue),"err");
+    if (run && runs.get(choice.sid)===run) runs.delete(choice.sid);
     displayMessages(messages);
     if (messages.at(-1)?.role==="user") setTimeout(()=>reloadPendingAnswer(choice),2500);
   }
@@ -232,6 +349,7 @@ export function createSessionForBook() {
 export function startNewSession() {
   if (!state.selectedBook) return showToast("先选一本书，再新建会话", "err");
   if (state.bookSwitching || state.starting || state.sessionChoice?.phase==="checking") return;
+  if (state.sessionOp(state.selectedBook,"")) return showToast("正在确认新会话，请稍后再试");
   return chooseSession("new");
 }
 
@@ -240,33 +358,126 @@ function switchSession(sid) {
   return chooseSession("switch",sid);
 }
 
-async function deleteSession(sid,row) {
-  if (isRunActive(runs.get(sid))) return showToast("这一轮还在回答，等它答完再删","err");
-  if (!window.confirm("删除这个会话？消息不可恢复。")) return;
-  const {selectedBook,bookSwitchToken,currentUser}=state;
-  const active=state.sessionChoice?.sid===sid;
-  const deletion=active ? beginChoice("delete",sid) : null;
-  for (const button of row.querySelectorAll("button")) button.disabled=true;
-  const data=await sessionRequest("/sessions/delete",{session_id:sid},"POST");
-  if (bookSwitchToken!==state.bookSwitchToken || selectedBook!==state.selectedBook ||
-      currentUser!==state.currentUser) return;
-  if (!data?.ok) {
-    for (const button of row.querySelectorAll("button")) button.disabled=false;
-    if (deletion && state.ownsChoice(deletion)) unavailable(deletion,"会话删除失败");
-    else showToast("会话删除失败","err");
+function reserve(doc,sid,action,fromRun=false) {
+  const key=state.sessionKey(doc,sid);
+  const choice=state.sessionChoice;
+  const op={key,doc,sid,action,fromRun,choice,user:state.currentUser,run:runs.get(sid),phase:"pending"};
+  state.sessionOps.set(key,op);
+  if (choice?.sid===sid && choice.doc===doc) {
+    ++choice.read;
+    state.starting=false;
+    syncComposer();
+  }
+  return op;
+}
+
+function owns(op) {
+  return op.user===state.currentUser && state.sessionOps.get(op.key)===op;
+}
+
+function selected(op,choice) {
+  return choice && state.ownsChoice(choice) && choice.doc===op.doc && choice.sid===op.sid;
+}
+
+function release(op) {
+  state.sessionOps.delete(op.key);
+  syncComposer();
+}
+
+function retire(op,message) {
+  state.sessionOps.set(op.key,{phase:"missing"});
+  if (op.run && runs.get(op.sid)===op.run) runs.delete(op.sid);
+  const choice=state.sessionChoice;
+  if (choice?.doc!==op.doc || !state.ownsChoice(choice)) return;
+  if (choice.list) renderSessions(choice.list);
+  if (selected(op,choice) && !isRunActive(runs.get(op.sid))) unavailable(choice,message);
+}
+
+async function readBack(op,choice,refreshTitle=false) {
+  const check={};
+  op.check=check;
+  op.phase="unconfirmed";
+  const checkTitle=refreshTitle && state.ownsChoice(choice) &&
+    (choice===op.choice || selected(op,choice));
+  const [updated,{messages,issue,confirmed}]=await Promise.all([
+    checkTitle && refreshSessionTree({soft:true}),
+    history(op.doc,op.sid)
+  ]);
+  if (!owns(op) || op.check!==check) return;
+  if (checkTitle && state.ownsChoice(choice)) {
+    const row=updated && choice.list?.find(entry=>entry.session_id===op.sid);
+    if (!row || typeof row.title!=="string") showToast("改名未确认，请刷新列表核对标题","err");
+  }
+  const hint=problem(op.action,"unconfirmed");
+  if (issue==="missing") return retire(op,hint+"。原会话已失效");
+  if (!messages || !messages.length && !confirmed) {
+    if (selected(op,choice)) unavailable(choice,hint+"。暂时无法读取");
     return;
   }
-  runs.delete(sid);
-  row.remove();
+  release(op);
+  if (!selected(op,choice) || runs.get(op.sid)!==op.run) return;
+  if (op.run) runs.delete(op.sid);
+  ready(choice,true);
+  if (choice.list) renderSessions(choice.list);
+  displayMessages(messages);
+  syncComposer();
+}
+
+async function resolveIssue(op,issue,refreshTitle=false) {
+  const message=problem(op.action,issue);
   const choice=state.sessionChoice;
-  if (choice?.sid===sid) {
-    choice.list=null;
-    unavailable(choice,"会话已删除");
+  if (selected(op,choice) || !op.fromRun && choice===op.choice && op.doc===state.selectedBook)
+    showToast(message,"err");
+  if (issue==="missing") return retire(op,message);
+  if (issue==="unconfirmed") return readBack(op,choice,refreshTitle);
+  release(op);
+  if (selected(op,choice) && choice.phase!=="ready") unavailable(choice,message);
+}
+
+export function reconcileRun(run,issue) {
+  if (runs.get(run.sid)!==run || !state.sessionChoice || state.sessionOp(run.docId,run.sid)) return;
+  const op=reserve(run.docId,run.sid,"保存会话",true);
+  return resolveIssue(op,issue);
+}
+
+async function mutate(sid,action,path,title) {
+  const doc=state.selectedBook;
+  if (!sid || !doc || !state.sessionChoice || !state.ownsChoice(state.sessionChoice)) return;
+  if (isRunActive(runs.get(sid))) return showToast("这一轮还在回答，等它答完再操作","err");
+  if (state.sessionOp(doc,sid)) return showToast("请先重新读取这段会话","err");
+  if (title===undefined && !window.confirm(action+"这个会话？消息不可恢复。")) return;
+  const op=reserve(doc,sid,action);
+  const params={session_id:sid,doc_id:doc};
+  const {issue,reported}=await sessionRequest(path,params,"POST",title===undefined?null:{...params,title});
+  if (!owns(op)) return;
+  if (issue) {
+    const previous=op.choice.list?.find(row=>row.session_id===sid);
+    const refreshTitle=title!==undefined && (reported || typeof previous?.title==="string");
+    return resolveIssue(op,issue,refreshTitle);
   }
-  await refreshSessionTree();
+  const message="会话已"+action;
+  if (title===undefined) retire(op,message);
+  else release(op);
+  const choice=state.sessionChoice;
+  if (doc!==state.selectedBook || choice!==op.choice && !selected(op,choice)) return;
+  const refreshed=await refreshSessionTree({soft:true});
+  if (refreshed===false && state.ownsChoice(choice)) showToast(message+"，列表刷新失败","err");
+}
+
+function deleteSession(sid) {
+  return mutate(sid,"删除","/sessions/delete");
+}
+
+export function clearSession(sid) {
+  return mutate(sid,"清空","/session/clear");
+}
+
+export function renameSession(sid,title) {
+  if (typeof title==="string") return mutate(sid,"改名","/sessions/rename",title);
 }
 
 export function renderSessions(list) {
+  list=available(state.selectedBook,list);
   bookList.querySelectorAll(".session-list").forEach((ul) => {
     ul.innerHTML = "";
   });
@@ -309,7 +520,7 @@ export function renderSessions(list) {
     del.textContent = "×";
     del.addEventListener("click",ev=>{
       ev.stopPropagation();
-      deleteSession(s.session_id,li);
+      deleteSession(s.session_id);
     });
     li.appendChild(del);
     ul.appendChild(li);
@@ -324,26 +535,14 @@ function renderHistory(msgs) {
     sourcesList.innerHTML = defaultSourcesHtml();
     return;
   }
-  const rows = [];
-  msgs.forEach((m) => {
-    const row = historyTurn(m);
+  msgs.forEach((m,i) => {
+    const entry=msgs.rounds[i];
+    const row=historyTurn(m,entry);
     thread.appendChild(row);
-    rows.push({ m, row });
+    if (i===msgs.length-1) selectTurnHits(row,historicalHits(m,entry));
   });
-  const last = [...rows]
-    .reverse()
-    .find(
-      (x) =>
-        x.m.role === "assistant" &&
-        Array.isArray(x.m.hits) &&
-        x.m.hits.length
-    );
-  if (last) selectTurnHits(last.row, last.m.hits);
-  else {
-    state.lastHits = [];
-    sourcesList.innerHTML = defaultSourcesHtml();
-  }
   thread.scrollTop = thread.scrollHeight;
   state.stickToBottom = true;
+  document.dispatchEvent?.(new Event("history-rendered"));
   updateJumpButton();
 }

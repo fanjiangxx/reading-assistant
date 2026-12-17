@@ -27,21 +27,21 @@ def main() -> None:
     history = [{"role": "user", "content": prev}]
     concat = concat_fallback(follow, history)
     query, method = rewrite_for_retrieve(follow, history=history)
-    print(f"rewrite_enabled={rewrite_enabled()}")
+    enabled = rewrite_enabled()
+    print(f"rewrite_enabled={enabled}")
     print(f"original_follow={follow}")
     print(f"prev={prev}")
     print(f"concat_fallback={concat}")
     print(f"retrieve_query={query}")
     print(f"method={method}")
-    if rewrite_enabled() and method == "rewrite":
-        if query.strip() == concat.strip():
-            print("WARN: rewritten equals concat; check model output")
-            sys.exit(1)
+    fallback = {"", "".join(follow.split()), "".join(concat.split())}
+    if enabled and method == "rewrite" and "".join(query.split()) not in fallback:
         print("OK: got independent rewrite (not raw concat)")
-    elif not rewrite_enabled() and method == "concat":
+    elif not enabled and method == "concat" and query == concat:
         print("OK: rewrite off → concat")
     else:
-        print(f"OK: method={method}")
+        print("未验证独立改写，请检查开关和实际输出。")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

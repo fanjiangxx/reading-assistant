@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING
 
+from active_corpus import binding as current_corpus
 from ingest_pdf import Chunk, _pdf_tables_enabled, ingest_path, list_data_files
 from page_coordinates import checked_origin, checked_position
 from source_identity import digest
@@ -287,6 +288,8 @@ def load_chunks(*, enhance: bool = False) -> list[Chunk]:
     默认 PDF 若存在，本来就会被 list_data_files 扫到；空目录应明确失败。
     单本解析失败（如坏 EPUB）跳过并打日志，不拖垮整库加载/删书重建。
     """
+    if corpus := current_corpus():
+        return corpus.rows()
     sig = _signature()
     sig_json = _sig_json(sig)
     with _lock:

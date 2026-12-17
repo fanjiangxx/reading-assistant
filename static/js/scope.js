@@ -1,4 +1,4 @@
-import { form, input, scopeChips, state } from "./state.js";
+import { form, input, reconcileDraftBooks, scopeChips, state } from "./state.js";
 
 export function shortBookName(name) {
   const base = String(name || "").replace(/\.(epub|pdf|docx|pptx|txt|md|markdown)$/i, "");
@@ -6,6 +6,12 @@ export function shortBookName(name) {
   const head = base.split("_")[0].trim();
   const label = head.length >= 2 ? head : base;
   return label.length > 16 ? label.slice(0, 16) + "…" : label;
+}
+
+function reconcileMentions(catalog) {
+  if (!catalog || state.scopeBooks.every(name=>catalog.has(name))) return;
+  state.scopeBooks = state.scopeBooks.filter(name=>catalog.has(name));
+  renderScopeChips();
 }
 
 export function renderScopeChips() {
@@ -30,8 +36,13 @@ export function renderScopeChips() {
     remove.textContent = "×";
     remove.title = "移除 " + name;
     remove.addEventListener("click", () => {
+      if (!scopeChips.contains(remove)) return;
+      const focused = document.activeElement === remove;
       state.scopeBooks = state.scopeBooks.filter((n) => n !== name);
       renderScopeChips();
+      if (focused && !input.disabled && document.activeElement === document.body) {
+        input.focus({preventScroll:true});
+      }
     });
     remove.setAttribute("aria-label",remove.title);
     chip.appendChild(remove);
@@ -119,6 +130,15 @@ function moveMention(delta) {
 }
 
 export function bindScopePicker() {
+  let catalog;
+  document.addEventListener("draft-changed",()=>reconcileMentions(catalog));
+  document.addEventListener("account-clearing",()=>{catalog=null; closeMentionPicker();});
+  document.addEventListener("view-catalog",({detail})=>{
+    if (detail.kind !== "book") return;
+    catalog = new Set(detail.items.map(item=>item.name));
+    reconcileDraftBooks(catalog);
+    reconcileMentions(catalog);
+  });
   document.querySelector("#add-book").onclick = () => {
     input.focus({preventScroll:true});
     paintMentionPicker("");
@@ -126,6 +146,7 @@ export function bindScopePicker() {
   document.addEventListener("book-changed",closeMentionPicker);
   window.addEventListener("resize",closeMentionPicker);
   input.addEventListener("input", () => {
+    if (state.following) return closeMentionPicker();
     const q = mentionQueryAtCursor();
     if (q === null) {
       closeMentionPicker();

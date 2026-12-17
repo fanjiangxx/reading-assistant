@@ -185,12 +185,22 @@ export const currentUserEl = document.querySelector("#current-user");
 export const state = {
   currentSessionId: "",
   sessionChoice: null,
+  sessionOps: new Map(),
+  uncertainCreates: new Set(),
+  temporaryHistory: false,
+  sessionKey(doc,sid) {
+    return JSON.stringify([doc,sid]);
+  },
+  sessionOp(doc,sid) {
+    return this.sessionOps.get(this.sessionKey(doc,sid));
+  },
   ownsChoice(choice) {
     return this.sessionChoice===choice && choice.user===this.currentUser &&
       choice.doc===this.selectedBook && choice.token===this.bookSwitchToken;
   },
   get sessionReady() {
     const choice=this.sessionChoice;
+    if (this.sessionOp(this.selectedBook,this.currentSessionId)) return false;
     return !choice || this.ownsChoice(choice) && choice.phase==="ready" && choice.sid===this.currentSessionId;
   },
   bookSwitching: false,
@@ -200,6 +210,90 @@ export const state = {
   lastHits: [],
   selectedBook: "",
   pendingPassage: "",
+  passageRef: null,
+  reading: null,
+  editions: new Map(),
+  observeCatalog(entries,atLoad) {
+    for (const [doc,edition] of this.editions) {
+      const listed=entries.get(doc);
+      if (edition.load>atLoad && listed && listed===edition.replaced) continue;
+      if (listed!==edition.version) this.editions.delete(doc);
+    }
+    for (const [doc,version] of entries) {
+      if (!this.editions.has(doc)) this.editions.set(doc,{doc,version});
+    }
+    const source=this.reading;
+    const edition=this.editions.get(source?.doc);
+    if (source?.version && !source.edition && source.version===edition?.version) {
+      this.reading={...source,edition};
+    }
+    this.refreshPassage();
+  },
+  bindReading(source) {
+    const {doc,version,load}=source;
+    const known=this.editions.get(doc);
+    if (known?.rejectedAt>=load && (known.invalid==="denied" || known.version===version)) return;
+    if (!version || known && known.version!==version && known.rejectedAt==null) {
+      if (known && !known.invalid) known.invalid="unverified";
+      return;
+    }
+    // A rejection retires the binding, never the version required for a library write.
+    if (!known || known.invalid) {
+      this.editions.set(doc,{doc,version,load,replaced:known?.version});
+    }
+    source.edition=this.editions.get(doc);
+  },
+  openReading(doc,version) {
+    const verified=typeof version==="string" && /^[a-f0-9]{64}$/.test(version);
+    this.reading={user:this.currentUser,doc,version:verified?version:null,edition:null,load:this.bookLoadToken};
+    this.bindReading(this.reading);
+    this.refreshPassage();
+  },
+  rejectReading(origin,status) {
+    const source=this.reading;
+    if (!origin?.edition || origin.user!==this.currentUser || this.editions.get(origin.doc)!==origin.edition) return;
+    origin.edition.invalid=status===403 ? "denied" : "stale";
+    origin.edition.rejectedAt=this.bookLoadToken;
+    if (source?.doc===origin.doc && source.user===this.currentUser && source.load===this.bookLoadToken &&
+        source.version && source.version!==origin.version && !source.edition) this.bindReading(source);
+    this.refreshPassage();
+  },
+  withdrawPassages(missing) {
+    if (this.selectedBook && missing(this.selectedBook)) {
+      this.editions.delete(this.selectedBook);
+      if (this.passageRef || this.pendingPassage) this.passageRef=withdrawn;
+      this.pendingPassage=this.liveSelection="";
+      this.reading=null;
+      this.refreshPassage();
+    }
+    for (const draft of drafts.values()) if (missing(draft.book)) redactPassage(draft);
+    for (const run of runs.values()) if (run.draft && missing(run.docId)) redactPassage(run.draft);
+  },
+  passageReady() {
+    const ref=this.passageRef;
+    if (!ref) return true;
+    if (ref===withdrawn || ref.origin?.doc!==this.selectedBook) return false;
+    const source=this.reading;
+    return source?.edition && !source.edition.invalid && source.edition===ref.origin.edition &&
+      source.version===ref.origin.version && source.version===source.edition.version &&
+      this.editions.get(this.selectedBook)===source.edition &&
+      this.currentUser && source.user===this.currentUser && ref.origin.user===this.currentUser &&
+      source.doc===this.selectedBook && source.load===this.bookLoadToken &&
+      this.bookFullText.includes(ref.quote);
+  },
+  refreshPassage() {
+    const ref=this.passageRef;
+    const ok=this.passageReady();
+    if (ref) {
+      const local=ref!==withdrawn && this.reading && !this.reading.version && !ref.origin?.version &&
+        this.bookFullText.includes(ref.quote);
+      this.pendingPassage=ok || local ? ref.quote : "";
+    }
+    passagePreview.textContent=ok ? this.pendingPassage : "";
+    const heading=passageChip.querySelector?.("strong");
+    if (heading) heading.textContent=ok ? "选中段落" : "选文待核，请重选或清除";
+    passageChip.classList.toggle("on",!!(ref || this.pendingPassage));
+  },
   liveSelection: "",
   bookLoadToken: 0,
   bookFullText: "",
@@ -230,6 +324,23 @@ export const state = {
 };
 
 const drafts = new Map();
+const withdrawn = Object.freeze({withdrawn:true});
+
+function redactPassage(draft) {
+  if (draft.passage || draft.passageRef) draft.passageRef=withdrawn;
+  draft.passage="";
+}
+
+let recoveryButton;
+
+function hideRecovery() {
+  if (!recoveryButton) return;
+  recoveryButton.hidden=true;
+  recoveryButton.onclick=null;
+  recoveryButton.remove();
+  recoveryButton=null;
+}
+
 export function clearAccountState() {
   document.dispatchEvent?.(new Event("account-clearing"));
   for (const run of runs.values()) {
@@ -239,7 +350,13 @@ export function clearAccountState() {
     if (run.raf) cancelAnimationFrame(run.raf);
   }
   runs.clear();
+  hideRecovery();
   drafts.clear();
+  state.editions.clear();
+  state.passageRef=state.reading=null;
+  state.sessionOps.clear();
+  state.uncertainCreates.clear();
+  state.temporaryHistory=false;
   followDrafts.clear();
   document.dispatchEvent?.(new Event("proof-reset"));
   bookTextCache.clear();
@@ -265,25 +382,102 @@ export function clearAccountState() {
   clearEvidence();
 }
 
-function draftKey() {
-  return JSON.stringify([state.selectedBook, state.sessionChoice?.draftId ?? state.currentSessionId]);
+function draftKey(sid=state.sessionChoice?.draftId ?? state.currentSessionId) {
+  return state.sessionKey(state.selectedBook,sid);
+}
+
+function restorePassage(draft) {
+  state.passageRef=draft?.passageRef || null;
+  state.pendingPassage=draft?.passage || "";
+  state.refreshPassage();
+  document.dispatchEvent?.(new CustomEvent("draft-changed",{detail:state.pendingPassage}));
+}
+
+export function returnQuestion(run,rejection=null) {
+  if (!run.draft || run.parent || runs.get(run.sid)!==run) return;
+  if (rejection) {
+    state.rejectReading(run.draft.passageRef?.origin,rejection);
+    redactPassage(run.draft);
+  }
+  const key=state.sessionKey(run.docId,run.sid);
+  const active=key===draftKey();
+  if (active && state.following) return;
+  const current=active ? {text:input.value,extra:state.scopeBooks,passageRef:state.passageRef,
+    passage:state.pendingPassage} : drafts.get(key);
+  const ref=current?.passageRef;
+  const suggested=rejection && ref?.suggestion && ref.suggestion===current.text &&
+    !current.extra.length && ref.origin?.user===state.currentUser && ref.origin.doc===run.docId;
+  if (!suggested && (current?.text || current?.extra.length || current?.passage || ref)) return;
+  const restored={...run.draft,book:run.docId,user:state.currentUser};
+  if (suggested) {
+    delete ref.suggestion;
+    restored.passageRef=ref;
+    restored.passage=current.passage;
+  }
+  if (!active) drafts.set(key,restored);
+  else {
+    input.value=restored.text;
+    state.scopeBooks=restored.extra;
+    restorePassage(restored);
+  }
 }
 
 export function keepDraft() {
+  hideRecovery();
   if (!state.selectedBook) return;
+  document.dispatchEvent?.(new Event("proof-closed"));
   const text = input.value;
   const extra = [...state.scopeBooks];
-  const passage = state.pendingPassage;
-  if (text || extra.length || passage) drafts.set(draftKey(),{text,extra,passage});
-  else drafts.delete(draftKey());
+  const {pendingPassage:passage,passageRef}=state;
+  if (text || extra.length || passage || passageRef) {
+    drafts.set(draftKey(),{text,extra,passage,passageRef,book:state.selectedBook,user:state.currentUser});
+  }
+  else if (draftKey()!==draftKey("")) drafts.delete(draftKey());
+}
+
+export function reconcileDraftBooks(available) {
+  state.withdrawPassages(doc=>!available.has(doc));
+  for (const draft of drafts.values()) {
+    draft.extra=draft.extra.filter(name=>available.has(name));
+  }
+  for (const {draft} of runs.values()) {
+    if (draft?.extra) draft.extra=draft.extra.filter(name=>available.has(name));
+  }
+}
+
+function loadDraft(key) {
+  const saved=drafts.get(key);
+  const draft=saved?.user && saved.user!==state.currentUser ? null : saved;
+  drafts.delete(key);
+  input.value=draft?.text || "";
+  state.scopeBooks=draft?.extra || [];
+  restorePassage(draft);
 }
 
 export function restoreDraft() {
-  const draft = drafts.get(draftKey());
-  input.value = draft?.text || "";
-  state.scopeBooks = draft?.extra || [];
-  drafts.delete(draftKey());
-  document.dispatchEvent?.(new CustomEvent("draft-changed",{detail:draft?.passage || ""}));
+  loadDraft(draftKey());
+}
+
+export function offerFirstDraft(choice,onBusy) {
+  hideRecovery();
+  const key=draftKey("");
+  const saved=drafts.get(key);
+  if (!choice.sid || !saved || saved.user!==choice.user) return;
+  const take=document.createElement("button");
+  take.type="button";
+  take.id="recover-first-draft";
+  take.textContent="取回首稿";
+  take.title="取回这本书未发出的首问和选段";
+  take.onclick=()=>{
+    if (take!==recoveryButton || !state.ownsChoice(choice) || drafts.get(key)!==saved) return;
+    if (!state.sessionReady || state.starting || state.bookSwitching || state.following ||
+        input.value || state.scopeBooks.length || state.pendingPassage || state.passageRef) return onBusy();
+    hideRecovery();
+    loadDraft(key);
+    input.focus();
+  };
+  recoveryButton=take;
+  document.querySelector(".scope-row").append(take);
 }
 
 export function clearEvidence() {
@@ -308,7 +502,9 @@ function followKey(sid, turn) {
 
 export function followDraft(proof) {
   const key=followKey(proof.sid,proof.turn);
-  if (!followDrafts.has(key)) followDrafts.set(key,{text:"",selections:[],expanded:false});
+  if (followDrafts.get(key)?.version!==proof.version || !followDrafts.has(key)) {
+    followDrafts.set(key,{version:proof.version,text:"",selections:[],expanded:false});
+  }
   return followDrafts.get(key);
 }
 
@@ -321,46 +517,36 @@ export function uniqueQuote(text, quote) {
     text.includes(quote) && text.indexOf(quote)===text.lastIndexOf(quote);
 }
 
-function sourceForHit(sources,hit) {
-  const candidates=sources.filter(s=>s?.doc_id===hit.doc_id && String(s.page)===String(hit.page)
-    && typeof s.id==="string" && s.id && typeof s.chunk_id==="string" && s.chunk_id);
-  const exact=candidates.filter(s=>s.id===hit.id);
-  const matches=exact.length?exact:candidates.filter(s=>s.chunk_id===hit.id);
-  const source=matches[0];
-  return matches.length===1 && sources.filter(s=>s?.id===source.id).length===1 ? source : null;
+// The protocol counts Unicode code points, including each separator character.
+export function sourceWindow(info) {
+  const {text,window_breaks:breaks}=info;
+  if (breaks===undefined) return {points:[],legacy:info.boundary==="page_window"};
+  const chars=Array.from(text);
+  if (!Array.isArray(breaks) || breaks.some((p,i)=>!Number.isSafeInteger(p) ||
+      p<0 || p>=chars.length || chars[p]!=="\n" || (i>0 && p<=breaks[i-1]))) return null;
+  return {points:breaks,legacy:false};
 }
 
-export function proofForAnswer(record,hits,report) {
-  const valid=record?.version===1 && typeof record.turn_id==="string" && record.turn_id &&
-    Array.isArray(record.sources) && Array.isArray(record.claims);
-  const sources=hits.map((hit,index)=>({
-    hit,index,info:valid?sourceForHit(record.sources,hit):null,links:[]
-  }));
-  const claims=[];
-  const raw=report?.text || "";
-  const body=raw.trimStart();
-  const points=Array.from(body);
-  for (const claim of valid?record.claims:[]) {
-    if (!claim?.text || !Array.isArray(claim.refs)) continue;
-    const range=Number.isInteger(claim.start) && Number.isInteger(claim.end) && claim.start>=0 &&
-      claim.end<=points.length && points.slice(claim.start,claim.end).join("")===claim.text;
-    const from=range ? raw.length-body.length+points.slice(0,claim.start).join("").length : -1;
-    const node={text:String(claim.text).replace(CITE_RE,"").trim() || "相关原文",links:[]};
-    for (const ref of claim.refs) {
-      const entry=sources.find(item=>item.info && item.info.id===ref?.source_id);
-      if (!entry || entry.info.cited===false) continue;
-      const tags=report?.items.filter(item=>item.hit===entry.hit && !item.rejected &&
-          (!ref.label || item.raw===ref.label) &&
-          (!range || (item.index>=from && item.index<from+claim.text.length)));
-      if (!tags?.length) continue;
-      const quote=uniqueQuote(entry.info.text,ref.quote)?ref.quote:null;
-      const link={source:entry,claim:node,quote,support:ref.support};
-      if (range) for (const item of tags) item.link=link;
-      entry.links.push(link);
-      node.links.push(link);
-    }
-    if (node.links.length) claims.push(node);
+export function windowPieces(info) {
+  const window=sourceWindow(info);
+  if (!window || window.legacy) return [];
+  const chars=Array.from(info.text), pieces=[];
+  let start=0;
+  for (const end of [...window.points,chars.length]) {
+    if (end>start) pieces.push(chars.slice(start,end).join(""));
+    start=end+1;
   }
-  return {sid:state.currentSessionId,turn:valid?record.turn_id:null,sources,claims,
-    parent:valid?record.parent_turn_id:null,selections:valid?record.selections:null};
+  return pieces.every(quote=>uniqueQuote(info.text,quote)) ? pieces : [];
+}
+
+export function withinWindow(info,start,end) {
+  const window=sourceWindow(info);
+  return !!window && start<end && !(window.legacy && start===0 && end===Array.from(info.text).length)
+    && !window.points.some(point=>start<=point && point<end);
+}
+
+export function eligibleQuote(info,quote) {
+  if (!uniqueQuote(info.text,quote)) return false;
+  const start=Array.from(info.text.slice(0,info.text.indexOf(quote))).length;
+  return withinWindow(info,start,start+Array.from(quote).length);
 }

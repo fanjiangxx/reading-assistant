@@ -81,11 +81,11 @@ def test_failed_reader_has_safe_traceable_500(book, monkeypatch, caplog, endpoin
     def failure(*a, **kw):
         raise RuntimeError(sentinel)
 
-    monkeypatch.setattr(vlm.pymupdf, "open", failure)
-    params = dict(doc_id=pages.PDF.name, chunk_id=pages.PDF.name + "_001")
     caplog.set_level("INFO", logger="routers.reader")
-    response = book.client.get("/book/" + endpoint, params=params)
-    assert response.status_code == 500
+    with pages.published_pdf(book, pages.PDF) as get, monkeypatch.context() as mp:
+        mp.setattr(vlm.pymupdf, "open", failure)
+        response = get(endpoint)
+    assert response.status_code == 503
     assert response.json() == {"ok": False, "error": "暂时无法读取这份资料，请稍后重试。"}
     assert sentinel not in caplog.text + response.text
     assert pages.PDF.name not in response.text

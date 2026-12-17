@@ -188,7 +188,7 @@ def test_tutor_evidence_through_graph(monkeypatch, module, doc, pages, candidate
             raise RuntimeError("synthetic_failure")
         return hits
 
-    model = LocalModel(plan=[[SEARCH]])
+    model = LocalModel(plan=[[SEARCH]], prefix="")
     monkeypatch.setattr(tutor_agent, "_llm", lambda: model)
     monkeypatch.setattr(tutor_agent, "load_chunks", list)
     monkeypatch.setattr(tutor_agent, "ensure_indexed", lambda _: None)

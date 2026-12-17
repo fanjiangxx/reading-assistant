@@ -1,6 +1,8 @@
-import { refreshLibrary } from "./library.js";
+import {
+  refreshLibrary, validJobId, publicationReady, notSent, targetVersion, newIntent,
+  writeHeaders, lookupIntent, readReceipt, waitTime, consistentWrite
+} from "./library.js";
 import { bindUploadAccount } from "./auth.js";
-import { escapeHtml } from "./markdown.js";
 import {
   ALLOWED_EXT,
   DEFERRED_EXT,
@@ -26,221 +28,345 @@ function closeDrawer() {
   drawer.setAttribute("aria-hidden", "true");
 }
 
-function renderQueue() {
-  importQueueEl.innerHTML = "";
-  if (!state.queue.length) {
-    importQueueEl.innerHTML = '<li><p class="empty">还没有排队的文件。</p></li>';
-    return;
+const MAX_CHECKS = 30;
+const MAX_ACTIVE = 2;
+const actions = { replace:"确认替换", check: "查进度", review: "核对书库", retry: "重新上传" };
+
+function render(item) {
+  const { status, row, message, action } = item;
+  const text = document.createElement("div");
+  text.className = "q-status" + (status === "done" ? " ok" : status === "error" ? " err" : "");
+  text.textContent = message;
+  const name = document.createElement("div");
+  name.className = "q-name";
+  name.textContent = item.name;
+  const focused = row.contains(document.activeElement);
+  row.replaceChildren(name, text);
+  if (status === "uploading" || status === "indexing") {
+    const progress = document.createElement("div");
+    progress.className = status === "indexing" ? "progress indeterminate" : "progress";
+    const bar = document.createElement("i");
+    if (status === "uploading") bar.style.width = item.progress + "%";
+    progress.append(bar);
+    row.append(progress);
   }
-  state.queue.forEach((item) => {
-    const li = document.createElement("li");
-    li.dataset.id = String(item.id);
-    const statusClass =
-      item.status === "done" ? "ok" : item.status === "error" ? "err" : "";
-    let progressHtml = "";
-    if (item.status === "uploading") {
-      progressHtml =
-        '<div class="progress"><i style="width:' +
-        (item.progress || 0) +
-        '%"></i></div>';
-    } else if (item.status === "indexing") {
-      progressHtml = '<div class="progress indeterminate"><i></i></div>';
+  let focus = row;
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn secondary";
+    button.textContent = actions[action];
+    button.setAttribute("aria-label", actions[action] + " · " + item.name);
+    const controls = document.createElement("div");
+    controls.className = "q-actions";
+    controls.append(button);
+    if (action === "replace") {
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "btn secondary";
+      cancel.textContent = "取消";
+      cancel.onclick = () => {
+        if (!row.contains(cancel) || !owns(item)) return;
+        item.file = null;
+        show(item,"cancelled","已取消。");
+      };
+      controls.append(cancel);
     }
-    let actions = "";
-    if (item.status === "error") {
-      actions =
-        '<div class="q-actions"><button type="button" class="btn secondary" data-retry="' +
-        item.id +
-        '">重试</button></div>';
-    }
-    li.innerHTML =
-      '<div class="q-name">' +
-      escapeHtml(item.name) +
-      '</div><div class="q-status ' +
-      statusClass +
-      '">' +
-      escapeHtml(item.message) +
-      "</div>" +
-      progressHtml +
-      actions;
-    importQueueEl.appendChild(li);
-  });
-  importQueueEl.querySelectorAll("[data-retry]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = Number(btn.getAttribute("data-retry"));
-      const item = state.queue.find((q) => q.id === id);
-      if (!item || !item.file) return;
-      item.status = "queued";
-      item.message = "排队中…";
-      item.progress = 0;
-      item.error = "";
-      renderQueue();
-      pumpQueue();
-    });
-  });
+    row.append(controls);
+    button.onclick = () => {
+      if (row.contains(button) && owns(item) && !item.busy && item.action === action) {
+        schedule(item, action);
+      }
+    };
+    focus = button;
+  }
+  if (focused) focus.focus({preventScroll:true});
 }
 
-function enqueueFiles(fileList) {
-  const files = Array.from(fileList || []);
-  if (!files.length) return;
-  files.forEach((file) => {
-    state.queueSeq += 1;
-    const id = state.queueSeq;
-    if (DEFERRED_EXT.test(file.name)) {
-      state.queue.push({
-        id,
-        file: null,
-        name: file.name,
-        status: "error",
-        progress: 0,
-        message: "本版暂不支持 MOBI/AZW3。",
-      });
-      return;
-    }
+function show(item, status, message, action = "") {
+  Object.assign(item, {status, message, action});
+  render(item);
+}
+
+function owns(item) {
+  return state.currentUser === item.owner && state.queue.includes(item);
+}
+
+function enqueueFiles(files) {
+  if (!state.currentUser || !files?.length) return;
+  if (!state.queue.length) importQueueEl.replaceChildren();
+  for (const file of files) {
+    const row = document.createElement("li");
+    const id = ++state.queueSeq;
+    row.dataset.id = String(id);
+    row.tabIndex = -1;
+    row.setAttribute("aria-live", "polite");
+    importQueueEl.appendChild(row);
+    const item = {id, row, owner:state.currentUser, name:file.name, job:"", progress:0};
+    state.queue.push(item);
     if (!ALLOWED_EXT.test(file.name)) {
-      state.queue.push({
-        id,
-        file: null,
-        name: file.name,
-        status: "error",
-        progress: 0,
-        message: "不支持的格式。请用 PDF / TXT / MD / EPUB / DOCX / PPTX。",
-      });
+      show(item, "error", DEFERRED_EXT.test(file.name) ? "本版暂不支持 MOBI/AZW3。" :
+        "不支持的格式。请用 PDF / TXT / MD / EPUB / DOCX / PPTX。");
+      continue;
+    }
+    item.file = file;
+    item.version = targetVersion(item.name);
+    if (item.version) show(item, "confirm", "书库有同名资料，替换当前版本？", "replace");
+    else schedule(item, "submit");
+  }
+  openDrawer();
+}
+
+function schedule(item, operation) {
+  if (["submit","retry","replace"].includes(operation)) {
+    if (!item.file) return;
+    const intent = newIntent("put",item.name,item.version);
+    if (!intent) {
+      item.file = null;
+      return show(item, "error", "无法核对版本，未上传。请刷新后重新选择。");
+    }
+    item.intent = intent;
+    if (operation === "retry") item.previousJob = item.job;
+    item.job = "";
+    item.notBefore = 0;
+    item.filename = item.name;
+    item.progress = 0;
+    item.switchToken = state.bookSwitchToken;
+    item.book = state.selectedBook;
+    item.load = state.bookLoadToken;
+  }
+  if (operation !== "check") item.checks = 0;
+  if (operation === "check" && item.notBefore > Date.now()) {
+    const delay = item.notBefore - Date.now();
+    if (delay > 60000) {
+      uncertain(item, "尚未到查询时间，结果未确认。");
       return;
     }
-    state.queue.push({
-      id,
-      file,
-      name: file.name,
-      status: "queued",
-      progress: 0,
-      message: "排队中…",
-    });
-  });
-  renderQueue();
-  openDrawer();
+    show(item, "indexing", "等待查询…");
+    queueCheck(item, delay);
+    return;
+  }
+  item.next = operation;
+  show(item, "queued", operation === "check" ? "正在查询…" : "排队中…");
   pumpQueue();
 }
 
-function uploadWithProgress(file, onProgress) {
+function pumpQueue() {
+  const queue = state.queue.filter(item => item.owner === state.currentUser);
+  let slots = MAX_ACTIVE - queue.filter(item => item.busy).length;
+  for (const item of queue) {
+    if (slots <= 0) break;
+    if (!item.next || item.busy) continue;
+    slots--;
+    const operation = item.next;
+    item.next = "";
+    item.busy = true;
+    run(item, operation).finally(() => {
+      if (!owns(item)) return;
+      item.busy = false;
+      pumpQueue();
+    });
+  }
+}
+
+function upload(item) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/upload");
     const verify = bindUploadAccount(xhr);
+    for (const [key,value] of Object.entries(writeHeaders(item.intent))) xhr.setRequestHeader(key,value);
+    item.transfer = xhr;
+    xhr.addEventListener("loadend", () => {
+      if (item.transfer === xhr) item.transfer = null;
+    });
     xhr.responseType = "json";
-    xhr.upload.onprogress = (evt) => {
-      if (!evt.lengthComputable) return;
-      onProgress(Math.max(1, Math.round((evt.loaded / evt.total) * 100)));
+    xhr.timeout = 300000;
+    xhr.upload.onprogress = event => {
+      if (!owns(item) || item.transfer !== xhr || !event.lengthComputable || !event.total) return;
+      item.progress = Math.min(100, Math.round(event.loaded * 100 / event.total));
+      show(item, "uploading", item.progress === 100 ? "等待确认…" : "正在上传 " + item.progress + "%");
     };
     xhr.onload = () => {
-      try { verify(); } catch (error) { reject(error); return; }
-      const data = xhr.response;
-      if (xhr.status >= 200 && xhr.status < 300 && data && data.ok) {
-        resolve(data);
-      } else {
-        const msg =
-          (data && data.error) || "导入失败（HTTP " + xhr.status + "）。";
-        reject(new Error(msg));
-      }
+      if (!owns(item) || item.transfer !== xhr) return reject();
+      try {
+        verify();
+        resolve({status:xhr.status, data:xhr.response, after:xhr.getResponseHeader("Retry-After")});
+      } catch (error) { reject(error); }
     };
-    xhr.onerror = () => reject(new Error("网络错误，上传中断。"));
-    xhr.onabort = () => reject(new Error("导入已中止。"));
+    xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject();
     const body = new FormData();
-    body.append("file", file, file.name);
+    body.append("file", item.file, item.name);
     xhr.send(body);
   });
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+async function query(item) {
+  item.checks++;
+  item.intent.job = item.job;
+  return lookupIntent(item.intent);
 }
 
-async function pollJob(jobId, item) {
-  // 后台 worker 可能几十秒到几分钟；轮询到 ready/failed。
-  for (let i = 0; i < 600; i += 1) {
-    await sleep(1200);
-    const res = await fetch("/upload/status?job_id=" + encodeURIComponent(jobId));
-    let data = {};
-    try {
-      data = await res.json();
-    } catch (_) {}
-    if (!res.ok) {
-      throw new Error((data && data.error) || "查询索引任务失败（HTTP " + res.status + "）。");
-    }
-    const job = data.job || {};
-    if (job.status === "failed") {
-      throw new Error(job.error || "后台索引失败。");
-    }
-    if (job.status === "ready") {
-      item.status = "done";
-      item.progress = 100;
-      item.message = "完成 · " + (job.chunks || "?") + " 段";
-      renderQueue();
-      return job;
-    }
-    item.status = "indexing";
-    item.message =
-      job.status === "running" ? "正在后台索引…" : "已上传，等待处理…";
-    renderQueue();
+function uncertain(item, message = "导入结果未确认。") {
+  show(item, "unknown", message, "check");
+}
+
+function waitForJob(item, running) {
+  const delay = Math.max(0, item.notBefore - Date.now());
+  if (item.checks >= MAX_CHECKS || delay > 60000) {
+    uncertain(item, "导入结果未确认，请稍后查进度。");
+    return;
   }
-  throw new Error("索引超时，请稍后刷新书库。");
+  show(item, "indexing", running ? "正在处理…" : "等待确认…");
+  queueCheck(item, delay);
 }
 
-async function pumpQueue() {
-  if (state.queueRunning) return;
-  state.queueRunning = true;
-  try {
-    while (true) {
-      const item = state.queue.find((q) => q.status === "queued");
-      if (!item) break;
-      item.status = "uploading";
-      item.message = "正在上传…";
-      item.progress = 0;
-      renderQueue();
-      try {
-        item.status = "uploading";
-        const data = await uploadWithProgress(item.file, (pct) => {
-          item.progress = pct;
-          if (pct >= 100) {
-            item.status = "indexing";
-            item.message = "正在写入检索库…";
-          } else {
-            item.message = "正在上传 " + pct + "%";
-          }
-          renderQueue();
-        });
-        // P1：202 返回 job_id，后续轮询状态；Redis 不可用时服务端会退回同步。
-        if (data.job_id) {
-          item.status = "indexing";
-          item.message = "已上传，后台索引中…";
-          renderQueue();
-          const job = await pollJob(data.job_id, item);
-          item.file = null;
-          await refreshLibrary(job.filename || item.name);
-          renderQueue();
-          continue;
-        }
-        // 同步降级：服务端已在本请求里完成索引
-        if (item.status !== "indexing") {
-          item.status = "indexing";
-          item.message = "正在写入检索库…";
-          renderQueue();
-        }
-        item.status = "done";
-        item.progress = 100;
-        item.message =
-          "完成 · " + (data.chunks || "?") + " 段";
-        item.file = null;
-        await refreshLibrary(data.filename || item.name);
-        renderQueue();
-      } catch (err) {
-        item.status = "error";
-        item.message = err && err.message ? err.message : String(err);
-        renderQueue();
-      }
+function queueCheck(item, delay) {
+  item.timer = setTimeout(() => {
+    if (!owns(item)) return;
+    if (item.notBefore > Date.now()) return schedule(item, "check");
+    item.next = "check";
+    pumpQueue();
+  }, delay);
+}
+
+function consistentName(data, filename) {
+  return typeof data.filename === "string" && data.filename.trim() &&
+    data.doc_id === data.filename && (!filename || data.filename === filename);
+}
+
+function currentJob(item, job) {
+  return validJobId(job?.job_id) && (!item.job || job.job_id === item.job) &&
+    !state.queue.some(other => other.previousJob === job.job_id ||
+      (other !== item && other.job === job.job_id));
+}
+
+function priorUpload(item, data) {
+  return data?.ok === false && data.committed === true && data.sent !== false &&
+    ["deleted","superseded"].includes(data.status) && data.availability === data.status &&
+    (data.operation === undefined || data.operation === "put") &&
+    (data.outcome === undefined || data.outcome === "ready") &&
+    (data.current === undefined || data.current === false) &&
+    (data.doc_id === undefined || data.doc_id === item.filename) &&
+    (data.filename === undefined || data.filename === item.filename) && currentJob(item,data);
+}
+
+function interpret(item, response, lookup) {
+  const {status, data} = response;
+  if (status === 401 || status === 403) return "denied";
+  if (status === 409) {
+    if (!lookup && priorUpload(item,data)) {
+      item.job = data.job_id;
+      item.file = null;
+      item.checkingHistory = true;
+      return "unknown";
     }
-  } finally {
-    state.queueRunning = false;
+    return "conflict";
+  }
+  if (!data || typeof data !== "object") return "unknown";
+  if (!lookup && notSent(status,data)) return "unsent";
+  if (data.sent === false) return "unknown";
+  if (lookup) {
+    if (status === 503 && item.job && data.ok === false && data.retryable === true &&
+        data.job_id === item.job) return "queued";
+    const outcome = readReceipt(item.intent,response);
+    const job = data.job;
+    if (!outcome || !currentJob(item,job)) return "unknown";
+    if (item.checkingHistory && !["deleted","superseded"].includes(outcome)) return "unknown";
+    if (job.filename !== undefined && job.filename !== item.filename) return "unknown";
+    if (outcome === "ready" && (!consistentName(job,item.filename) ||
+        !Number.isSafeInteger(job.chunks) || job.chunks < 0 || job.error)) return "unknown";
+    item.job = job.job_id;
+    return outcome;
+  }
+  if ((status === 400 || status === 413) && data.ok === false) return "invalid";
+  if (!currentJob(item,data)) return "unknown";
+  if (status === 503 && data.ok === false && data.retryable === true) {
+    item.job = data.job_id;
+    return "queued";
+  }
+  if (data.ok !== true || !consistentName(data,item.filename) ||
+      !consistentWrite(data,"put",status === 200)) return "unknown";
+  if (status === 202 && ["queued","running"].includes(data.status) &&
+      (data.availability === undefined || data.availability === "unpublished")) {
+    item.job = data.job_id;
+    return data.status;
+  }
+  if (status === 200 && data.status === "ready" && data.availability === "available" &&
+      !data.error &&
+      Number.isSafeInteger(data.chunks) && data.chunks >= 0) {
+    item.job = data.job_id;
+    return "ready";
+  }
+  return "unknown";
+}
+
+function refreshReceipt(item, prefer = "") {
+  return refreshLibrary(prefer, {
+    background:true, token:item.switchToken,
+    withdrawn:item.confirmed?.withdrawn ? item : null
+  });
+}
+
+async function run(item, operation) {
+  const lookup = operation === "check";
+  try {
+    if (operation === "review") {
+      const books = await refreshReceipt(item);
+      if (!owns(item)) return;
+      if (item.confirmed) {
+        const {status, message} = item.confirmed;
+        show(item, status, books ? message : message + " 书库未刷新。", books ? "" : "review");
+      } else uncertain(item, books ? "书库已刷新，导入结果仍未确认。" : "书库未刷新，导入结果未确认。");
+      return;
+    }
+    if (!lookup && targetVersion(item.name) !== item.version) {
+      item.file = null;
+      return show(item, "error", "版本已变化，未上传。请刷新后重新选择。");
+    }
+    show(item, lookup ? "indexing" : "uploading", lookup ? "正在查询…" : "正在上传…");
+    const response = await (lookup ? query(item) : upload(item));
+    if (!owns(item)) return;
+    const outcome = interpret(item, response, lookup);
+    if (lookup || item.job || response.after) {
+      item.notBefore = Math.max(item.notBefore, Date.now() + waitTime(response.after, item.checks));
+    }
+    if (["queued","running"].includes(outcome)) {
+      waitForJob(item, outcome === "running");
+      return;
+    }
+    if (outcome === "unknown") return uncertain(item);
+    if (outcome === "failed") {
+      if (item.previousJob) item.file = null;
+      show(item, "error", "导入失败。", item.file ? "retry" : "");
+      return;
+    }
+    item.file = null;
+    if (outcome === "unsent") return show(item, "error", "书库服务暂时不可用，本次上传请求未送出。");
+    if (outcome === "denied") return show(item, "unknown", "无法继续，导入结果未确认。");
+    if (outcome === "invalid") return show(item, "error", response.status === 413 ?
+      "文件过大，请拆分后再上传。" : "请检查文件格式和内容。");
+    if (outcome === "conflict") {
+      const past = ["deleted","superseded"].includes(response.data?.status);
+      return show(item, "error", past ? "发布结果未确认，请核对书库。" : "未能发布，请核对书库。");
+    }
+    const ready = outcome === "ready";
+    const job = lookup ? response.data.job : response.data;
+    const message = ready ? "完成 · " + job.chunks + " 段" :
+      outcome === "deleted" ? "已提交，该版本已删除。" : "已提交，该版本已被替换。";
+    item.confirmed = {status:ready ? "done" : "past", message, withdrawn:outcome === "deleted"};
+    show(item, item.confirmed.status, message);
+    if (ready) publicationReady(job.filename);
+    const untouched = item.book === state.selectedBook && item.switchToken === state.bookSwitchToken;
+    const prefer = ready && untouched ? job.filename : "";
+    const result = await refreshReceipt(item,prefer);
+    if (owns(item) && !result) show(item, item.status, message + " 书库未刷新。", "review");
+  } catch {
+    if (!owns(item)) return;
+    if (item.confirmed) show(item, item.confirmed.status, item.confirmed.message + " 书库未刷新。", "review");
+    else {
+      item.notBefore = Date.now() + waitTime(null,item.checks);
+      uncertain(item);
+    }
   }
 }
 
@@ -251,6 +377,9 @@ export function bindImportDrawer() {
 }
 
 export function bindImportFiles() {
+  document.addEventListener("account-clearing", () => {
+    for (const item of state.queue) clearTimeout(item.timer);
+  });
   bookFile.addEventListener("change", () => {
     // FileList 是"活"的：先转成数组，再清空 input，否则清空会把列表一起清掉，
     // 表现为"点选择文件、选完什么也没发生"（拖拽走的是另一条路径，所以没事）。

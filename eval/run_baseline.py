@@ -19,6 +19,7 @@ from answer_contract import REFUSAL_SENTENCE, OutputLimitError
 from cite_check import check_cites, strip_cite_note
 from eval import scoring as sc
 from eval.refusal import refusal_intent
+from eval.selection import select_cases
 from project_env import ProjectEnvError, check_project_env, config_errors
 
 _SOFT_PREFIXES = ("近", "约", "接近", "大约")
@@ -313,23 +314,21 @@ def main() -> None:
     types, ids = set(map(str.strip, args.types.split(","))), {i.strip() for i in args.ids.split(",") if i.strip()}
     payload = args.dataset.read_bytes()
     version = hashlib.sha256(payload).hexdigest()
+    items = json.loads(payload)
+    eligible = [row for row in items if isinstance(row, dict) and str(row.get("type")).strip() in types]
+    if not eligible or (args.ids and not select_cases(eligible, args.ids)):
+        raise SystemExit(1)
     directory = Path(__file__).with_name("runs")
     directory.mkdir(exist_ok=True)
     path = directory / f"{datetime.now():%Y%m%d_%H%M%S_%f}.jsonl"
     rows = []
     with path.open("w", encoding="utf-8") as out:
-        for index, item in enumerate(json.loads(payload), 1):
+        for index, item in enumerate(items, 1):
             row = run_case(item, dataset_version=version, types=types, ids=ids)
             row["input_index"] = index
             rows.append(row)
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
             out.flush()
-            _safe_print(f"{row['id']} {row['question']}\n金标={row['gold']} "
-                        f"目标={row['gold_targets']} 状态={row['run_status']}\n{row['answer']}")
-            for hit in row["hits"] or []:
-                _safe_print(f"[{hit.get('id')}] 文档={hit.get('doc_id')} 页={hit.get('page')} " f"{hit.get('text', '')}")
-            _safe_print(f"旧规则={row['legacy_ok']} 严格={row['strict_ok']} "
-                        f"依据={row['strict_reason']} 引用={row['citation_hit']} 拒答={row['refusal_ok']}")
     _safe_print(json.dumps(summarize(rows), ensure_ascii=False))
     _safe_print(f"jsonl: {path}")
 if __name__ == "__main__":

@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 import gateway
 import session_store
 import store
+from active_corpus import binding
+from active_corpus import current as current_corpus
 from answer_evidence import MAX_EXCERPT, digest, unique_start
 from expand_hits import PageWindows
 from generate import build_prompt
@@ -184,6 +186,9 @@ def _selected(graph, selections, *, groups=None):
         if not source or (allowed is not None and source["doc_id"] not in allowed):
             raise _conflict("该来源不在原回答的范围内。")
     try:
+        if corpus := binding():
+            names = [sources[sid]["doc_id"] for sid, _ in requested]
+            corpus.select(names, graph.get("publication_versions") or {})
         chunks = store.load_chunks()
     except (OSError, RuntimeError, ValueError) as exc:
         raise _conflict("原资料不可用，请重新提问。") from exc
@@ -240,6 +245,8 @@ def review_stream(review: Review, hits: list[dict], model):
         "先回应追问，再逐项说明保留、修正或证据不足，"
         "指出口径差异、反例或缺少的材料。给出可核对的简短原句和对应出处，不展示内部思考。"
     )
+    if corpus := current_corpus():
+        corpus.verify()
     response = gateway.chat(
         review.body.question, system, connection=model,
         history=[

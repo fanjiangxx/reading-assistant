@@ -275,12 +275,17 @@ async function retry(tutor,mode) {
 }
 
 async function recover(tutor,mode) {
-  const history=[{role:"user",content:"A"},{role:"assistant",content:"A1A2"},
-    {role:"assistant",content:"A1-other"}];
+  const history=[];
   const {source,e,a,pending}=await begin(tutor,history);
+  const question_id="c".repeat(32);
+  history.push({role:"user",content:"A",meta:{question_id}},
+    {role:"assistant",content:"A1A2",meta:{question_id}},
+    {role:"assistant",content:"A1-other"});
   const proof=createHash("sha256").update(mode==="bad"?"missing":"A1A2").digest("hex");
   if(mode==="before") source.emit("error");
-  e.reply({ok:true,status:"finished"},{"get":key=>key.toLowerCase()==="x-answer-sha256"?proof:null});
+  e.reply({ok:true,status:"finished"},new Map([
+    ["X-Question-Id",question_id],["X-Answer-SHA256",proof],
+  ]));
   await pending;
   if(mode==="timeout") e.timers.forEach(t=>t.fn());
   else if(mode!=="before") source.emit("error");

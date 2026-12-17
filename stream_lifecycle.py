@@ -17,12 +17,14 @@ import metrics
 import rate_limit
 from answer_contract import OUTPUT_LIMIT_NOTICE, OutputLimitError
 from cite_check import check_cites
+from evidence_delivery import Delivery
 from model_transport import request_model
 from round_actions import ActionLog
 from round_receipt import StopResult, saved_reply, with_receipt
 from session_backend import SessionError, storage
 from session_store import append, get
 from session_store import session_exists as session_exists
+from tutor_budget import note_notice
 
 logger = logging.getLogger(__name__)
 
@@ -144,12 +146,12 @@ class RunLease:
         self.first_ms = None
         self.started = time.perf_counter()
         self.outcome = "aborted"
-        self.limited = False
         self.saved = False
         self.user_saved = False
         self.parent = None
         self.receipt = None
         self.actions = ActionLog()
+        self.delivery = Delivery()
         self.issue = None
         self.answer = ""
         self.hits: list[dict] = []
@@ -227,14 +229,13 @@ class RunLease:
         self.outcome = "error"
         self._retire()
 
-    def _save(self, text, **kwargs):
-        if self.sid:
+    def _save(self, text, *, notice=None, **kwargs):
+        if not self.sid:
+            self.delivery.check_event("end")
+        else:
             kwargs = self.actions.attach(self.parent, kwargs)
             try:
-                append(
-                    self.sid, "assistant", text, self.scope or "", hits=self.hits,
-                    owner_id=self.owner_id, parent=self.parent, **kwargs,
-                )
+                text = self.delivery.persist(append, self, text, kwargs, notice)
             except SessionError as exc:
                 self._reject(exc)
                 return False
@@ -264,35 +265,33 @@ class RunLease:
     def stop(self) -> str:
         with self._lock:
             if not self._closed and self.outcome == "aborted" and not self.disconnected:
+                self.delivery.cancel()
                 if self.user_saved and self._save(self.ending("（已停止）"), meta={"stopped": True}):
                     self._status = "stopped"
             self._retire()
             return self._status
 
-    def fail(self, *, limited: bool = False) -> bool:
+    def fail(self, error) -> bool:
         with self._lock:
             if self._closed or self.disconnected or self.saved:
                 return False
             self.outcome = "error"
-            self.limited = limited
-            self._retire()
+            self._retire(error)
             return True
 
-    def _retire(self):
+    def _retire(self, error=None):
         if self._closed:
             return
         self._closed = True
-        if not self._status:
-            self._status = "finished" if self.outcome == "ok" else self.outcome
+        self._status = self._status or ("finished" if self.outcome == "ok" else self.outcome)
         try:
             if self.admitted:
-                self.finish()
+                self.finish(error)
         finally:
             digest = ""
             if self.rid and self.saved and self._status == "finished":
                 digest = sha256(self.answer.strip().encode("utf-8")).hexdigest()
-            key = self.receipt["question_id"] if self.receipt else ""
-            self.result = StopResult(self.sid, self._status, digest, key)
+            self.result = StopResult(self.sid, self._status, digest, (self.receipt or {}).get("question_id", ""))
             with _RID_LOCK:
                 if runs := _LIVE.get(self.sid):
                     runs.discard(self)
@@ -309,7 +308,7 @@ class RunLease:
         partial = self.answer.strip()
         return f"{partial}\n\n{message}" if partial else message
 
-    def finish(self):
+    def finish(self, error=None):
         metrics.record_request(
             endpoint=self.endpoint,
             first_token_ms=self.first_ms,
@@ -319,10 +318,14 @@ class RunLease:
         if self.user_saved and not self.saved and not self.issue:
             message = "（本轮出错，请重试）" if self.outcome == "error" else "（本轮已中断）"
             meta: dict[str, bool | str] = {"interrupted": True}
-            if self.limited:
+            if isinstance(error, OutputLimitError):
                 meta["finish_reason"] = "length"
-                message = OUTPUT_LIMIT_NOTICE + "\n\n" + message
-            self._save(self.ending(message), meta=meta)
+                message = OUTPUT_LIMIT_NOTICE
+            if notice := note_notice(error):
+                message = notice.message
+                if notice.status and self.parent and self.parent.question_id:
+                    meta["note_status"] = notice.status
+            self._save(self.ending(message), meta=meta, notice=message)
 
 
 def stream_scope(request: Request):
@@ -333,45 +336,41 @@ def stream_scope(request: Request):
 
 
 def run_stream(request, problem, lease, stream, extra):
-    text = (problem or "").strip()
-    if not text:
+    if not (text := (problem or "").strip()):
         yield ServerSentEvent(raw_data="请先写一个问题。", event="token")
         yield ServerSentEvent(raw_data="ok", event="done")
         return
     events = _leased_events(request, text, lease, stream, extra)
     if cleanup := getattr(request.state, "stream_cleanup", None):
         cleanup.callback(events.close)
-    yield from with_receipt(events, lease)
+    yield from lease.delivery.events(with_receipt(events, lease))
 
 
 def _leased_events(request, text, lease, stream, extra):
     with lease:
-        denied = lease.admit(request)
-        if denied:
+        if denied := lease.admit(request):
             yield from denied
             return
         try:
-            user = getattr(request.state, "user", None)
-            with (
-                request_model(user["id"] if user else None) as model,
-                closing(stream(lease, text, extra, model)) as events,
-            ):
+            with request_model(lease.owner_id) as model, closing(stream(lease, text, extra, model)) as events:
                 while not lease.disconnected and not lease.stopped():
                     with tracing_context(enabled=False) if model else nullcontext():
                         event = next(events, None)
                     if event is None or lease.stopped() or lease.disconnected:
                         break
+                    lease.delivery.check_event(event.event)
                     yield event
         except Exception as exc:
-            if lease.disconnected:
-                return
-            if lease.fail(limited=isinstance(exc, OutputLimitError)) and not lease.issue:
+            if lease.fail(exc):
                 logger.warning("%s 问答失败", lease.endpoint)
                 prefix = "\n\n" if lease.answer.strip() else ""
-                notice = prefix + OUTPUT_LIMIT_NOTICE if lease.limited else "本轮问答出错，请重试。"
-                yield ServerSentEvent(raw_data=notice, event="token")
-                yield ServerSentEvent(raw_data="error", event="done")
-                return
+                if notice := note_notice(exc):
+                    if notice.status:
+                        yield ServerSentEvent(event="note_result", data={"status": notice.status})
+                    yield ServerSentEvent(raw_data=prefix + notice.message, event="token")
+                elif not lease.issue:
+                    text = prefix + OUTPUT_LIMIT_NOTICE if isinstance(exc, OutputLimitError) else "本轮问答出错，请重试。"
+                    yield ServerSentEvent(raw_data=text, event="token")
         if lease.disconnected:
             return
         if lease.issue:
@@ -379,6 +378,7 @@ def _leased_events(request, text, lease, stream, extra):
             if lease.parent and lease.parent.question_id:
                 data["question_id"] = lease.parent.question_id
             yield ServerSentEvent(event="session_error", data=data)
+        if lease.issue or lease.outcome == "error":
             yield ServerSentEvent(raw_data="error", event="done")
         elif lease.stopped():
             yield ServerSentEvent(raw_data="stopped", event="done")

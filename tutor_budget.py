@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from functools import wraps
 from threading import Lock
@@ -20,7 +21,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.messages.ai import add_ai_message_chunks
 from langchain_core.tools import StructuredTool
 
-from answer_contract import OutputLimitError
+from answer_contract import OUTPUT_LIMIT_NOTICE, OutputLimitError
 
 _DIRECTIVE = r"(?:请|麻烦)?你?(?:帮我|给我|替我)?"
 _SUBJECT = r"(?:话|内容|要点|重点|解释|回答|答案|总结|笔记|知识点)"
@@ -110,6 +111,30 @@ class TutorFailure(RuntimeError):
         super().__init__(messages.get(status, "本轮问答出错，请重试。"))
 
 
+class TutorNoteFailure(TutorFailure):
+    def __init__(self, failure, feedback):
+        super().__init__(failure.status, failure.calls)
+        if "save_note" in failure.calls.results and (not feedback or feedback.status != "unconfirmed"):
+            self.note_status, notice = "incomplete", "本轮未完成，请先查看笔记列表，避免重复保存。"
+        else:
+            self.note_status, notice = feedback.status, feedback.notice
+        self.args = (notice,)
+
+
+@dataclass(frozen=True)
+class NoteNotice:
+    status: str
+    message: str
+
+
+def note_notice(error) -> NoteNotice | None:
+    if isinstance(error, TutorNoteFailure):
+        return NoteNotice(error.note_status, str(error))
+    if isinstance(error, TutorOutputLimit) and "save_note" in error.calls.results:
+        return NoteNotice("saved", OUTPUT_LIMIT_NOTICE + "\n\n笔记已保存，请先查看笔记列表，避免重复保存。")
+    return None
+
+
 class TutorBudget(AgentMiddleware):
     def __init__(self, text: str, rounds: int, tools: int):
         self.calls = CallLog()
@@ -119,6 +144,7 @@ class TutorBudget(AgentMiddleware):
         self.tool_limit = tools
         self.can_save = _save_requested(text)
         self._lock = Lock()
+        self._saves: dict[tuple[str, str], Future] = {}
 
     def middleware(self):
         return [
@@ -133,6 +159,7 @@ class TutorBudget(AgentMiddleware):
             raise TutorFailure("tool_limit", self.calls)
         self.calls.model_calls += 1
         self.inputs.chunks.clear()
+        self._saves.clear()
         response = handler(request)
         for message in response.result:
             if isinstance(message, AIMessage):
@@ -157,7 +184,31 @@ class TutorBudget(AgentMiddleware):
                 self.calls.executions.append(tool.name)
             return tool.func(*args, **kwargs)
 
-        return tool.model_copy(update={"func": invoke})
+        if tool.name != "save_note":
+            return tool.model_copy(update={"func": invoke})
+
+        # Bind only after StructuredTool applies its schema, including ignored arguments.
+        @wraps(tool.func)
+        def save(title: str, body: str):
+            key = title.strip() or "未命名笔记", body.strip()
+            return self._save_once(key, invoke)
+
+        return tool.model_copy(update={"func": save})
+
+    def _save_once(self, key, invoke):
+        pending = Future()
+        with self._lock:
+            owner = self._saves.setdefault(key, pending)
+        if owner is not pending:
+            content, _ = owner.result()
+            return content, None
+        try:
+            result = invoke(*key)
+        except BaseException as error:
+            owner.set_exception(error)
+            raise
+        owner.set_result(result)
+        return result
 
     def wrap_tool_call(self, request, handler):
         name = request.tool_call["name"]
@@ -168,8 +219,9 @@ class TutorBudget(AgentMiddleware):
         result = handler(request)
         if result.status == "error":
             raise TutorFailure("tool_error", self.calls)
-        with self._lock:
-            self.calls.results.append(name)
+        if name != "save_note" or result.artifact is not None:
+            with self._lock:
+                self.calls.results.append(name)
         return result
 
     def events(self, graph, messages, config):

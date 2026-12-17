@@ -1,6 +1,7 @@
 import { stopRun } from "./chat-stream.js";
 import { openEvidence, renderHits } from "./evidence.js";
-import { paintRich, stripCiteNote } from "./markdown.js";
+import { queueAnswer } from "./answer.js";
+import { bindPreview, paintRich, stripCiteNote } from "./markdown.js";
 import {
   MAX_CACHED_RUNS,
   button,
@@ -12,7 +13,6 @@ import {
   sourcesList,
   state,
   thread,
-  proofForAnswer,
   turnProofs
 } from "./state.js";
 
@@ -101,39 +101,47 @@ function paintCitationWarning(node, report, meta, warning) {
   return true;
 }
 
-export function historyTurn(m) {
+export function historicalHits(m,entry) {
+  return m.role!=="assistant" || entry?.blocked || m.meta?.hits_source==="citations" || !Array.isArray(m.hits) ? [] : m.hits;
+}
+
+export function historyTurn(m,entry) {
   const row = document.createElement("div");
   row.className = m.role === "user" ? "turn user-turn" : "turn assistant-turn";
   const roleEl = document.createElement("div");
   roleEl.className = "role";
-  roleEl.textContent = m.role === "user" ? "你" : "助手";
+  roleEl.textContent = m.role === "user" ? (entry?.number ? "你 · 第 "+entry.number+" 问" : "你") :
+    entry?.round ? "助手 · 回应第 "+entry.round.number+" 问" : entry?.blocked ? "助手 · 归属待核" : "助手";
   const body = document.createElement("div");
   body.className = "body";
   row.append(roleEl, body);
-  if (m.role !== "assistant") {
+  const hits = historicalHits(m,entry);
+  if (hits.length) row.classList.add("has-hits");
+  row.addEventListener("click",ev=>{
+    if (!ev.target.closest("button, .cite-invalid, summary")) selectTurnHits(row,hits);
+  });
+  if (m.role !== "assistant" || entry?.blocked) {
     body.textContent = m.content || "";
     return row;
   }
+  row.appendChild(activityPanel(entry?.round));
   const meta = m.meta || {};
-  const candidates = Array.isArray(m.hits) ? m.hits : [];
-  const hits = meta.hits_source === "citations" ? [] : candidates;
-  const report = paintRich(body, m.content || "", { hits });
-  attachProof(row, hits, report, meta.interrupted || meta.stopped ? null : meta.evidence_v1);
   const warn = document.createElement("div");
-  if (paintCitationWarning(warn, report, meta)) body.appendChild(warn);
-  if (candidates.length) {
-    row.classList.add("has-hits");
-    row.addEventListener("click", (ev) => {
-      if (ev.target.closest("button, .cite-invalid, summary")) return;
-      selectTurnHits(row, candidates);
-    });
+  const raw=m.content || "";
+  if (needsProjection(raw,meta.evidence_v1,hits) || meta.interrupted || meta.stopped) {
+    row.appendChild(warn);
+    project(row,body,{warn,raw,hits,meta,record:meta.evidence_v1,status:"history",message:m,round:entry?.round});
+    paintCitationWarning(warn,null,meta);
+  } else {
+    const report=paintRich(body,raw,{hits});
+    if (paintCitationWarning(warn,report,meta)) body.appendChild(warn);
   }
   return row;
 }
 
 export function selectTurnHits(row, hits) {
   const pool = Array.isArray(hits) ? hits : [];
-  const proof = turnProofs.get(row) || null;
+  const proof = pool.length && turnProofs.get(row) || null;
   const same = pool === state.lastHits && proof === state.proof;
   thread.querySelectorAll(".turn.active").forEach((el) => {
     if (el !== row) el.classList.remove("active");
@@ -150,6 +158,39 @@ export function selectTurnHits(row, hits) {
   } else sourcesList.innerHTML = defaultSourcesHtml();
 }
 
+function activityPanel(round) {
+  const lines=round?.actions ?? ["操作未记录"];
+  const panel=document.createElement("details");
+  panel.className="trace-block";
+  panel.open=false;
+  const heading=document.createElement("summary");
+  heading.textContent=round?.actions ? "查证过程" : "查证过程 · 未记录";
+  const list=document.createElement("div");
+  list.className="trace-list";
+  for (const text of lines) {
+    const line=document.createElement("div");
+    line.className="trace-line";
+    line.textContent=text;
+    list.appendChild(line);
+  }
+  const copy=document.createElement("button");
+  copy.type="button";
+  copy.className="trace-copy";
+  copy.textContent="复制查证过程";
+  copy.addEventListener("click",async()=>{
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      copy.textContent="已复制";
+    } catch {
+      copy.textContent="复制失败";
+    }
+    setTimeout(()=>{ copy.textContent="复制查证过程"; },1600);
+  });
+  panel.append(heading,list,copy);
+  panel.addEventListener("click",ev=>ev.stopPropagation());
+  return panel;
+}
+
 function buildAssistantTurn(run) {
   const turn = document.createElement("div");
   turn.className = "turn assistant-turn";
@@ -159,64 +200,9 @@ function buildAssistantTurn(run) {
   const body = document.createElement("div");
   body.className = "body";
 
-  const details = document.createElement("details");
-  details.className = "think-block";
-  details.open = true;
-  const summary = document.createElement("summary");
-  const label = document.createElement("span");
-  label.className = "think-label";
-  label.textContent = "正在检索";
-  const dots = document.createElement("span");
-  dots.className = "think-dots";
-  dots.innerHTML = "<i></i><i></i><i></i>";
-  summary.append(label, dots);
-  const thinkText = document.createElement("div");
-  thinkText.className = "think-text";
-  details.append(summary, thinkText);
-
-  const trace = document.createElement("details");
-  trace.className = "trace-block";
-  trace.open = true;
-  const traceSummary = document.createElement("summary");
-  const traceLabel = document.createElement("span");
-  traceLabel.className = "trace-label";
-  traceLabel.textContent = "检索过程";
-  const traceCount = document.createElement("span");
-  traceCount.className = "trace-count";
-  traceSummary.append(traceLabel, traceCount);
-  // 检索过程要能整段复制：步数多的时候，展开再手选根本不现实。
-  const traceCopy = document.createElement("button");
-  traceCopy.type = "button";
-  traceCopy.className = "trace-copy";
-  traceCopy.textContent = "复制";
-  traceCopy.title = "复制完整检索过程";
-  traceSummary.appendChild(traceCopy);
-  const traceList = document.createElement("div");
-  traceList.className = "trace-list";
-  trace.append(traceSummary, traceList);
-  // 点检索过程不要冒泡到"整轮"的点击（那会去刷新右栏）
-  trace.addEventListener("click", (ev) => ev.stopPropagation());
-  // 用户手动开合过，就别再自动收起（否则答完那一刻会被合上，看起来像"打不开"）。
-  trace.addEventListener("toggle", () => {
-    trace.dataset.userTouched = "1";
-  });
-  traceCopy.addEventListener("click", async (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const text = (run.steps || [])
-      .map((s) => (s.kind === "call" ? "› " : "✓ ") + (s.text || ""))
-      .join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-      traceCopy.textContent = "已复制";
-    } catch (_) {
-      traceCopy.textContent = "复制失败";
-    }
-    setTimeout(() => {
-      traceCopy.textContent = "复制";
-    }, 1600);
-  });
-
+  const label=document.createElement("div");
+  label.className="think-label";
+  label.setAttribute?.("role","status");
   const answer = document.createElement("div");
   answer.className = "answer md-body";
 
@@ -233,107 +219,43 @@ function buildAssistantTurn(run) {
   stop.addEventListener("click", () => stopRun(run));
   actions.appendChild(stop);
 
-  body.append(details, trace, answer, warning, actions);
+  body.append(label, answer, warning, actions);
   turn.append(role, body);
   return {
     turn,
     role,
     body,
-    details,
     label,
-    dots,
-    thinkText,
-    trace,
-    traceSummary,
-    traceLabel,
-    traceCount,
-    traceList,
     answer,
     warning,
     actions,
     stop,
-    autoCollapsed: false,
-    traceAutoCollapsed: false,
     painted: false,
   };
-}
-
-function paintTrace(ui, run) {
-  const steps = run.steps || [];
-  const count = steps.length;
-  ui.trace.style.display = count ? "" : "none";
-  ui.traceCount.textContent = count ? " · " + count + " 步" : "";
-  if (!count) return;
-  if (run.phase === "starting" || run.phase === "thinking") {
-    ui.trace.open = true;
-  } else if (!ui.traceAutoCollapsed && !ui.trace.dataset.userTouched) {
-    ui.trace.open = false;
-    ui.traceAutoCollapsed = true;
-  }
-  if (run.traceDirty) {
-    ui.traceList.innerHTML = "";
-    steps.forEach((s) => {
-      const line = document.createElement("div");
-      line.className = "trace-line " + (s.kind === "call" ? "call" : "result");
-      const icon = document.createElement("span");
-      icon.className = "trace-icon";
-      icon.textContent = s.kind === "call" ? "›" : "✓";
-      const text = document.createElement("span");
-      text.className = "trace-text";
-      text.textContent = s.text || "";
-      line.append(icon, text);
-      ui.traceList.appendChild(line);
-    });
-    ui.traceList.scrollTop = ui.traceList.scrollHeight;
-    run.traceDirty = false;
-  }
 }
 
 export function paintRun(run, scroll) {
   const ui = run.ui;
   if (!ui) return;
   const phase = run.phase;
-  const labels = {
-    starting: "正在检索",
-    thinking: "正在整理",
-    answering: "生成记录",
-    done: "生成记录",
-    error: "出错了",
-    stopped: "已停止",
-  };
-  ui.turn.dataset.phase = phase;
-  ui.role.textContent = run.label;
-  ui.label.textContent = labels[phase] || "正在整理";
-  const thinking = phase === "starting" || phase === "thinking";
-  const hasThink = !!(run.think || "").trim();
-  if (hasThink && (phase === "answering" || phase === "done")) {
-    ui.label.textContent = "生成记录 · " + run.think.trim().length + " 字";
-  }
-  ui.dots.style.display = thinking ? "inline-flex" : "none";
-  const showThink = hasThink || thinking;
-  ui.details.style.display = showThink ? "" : "none";
-  if (thinking) {
-    ui.details.open = true;
-  } else if (hasThink && !ui.autoCollapsed) {
-    ui.details.open = false;
-    ui.autoCollapsed = true;
-  }
-  ui.thinkText.textContent = run.think || "";
-  paintTrace(ui, run);
+  ui.turn.dataset.phase=phase;
+  ui.role.textContent=run.label;
+  const busy=phase==="starting" || phase==="thinking";
+  ui.label.textContent=phase==="error" ? (run.outcome==="aborted" ? "本轮已中断" : "本轮出错") :
+    phase==="starting" ? "正在检索" : "正在整理";
+  ui.label.hidden=!busy && phase!=="error";
+  if (run.done && !ui.painted) ui.turn.appendChild(activityPanel(run.round));
   ui.stop.style.display = run.done ? "none" : "";
   if (!ui.painted) {
     const empty = run.done ? "（没有内容）" : phase === "starting" ? "正在检索书里相关内容…" : "";
-    const report = paintRich(ui.answer, run.answer || empty, {
-      hits: run.hits,
-      warning: run.citeWarning,
-      streaming: !run.done,
-    });
-    paintCitationWarning(ui.warning, run.done ? report : null, {}, run.citeWarning);
-    if (run.done) {
-      attachProof(ui.turn,run.hits || [],report,phase==="done"?run.evidence:null);
-      if (run.sid===state.currentSessionId && state.lastHits===run.hits) {
-        renderSourcesFor(run);
-      }
+    const raw=run.answer || empty;
+    if (run.done && run.answer && needsProjection(raw,run.evidence,run.hits)) {
+      project(ui.turn,ui.answer,{warn:ui.warning,run,raw,hits:run.hits,record:run.evidence,warning:run.citeWarning,
+        status:phase==="done"?run.outcome:phase});
+      paintCitationWarning(ui.warning,null,{},run.citeWarning);
+    } else {
+      const report=paintRich(ui.answer,raw,{hits:run.hits,warning:run.citeWarning,streaming:!run.done || phase!=="done"});
+      paintCitationWarning(ui.warning, run.done ? report : null, {}, run.citeWarning);
     }
     ui.painted = run.done;
   }
@@ -345,8 +267,8 @@ export function paintRun(run, scroll) {
 
 export function renderRun(run) {
   thread.innerHTML = "";
-  (run.base || []).forEach((m) => {
-    thread.appendChild(historyTurn(m));
+  (run.base || []).forEach((m,i) => {
+    thread.appendChild(historyTurn(m,run.base.rounds?.[i]));
   });
   thread.appendChild(messageTurn("user", run.question));
   const ui = buildAssistantTurn(run);
@@ -411,6 +333,7 @@ function nearMissBlock(items) {
 }
 
 export function syncLastAnswer(run) {
+  if (run.invalidRound || run.sessionIssue) return syncLastAnswerFromMessages([]);
   state.lastQuestionText = run.question || "";
   state.lastAnswerText = run.answer || "";
 }
@@ -418,10 +341,11 @@ export function syncLastAnswer(run) {
 export function syncLastAnswerFromMessages(msgs) {
   state.lastQuestionText = "";
   state.lastAnswerText = "";
-  (msgs || []).forEach((m) => {
-    if (m.role === "user") state.lastQuestionText = m.content || "";
-    else if (m.role === "assistant") state.lastAnswerText = stripCiteNote(m.content);
-  });
+  const last=msgs?.rounds?.at(-1);
+  if (last?.round) {
+    state.lastQuestionText=last.round.question;
+    state.lastAnswerText=stripCiteNote(last.message.content);
+  }
 }
 
 export function schedulePaint(run) {
@@ -450,31 +374,63 @@ export function bindThreadScroll() {
   }
 }
 
-function attachProof(row,hits,report,record) {
-  const proof=proofForAnswer(record,hits,report);
-  turnProofs.set(row,proof);
-  if (!proof.turn) return;
+function needsProjection(raw,record,hits) {
+  if (record && (hits?.length || record.turn_id || record.answer_version || record.sources)) return true;
+  const prose=raw.replace(/\[[^\]\n]+?\s+p\.\s*\d+\]/gu,"");
+  return /[\x60\\$<]|\]\(|^(\s*\|| {4}|\t|~~~)|\]\s*\[.*\]:/mu.test(prose) || /\]\(|^ {0,3}\[[^\]]+\]:/mu.test(raw);
+}
+
+function project(row,body,source) {
+  const {hits}=source;
+  const pending={sources:[],currentTurn:()=>false};
+  turnProofs.set(row,pending);
+  if (state.lastHits===hits) {
+    state.proof=pending;
+    renderHits(hits);
+  }
+  queueAnswer(row,body,source,{
+    preview:bindPreview,
+    open(link) {
+      selectTurnHits(row,hits);
+      openEvidence(link.source.hit,link);
+    },
+    ready(proof,report) {
+      proof.round=source.round || source.run?.round;
+      if (!proof.turn || source.meta?.cite_ok===false) paintCitationWarning(source.warn,report,source.meta || {},source.warning);
+      turnProofs.set(row,proof);
+      if (state.lastHits===hits) {
+        state.proof=proof;
+        document.dispatchEvent(new Event("proof-change"));
+        if (hits.length) renderHits(hits);
+      }
+      if (proof.turn && proof.sources.some(s=>s.info)) attachProof(row,hits,proof);
+    }
+  });
+}
+
+function attachProof(row,hits,proof) {
   const actions=document.createElement("div");
   actions.className="turn-tools";
-  if (proof.sources.length) {
+  if (proof.sources.some(s=>s.info)) {
     const explore=document.createElement("button");
     explore.className="explore-turn";
     explore.textContent="查看依据与追问";
     explore.onclick=()=>{
+      if (!proof.currentTurn()) return;
       selectTurnHits(row,hits);
       const first=proof.sources.find(s=>s.links.length);
-      if (first) openEvidence(first.hit);
+      if (first) openEvidence(first.hit,first.links[0]);
       else document.dispatchEvent(new CustomEvent("desk-go",{detail:"sources"}));
     };
     actions.append(explore);
   }
-  if (proof.parent) {
+  if (proof.parent && proof.origin) {
     const parent=document.createElement("button");
     parent.className="parent-link";
     const count=Array.isArray(proof.selections)?proof.selections.length:0;
     parent.textContent="回看原答"+(count?" · 选了 "+count+" 段":"");
     parent.onclick=()=>{
-      const other=[...thread.querySelectorAll(".assistant-turn")].find(r=>turnProofs.get(r)?.turn===proof.parent);
+      const other=proof.origin.currentTurn() && proof.origin.row;
       if (!other) {
         parent.textContent="原答未载入";
         return;
@@ -493,14 +449,14 @@ function attachProof(row,hits,report,record) {
       const summary=document.createElement("summary");
       summary.textContent="本次选文";
       details.append(summary);
-      const sourceRow=[...thread.querySelectorAll(".assistant-turn")].find(r=>turnProofs.get(r)?.turn===proof.parent);
-      const origin=turnProofs.get(sourceRow);
+      const origin=proof.origin;
       for (const selection of proof.selections) {
-        if (typeof selection?.quote!=="string") continue;
-        const source=origin?.sources.find(item=>item.info?.id===selection.source_id)?.info;
+        if (!proof.sources.some(s=>s.info && s.info.parent_source_id===selection?.source_id &&
+            s.info.text===selection?.quote)) continue;
+        const source=origin?.sources.find(item=>item.info?.id===selection.source_id);
         const el=document.createElement("blockquote");
         const title=document.createElement("strong");
-        title.textContent=source ? (source.title || source.doc_id)+" · 第 "+source.page+" 页" : "原资料未载入";
+        title.textContent=source ? source.title+" · 第 "+source.info.page+" 页" : "原资料未载入";
         el.append(title,selection.quote);
         details.append(el);
       }

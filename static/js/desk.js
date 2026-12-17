@@ -5,7 +5,6 @@ import { bindPosition } from "./position.js";
 import { bindModelSettings } from "./model-settings.js";
 import { startNewSession } from "./sessions.js";
 import { renderScopeChips, shortBookName } from "./scope.js";
-import { setPendingPassage } from "./reader.js";
 import { input, readerBody, state } from "./state.js";
 
 const $ = selector => document.querySelector(selector);
@@ -34,6 +33,11 @@ function paint() {
   const fitted=columns();
   const visible=panel(view,tab,width());
   const full=maximized && visible==="all" && fitted.right>0;
+  const hideReader=full || !["all","reader"].includes(visible);
+  const hideChat=visible==="all" ? !fitted.right : !["chat","sources"].includes(visible);
+  if ((hideReader && !$("#reader").hidden) || (hideChat && !$("#assistant").hidden)) {
+    document.dispatchEvent(new Event("reading-leave"));
+  }
   root.dataset.panel=visible;
   root.style.setProperty("--proof",fitted.proof+"px");
   readerBody.style.setProperty("--page-inset-reduction",visible==="all" && fitted.proof?fitted.squeeze/2+"px":"0px");
@@ -55,8 +59,8 @@ function paint() {
   }
   buttonLabel($("#focus-mode"),prefs.focus?"退出专注阅读":"专注阅读",prefs.focus);
   $("#shelf").hidden = full || visible !== "library" && !(visible === "all" && fitted.left);
-  $("#reader").hidden = full || !["all","reader"].includes(visible);
-  $("#assistant").hidden = visible === "all" ? !fitted.right : !["chat","sources"].includes(visible);
+  $("#reader").hidden = hideReader;
+  $("#assistant").hidden = hideChat;
   const assistant = $("#assistant");
   assistant.classList.toggle("full-chat", maximized && !assistant.hidden);
   assistant.classList.toggle("proof-open",!!comparison);
@@ -74,6 +78,7 @@ function navigate(target, reveal=true) {
   if (target!=="sources" && comparison) {
     pinProof(false);
     comparison=null;
+    document.dispatchEvent(new Event("proof-closed"));
   }
   if (!["chat","sources"].includes(target) && maximized) maximize(false);
   view = target === "library" ? "library" : "desk";
@@ -152,10 +157,7 @@ function bindShelf() {
   });
   const thread=$("#thread");
   bindComparison(thread);
-  document.addEventListener("draft-changed", e=>{
-    setPendingPassage(e.detail);
-    renderScopeChips();
-  });
+  document.addEventListener("draft-changed",renderScopeChips);
   $("#new-session").onclick = () => { navigate("chat"); startNewSession(); };
   const hits = () => {
     $("#hit-count").textContent = $(".hit") ? all("#sources-list .hit").length : "";
@@ -263,7 +265,12 @@ function bindOverlays() {
     for (const [id] of overlays) $("#"+id).inert = id!==target?.[0];
     if (target === shown) return;
     shown=target;
-    if (shown) $("#"+shown[1]).focus();
+    if (shown?.[0]==="auth-gate") {
+      const active=document.activeElement;
+      if ($("#auth-gate").contains(active) && !active.disabled) return;
+      const user=$("#auth-user");
+      (user.disabled ? $("#auth-submit") : user).focus({preventScroll:true});
+    } else if (shown) $("#"+shown[1]).focus();
     else if (previous?.isConnected) previous.focus({preventScroll:true});
   }
   const observer = new MutationObserver(sync);

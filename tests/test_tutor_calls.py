@@ -31,6 +31,7 @@ DETAIL = "private_exception_detail"
 
 class LocalModel(BaseChatModel):
     plan: list[list[str]]
+    prefix: str = "已回答"
     calls: int = 0
     requests: list[str] = []
     missing_arguments: bool = False
@@ -61,7 +62,7 @@ class LocalModel(BaseChatModel):
             for i, name in enumerate(batch)
         ]
         question = next(msg.content for msg in messages if isinstance(msg, HumanMessage))
-        message = AIMessage(content="" if batch else f"已回答{question}", tool_calls=calls)
+        message = AIMessage(content="" if batch else self.prefix + question, tool_calls=calls)
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
@@ -73,8 +74,8 @@ def backend(monkeypatch):
     monkeypatch.setattr(tutor, "ensure_indexed", lambda _: None)
     monkeypatch.setattr(tutor, "ensure_bm25", lambda _: None)
 
-    def serve(plan):
-        model = LocalModel(plan=plan)
+    def serve(plan, **kwargs):
+        model = LocalModel(plan=plan, **kwargs)
         monkeypatch.setattr(tutor, "_llm", lambda: model)
         return model
 
@@ -188,11 +189,10 @@ def test_parallel_tools_run_and_independent_graphs_do_not_share_limits(backend, 
 
 
 def evaluate(monkeypatch, question="问题", *, module=runner):
-    item = {"question": question, "id": "case", "category": "sample", "type": "text"}
-    if module is hard:
-        item.update(type="numeric", gold_answer=question, requires_tools=[SEARCH])
-    rows = io.StringIO()
-    summaries = []
+    conditions = (dict(type="numeric", gold_answer=question, requires_tools=[SEARCH]) if module is hard
+              else dict(type="text", must_include=["已回答问题"]))
+    item = dict(question=question, id="case", category="sample", gold_pages=[], **conditions)
+    summaries, rows = [], io.StringIO()
     target = SimpleNamespace(
         read_text=lambda **kw: json.dumps([item]),
         open=lambda *a, **kw: nullcontext(rows),
@@ -217,7 +217,7 @@ def evaluate(monkeypatch, question="问题", *, module=runner):
 
 @pytest.mark.parametrize("plan", [[[SEARCH]], [[SEARCH], [SEARCH]], [[SEARCH, SEARCH]]])
 def test_hard_counts_executions_from_live_graph(backend, monkeypatch, plan):
-    model = backend.serve(plan)
+    model = backend.serve(plan, prefix="")
     row, summary = evaluate(monkeypatch, "36万元", module=hard)
     assert row["tools"] == backend.executed == [SEARCH] * sum(map(len, plan))
     assert row["tool_requests"] == model.requests
@@ -228,7 +228,7 @@ def test_hard_counts_executions_from_live_graph(backend, monkeypatch, plan):
 
 
 def test_hard_does_not_credit_invalid_arguments(backend, monkeypatch):
-    backend.serve([[SEARCH]]).missing_arguments = True
+    backend.serve([[SEARCH]], prefix="").missing_arguments = True
     row, summary = evaluate(monkeypatch, "36万元", module=hard)
     assert row["tool_requests"] == [SEARCH]
     assert row["tools"] == backend.executed == []

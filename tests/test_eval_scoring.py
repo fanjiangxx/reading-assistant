@@ -225,7 +225,7 @@ def test_raw_rank_and_expanded_evidence_are_separate(monkeypatch):
             delta = SimpleNamespace(reasoning_content="", content=part)
             yield SimpleNamespace(choices=[SimpleNamespace(delta=delta)])
     modules = {"retrieve": SimpleNamespace(retrieve=backend, near_miss_hits=None), "generate": SimpleNamespace(generate=generate), "table_calc": SimpleNamespace(cost_table_answer=None, is_cost_table_question=lambda *a, **kw: False),
-        "query_rewrite": SimpleNamespace(rewrite_for_retrieve=lambda q, **kw: (q, "original")), "expand_hits": SimpleNamespace(expand_hits_same_page=list, expand_hits_prev_page=lambda hits, query: [*hits, A], ), }
+        "query_rewrite": SimpleNamespace(rewrite_for_retrieve=lambda q, **kw: (q, "original")), "expand_hits": SimpleNamespace(expand_hits_same_page=lambda hits, *, chunks: list(hits), expand_hits_prev_page=lambda hits, query: [*hits, A], ), }
     for name, mod in modules.items():
         monkeypatch.setitem(sys.modules, name, mod)
     monkeypatch.delitem(sys.modules, "pipeline", raising=False)
