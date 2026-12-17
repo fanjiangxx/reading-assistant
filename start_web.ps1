@@ -26,13 +26,32 @@ if (-not [IO.File]::Exists($fullPath) -or ($windowsHost -and [IO.Path]::GetExten
     throw 'Specify an existing Python executable with -Python.'
 }
 
-# Invoke the verified command object. Resolving the string again can expand wildcards.
-$name = [System.Management.Automation.WildcardPattern]::Escape($fullPath)
-$commands = @(Get-Command -Name $name -CommandType Application)
-if ($commands.Count -ne 1 -or $commands[0].Path -cne $fullPath) {
-    throw 'Cannot resolve the exact Python executable.'
+# PowerShell Core can treat brackets in absolute paths as wildcard syntax.
+# Start the exact executable directly, without shell expansion or a desktop opener.
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    $interpreter = {
+        param([string]$file)
+        $info = [Diagnostics.ProcessStartInfo]::new($fullPath)
+        $info.UseShellExecute = $false
+        $info.WorkingDirectory = $PSScriptRoot
+        $info.ArgumentList.Add($file)
+        $child = [Diagnostics.Process]::Start($info)
+        try {
+            $child.WaitForExit()
+            $script:LASTEXITCODE = $child.ExitCode
+        } finally {
+            $child.Dispose()
+        }
+    }
+} else {
+    # Invoke the verified command object. Resolving the string again can expand wildcards.
+    $name = [System.Management.Automation.WildcardPattern]::Escape($fullPath)
+    $commands = @(Get-Command -Name $name -CommandType Application)
+    if ($commands.Count -ne 1 -or $commands[0].Path -cne $fullPath) {
+        throw 'Cannot resolve the exact Python executable.'
+    }
+    $interpreter = $commands[0]
 }
-$interpreter = $commands[0]
 
 Push-Location -LiteralPath $PSScriptRoot
 try {

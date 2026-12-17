@@ -1,6 +1,7 @@
 """上传与消费共用的内存文件、队列及索引。"""
 
 import asyncio
+import errno
 import io
 import json
 import os
@@ -37,7 +38,8 @@ class Files(dict):
             if ROOT not in p.parents:
                 return original(p, *a, **kw)
             if p not in self and p not in self.dirs:
-                raise FileNotFoundError
+                # POSIX pathlib checks errno when probing for a missing symlink.
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), p)
             return NS(st_size=len(self.get(p, b"")), st_mtime_ns=self.stamps.get(p, 1),
                       st_dev=1, st_ino=self.stamps.get(p, 1),
                       st_mode=stat.S_IFDIR if p in self.dirs else stat.S_IFREG)

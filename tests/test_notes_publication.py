@@ -119,7 +119,8 @@ def test_two_readers_keep_account_checks_and_book_labels(client, directory):
 
 
 def test_legacy_ids_remain_exact(directory):
-    stem = "20231231_235959_" + "旧" * 79
+    # Keep the 79-character title and fit the suffix plus .md in 255 UTF-8 bytes.
+    stem = "20231231_235959_" + "旧" * 78 + "a"
     originals = {}
     for suffix in ("", "_", "."):
         name = stem + suffix

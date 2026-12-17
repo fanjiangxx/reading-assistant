@@ -25,4 +25,6 @@ jobs:
       - name: Ruff
         run: ruff check .
       - name: Run tests
+        env:
+          FINRAG_DB: "off"
         run: python tests/_ci_min_deps_check.py

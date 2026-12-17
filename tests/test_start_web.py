@@ -36,8 +36,12 @@ Push-Location -LiteralPath $env:PROBE_LOCATION
 try {
     if ($PWD.ProviderPath -cne $env:PROBE_LOCATION) { exit 95 }
     $source = Get-Item -LiteralPath $env:PROBE_SCRIPT
-    $name = [System.Management.Automation.WildcardPattern]::Escape($source.FullName)
-    $script = Get-Command -Name $name -CommandType ExternalScript
+    Push-Location -LiteralPath $source.DirectoryName
+    try {
+        $script = Get-Command -Name "./$($source.Name)" -CommandType ExternalScript
+    } finally {
+        Pop-Location
+    }
     if ($script.Path -cne $source.FullName) { exit 96 }
     $options = @{}
     if ($env:PROBE_HAS_PYTHON) { $options.Python = [string]$env:PROBE_PYTHON }
