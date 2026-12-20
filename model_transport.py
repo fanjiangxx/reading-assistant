@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 import httpx
-from openai import OpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 from pydantic import SecretStr
 
 import metrics
@@ -17,8 +17,53 @@ _BUFFER_LIMIT = 64 * 1024
 _FRAGMENT_LENGTH = 6
 
 
+_NOTICES = {
+    "configuration": "模型配置不完整，请到设置中的模型服务检查连接。",
+    "authentication": "模型服务未通过认证，请核对模型密钥。",
+    "permission": "模型服务拒绝访问，请核对账号的模型权限。",
+    "billing": "模型服务要求付费，请查看服务商的余额和账单。",
+    "rate": "模型服务限制了请求，请稍后再试或检查用量限制。",
+    "endpoint": "找不到模型或接口，请核对服务地址和模型名。",
+    "parameters": "模型服务不接受本次请求，请检查模型名和参数兼容性。",
+    "timeout": "模型服务响应超时，请稍后再试。",
+    "network": "无法连接模型服务，请检查服务地址和网络。",
+    "provider": "模型服务暂时不可用，请稍后再试。",
+    "response": "未获得可用的模型回复，请在设置中测试连接。",
+}
+
+
 class ModelUnavailable(RuntimeError):
-    pass
+    def __init__(self, reason="response"):
+        self.reason = reason if reason in _NOTICES else "response"
+        super().__init__(_NOTICES[self.reason])
+
+
+def _status_reason(status: int) -> str:
+    return {
+        400: "parameters", 401: "authentication", 402: "billing", 403: "permission",
+        404: "endpoint", 408: "timeout", 422: "parameters", 429: "rate", 504: "timeout",
+    }.get(status, "provider" if status >= 500 else "response")
+
+
+def model_issue(error) -> ModelUnavailable | None:
+    # The SDK wraps transport failures. Never copy exception text, response or headers.
+    if isinstance(error, ModelUnavailable):
+        return error
+    if isinstance(error, Exception) and isinstance(error.__cause__, ModelUnavailable):
+        return error.__cause__
+    if isinstance(error, APIStatusError):
+        return ModelUnavailable(_status_reason(error.status_code))
+    if isinstance(error, APIConnectionError):
+        return ModelUnavailable("timeout" if isinstance(error, APITimeoutError) else "network")
+    return None
+
+
+def _transport_issue(exc: Exception) -> ModelUnavailable:
+    if isinstance(exc, httpx.TimeoutException):
+        return ModelUnavailable("timeout")
+    if isinstance(exc, httpx.TransportError):
+        return ModelUnavailable("network")
+    return ModelUnavailable()
 
 
 class _OutputGuard:
@@ -91,8 +136,8 @@ class _CheckedStream(httpx.SyncByteStream):
                 pending.clear()
             if pending:
                 yield bytes(pending)
-        except Exception:
-            raise ModelUnavailable from None
+        except Exception as exc:
+            raise _transport_issue(exc) from None
         finally:
             self.close()
 
@@ -111,11 +156,14 @@ class _ResponseTransport(httpx.HTTPTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         try:
             response = super().handle_request(request)
-        except Exception:
-            raise ModelUnavailable from None
+        except Exception as exc:
+            raise _transport_issue(exc) from None
         if response.status_code != 200:
             response.close()
-            raise ModelUnavailable
+            if self._testing or response.status_code < 400:
+                raise ModelUnavailable(_status_reason(response.status_code))
+            # Preserve SDK status handling without forwarding the upstream payload.
+            return httpx.Response(response.status_code, json={"error": "model request failed"})
         if not self._testing and "text/event-stream" in response.headers.get("content-type", ""):
             return httpx.Response(
                 200, headers={"content-type": "text/event-stream"},
@@ -129,8 +177,8 @@ class _ResponseTransport(httpx.HTTPTransport):
                     raise ModelUnavailable
                 raw.extend(part)
             return httpx.Response(200, json=_OutputGuard(self._key).checked(raw))
-        except Exception:
-            raise ModelUnavailable from None
+        except Exception as exc:
+            raise _transport_issue(exc) from None
         finally:
             response.close()
 
@@ -193,6 +241,8 @@ def probe(connection: Connection) -> None:
                     or not content.strip()
                 ):
                     raise ModelUnavailable
+    except ModelUnavailable:
+        raise
     except Exception:
         raise ModelUnavailable from None
 

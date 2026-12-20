@@ -14,7 +14,7 @@ from openai.types.chat.chat_completion_chunk import ChoiceDelta
 
 from answer_contract import OutputLimitError
 from evidence_delivery import Completion
-from model_transport import RequestModel, project_http
+from model_transport import ModelUnavailable, RequestModel, project_http
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +31,8 @@ def _get_client() -> OpenAI:
         return _client
     api_key = os.environ.get("DEEPSEEK_API_KEY")
     base_url = os.environ.get("DEEPSEEK_BASE_URL")
-    if not api_key:
-        raise RuntimeError("缺少环境变量 DEEPSEEK_API_KEY，请检查项目根目录 .env")
-    if not base_url:
-        raise RuntimeError("缺少环境变量 DEEPSEEK_BASE_URL，请检查项目根目录 .env")
+    if not api_key or not base_url:
+        raise ModelUnavailable("configuration")
     _client = wrap_openai(
         OpenAI(
             api_key=api_key,
@@ -52,7 +50,7 @@ def chat_once(
     """非流式短调用（Query Rewrite 等）。默认关深度思考，降低延迟与费用。"""
     use_model = connection.name if connection else (model or os.environ.get("FINRAG_MODEL") or "").strip()
     if not use_model:
-        raise RuntimeError("缺少环境变量 FINRAG_MODEL，请检查项目根目录 .env")
+        raise ModelUnavailable("configuration")
     client = connection.client if connection else _get_client()
     started = time.perf_counter()
     with Completion("rewrite", "custom" if connection else use_model) as call:
@@ -93,7 +91,7 @@ def chat(
     """厂商特定参数仅沿用在项目默认连接上。"""
     model = connection.name if connection else os.environ.get("FINRAG_MODEL")
     if not model:
-        raise RuntimeError("缺少环境变量 FINRAG_MODEL，请检查项目根目录 .env")
+        raise ModelUnavailable("configuration")
     client = connection.client if connection else _get_client()
     options = {} if connection else {
         "stream_options": {"include_usage": True},

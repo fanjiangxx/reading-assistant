@@ -313,6 +313,8 @@ def test_upstream_errors_stay_private(service, caplog, path):
     service.served = lambda _: httpx.Response(401, json={"error": {"message": message}})
     response = service.alice.get(path, params={"problem": "新提问", "session_id": "err"})
     assert "data: error" in response.text
+    assert response.text.count("模型服务未通过认证") == 1
+    assert "模型服务未通过认证" in str(service.saved)
     assert_safe(response.text + caplog.text + str(service.saved))
 
 

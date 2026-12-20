@@ -18,7 +18,7 @@ import rate_limit
 from answer_contract import OUTPUT_LIMIT_NOTICE, OutputLimitError
 from cite_check import check_cites
 from evidence_delivery import Delivery
-from model_transport import request_model
+from model_transport import model_issue, request_model
 from round_actions import ActionLog
 from round_receipt import StopResult, saved_reply, with_receipt
 from session_backend import SessionError, storage
@@ -32,8 +32,7 @@ logger = logging.getLogger(__name__)
 # 旧同步调用方仍可直接投递会话信号，HTTP 只操作已绑定的租约。
 _STOPPED: set[str] = set()
 
-# 请求幂等键。浏览器 EventSource 断线后会按固定间隔自动重连同一个 GET，
-# /ask、/tutor 带副作用（落库 + 调模型），不去重就会把同一个问题写两遍、模型跑两遍。
+# EventSource 断线会重连同一个 GET，按请求去重避免重复落库和调用模型。
 _RID_ACTIVE: set[str] = set()
 _RID_DONE: dict[str, float] = {}
 _RID_TTL_SECONDS = 300.0
@@ -316,7 +315,7 @@ class RunLease:
             outcome=self.outcome,
         )
         if self.user_saved and not self.saved and not self.issue:
-            message = "（本轮出错，请重试）" if self.outcome == "error" else "（本轮已中断）"
+            message = str(model_issue(error) or "（本轮出错，请重试）") if self.outcome == "error" else "（本轮已中断）"
             meta: dict[str, bool | str] = {"interrupted": True}
             if isinstance(error, OutputLimitError):
                 meta["finish_reason"] = "length"
@@ -362,15 +361,16 @@ def _leased_events(request, text, lease, stream, extra):
                     yield event
         except Exception as exc:
             if lease.fail(exc):
-                logger.warning("%s 问答失败", lease.endpoint)
+                issue = model_issue(exc)
+                logger.warning("%s 问答失败 category=%s", lease.endpoint, issue.reason if issue else "other")
                 prefix = "\n\n" if lease.answer.strip() else ""
                 if notice := note_notice(exc):
                     if notice.status:
                         yield ServerSentEvent(event="note_result", data={"status": notice.status})
                     yield ServerSentEvent(raw_data=prefix + notice.message, event="token")
                 elif not lease.issue:
-                    text = prefix + OUTPUT_LIMIT_NOTICE if isinstance(exc, OutputLimitError) else "本轮问答出错，请重试。"
-                    yield ServerSentEvent(raw_data=text, event="token")
+                    text = OUTPUT_LIMIT_NOTICE if isinstance(exc, OutputLimitError) else str(issue or "本轮问答出错，请重试。")
+                    yield ServerSentEvent(raw_data=prefix + text, event="token")
         if lease.disconnected:
             return
         if lease.issue:

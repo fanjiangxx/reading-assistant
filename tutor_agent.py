@@ -23,7 +23,7 @@ import metrics
 from answer_contract import REFUSAL_SENTENCE
 from bm25_store import ensure_bm25
 from book_view import book_locate, book_text
-from model_transport import RequestModel, project_http
+from model_transport import ModelUnavailable, RequestModel, project_http
 from notes_store import save_note as persist_note
 from notes_store import scan_notes as list_saved_notes
 from retrieve import retrieve
@@ -122,12 +122,8 @@ def _llm(connection: RequestModel | None = None) -> ChatOpenAI:
         or os.environ.get("FINRAG_MODEL")
         or ""
     ).strip()
-    if not api_key:
-        raise RuntimeError("缺少环境变量 DEEPSEEK_API_KEY")
-    if not base_url:
-        raise RuntimeError("缺少环境变量 DEEPSEEK_BASE_URL")
-    if not model:
-        raise RuntimeError("缺少 FINRAG_TUTOR_MODEL 或 FINRAG_MODEL")
+    if not api_key or not base_url or not model:
+        raise ModelUnavailable("configuration")
     # Tutor 走工具调用：不用思考链扩展，避免部分模型不支持 tools。
     return ChatOpenAI(
         model=model,

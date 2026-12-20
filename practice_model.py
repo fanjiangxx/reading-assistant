@@ -300,7 +300,8 @@ def _completion(connection, stage, material, choices):
     with _http(connection, 25.0) as client:
         model = "custom" if connection.custom else connection.model
         with metrics.ModelCall("practice_" + stage, model) as observed:
-            data = client.post(connection.base_url + "/chat/completions", json=body).json()
+            response = client.post(connection.base_url + "/chat/completions", json=body)
+            data = response.raise_for_status().json()
             observed.observe(data)
             return data
 

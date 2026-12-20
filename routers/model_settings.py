@@ -66,8 +66,8 @@ def _test(connection: Connection) -> None:
         raise HTTPException(400, "当前连接不可用，请填写支持的服务地址、模型名和新密钥。")
     try:
         probe(connection)
-    except ModelUnavailable:
-        raise HTTPException(502, "连接测试失败，请检查服务地址、模型名和密钥后重试。") from None
+    except ModelUnavailable as exc:
+        raise HTTPException(502, str(exc), headers={"X-Model-Issue": exc.reason}) from None
 
 
 Owner = Annotated[int, Depends(_owner)]

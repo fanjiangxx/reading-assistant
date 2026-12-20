@@ -38,7 +38,21 @@ async function sameAccount(user,options) {
   return !!user?.username && account?.username===user.username;
 }
 
-function failure(method,status) {
+const modelIssues = new Map([
+  ["authentication","认证未通过，请核对模型密钥。"],
+  ["permission","服务拒绝访问，请检查模型权限。"],
+  ["billing","服务要求付费，请查看服务商的余额和账单。"],
+  ["rate","服务限制了请求，请稍后再试或检查用量限制。"],
+  ["parameters","请求不兼容，请核对模型名和参数。"],
+  ["endpoint","找不到模型或接口，请核对地址和模型名。"],
+  ["timeout","连接超时，请稍后重试。"],
+  ["network","连接失败，请检查服务地址和网络。"],
+  ["provider","模型服务暂时不可用，请稍后再试。"],
+  ["response","未获得有效回复，请核对接口兼容性。"],
+]);
+
+function failure(method,status,issue) {
+  if (status===502 && modelIssues.has(issue)) return modelIssues.get(issue);
   if (status===401) return "请重新登录后再试。";
   if (status===429) return "操作太频繁，请稍后再试。";
   if (method==="GET") return "暂时无法读取模型设置。你仍可调整阅读偏好。";
@@ -222,7 +236,7 @@ export function bindModelSettings(panel) {
         return;
       }
       if (!response.ok) {
-        message("error",failure(method,response.status));
+        message("error",failure(method,response.status,response.headers?.get?.("X-Model-Issue")));
         get("retry").hidden = !!active;
         return;
       }

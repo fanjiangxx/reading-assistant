@@ -22,6 +22,7 @@ from langchain_core.messages.ai import add_ai_message_chunks
 from langchain_core.tools import StructuredTool
 
 from answer_contract import OUTPUT_LIMIT_NOTICE, OutputLimitError
+from model_transport import model_issue
 
 _DIRECTIVE = r"(?:请|麻烦)?你?(?:帮我|给我|替我)?"
 _SUBJECT = r"(?:话|内容|要点|重点|解释|回答|答案|总结|笔记|知识点)"
@@ -238,5 +239,5 @@ class TutorBudget(AgentMiddleware):
             raise TutorFailure(status, self.calls) from None
         except ToolCallLimitExceededError:
             raise TutorFailure("tool_limit", self.calls) from None
-        except Exception:
-            raise TutorFailure("error", self.calls) from None
+        except Exception as exc:
+            raise TutorFailure("error", self.calls) from model_issue(exc)
