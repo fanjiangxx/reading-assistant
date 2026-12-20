@@ -25,7 +25,7 @@ from eval import run_tutor_hard as hard
 from eval.run_prompt_injection import collect_answer
 from routers import chat, security, sessions
 from tests.test_frontend_stop import BROWSER, run_browser
-from tests.test_sdk_stream import Wire, frame
+from tests.test_sdk_stream import Wire, frame, signed_in
 from tests.test_tutor_eval_calls import run_main
 from tutor_budget import CallLog
 
@@ -123,7 +123,7 @@ def lab(monkeypatch):
     app = FastAPI()
     app.include_router(chat.router)
     app.include_router(sessions.router)
-    app.dependency_overrides[security.require_user] = lambda: None
+    app.dependency_overrides[security.require_user] = signed_in
     with TestClient(app) as state.client:
         yield state
     if gateway._client:
@@ -301,7 +301,7 @@ def test_only_finished_tool_turn_can_write(lab, reason):
 def test_stopping_after_prefix_wins(lab, route):
     lab.plan = [text_stream(PARTIAL, "length")]
     endpoint = chat.ask_api if route == "/ask" else chat.tutor_api
-    stream = endpoint(SimpleNamespace(state=SimpleNamespace(), client=None), **QUERY)
+    stream = endpoint(SimpleNamespace(state=SimpleNamespace(user={"id": 7}), client=None), **QUERY)
     first = next(e for e in stream if e.event == "token")
     assert PARTIAL.startswith(first.raw_data)
     assert receipt(lab).json()["status"] == "stopped"

@@ -46,7 +46,7 @@ def test_saved_and_cut(medium, directory, monkeypatch, loss):
     rows = rounds.history(medium)
     print("CAPTURE", loss or "saved", json.dumps([response.text, rows], ensure_ascii=False))
     assert model.calls == 2
-    assert writes.call_count == len(list(directory.glob("*.md"))) == 1
+    assert writes.call_count == len(list((directory / "reader-7").glob("*.md"))) == 1
     events = list(rounds.proof.events(response))
     assert [v for k, v in events if k == "done"] == ["error"]
     assert len(rows) == (2 if loss == "before" else 3)
@@ -80,7 +80,7 @@ def test_saved_limit_sdk_without_question_number(lab, directory, text):
     with patch.object(tutor, "persist_note", wraps=store.save_note) as writes:
         events = sdk.ask(lab, "/tutor", problem=QUESTION)
     sdk.check_usage(lab, 2)
-    assert writes.call_count == len(list(directory.glob("*.md"))) == 1
+    assert writes.call_count == len(list((directory / "reader-7").glob("*.md"))) == 1
     assert events[-1] == ("done", "error")
     assert [json.loads(v) for k, v in events if k == "note_result"] == [{"status": "saved"}]
     answer = sdk.history(lab)[-1]
@@ -138,7 +138,7 @@ def test_tool_batch(lab, directory, monkeypatch, variant, repeat_id, lose_first)
     lab.plan = [batch(inputs, keys), sdk.text_stream("完成", "stop")]
     with patch.object(tutor, "persist_note", wraps=store.save_note) as writes:
         events = sdk.ask(lab, "/tutor", problem=QUESTION)
-    notes = {p.stem: store.get_note(p.stem) for p in directory.glob("*.md")}
+    notes = {p.stem: store.get_note(p.stem, owner_id=7) for p in (directory / "reader-7").glob("*.md")}
     messages = [m for b in lab.bodies[1:] for m in b["messages"] if m["role"] == "tool"]
     print("BATCH", variant, repeat_id, lose_first, writes.call_count, len(notes), len(lab.bodies),
           [m["tool_call_id"] for m in messages])

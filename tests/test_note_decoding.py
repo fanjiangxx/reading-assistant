@@ -21,7 +21,8 @@ _V2 = (
 def api(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "_ROOT", tmp_path)
     monkeypatch.setattr(store, "_NOTES_DIR", tmp_path / "notes")
-    monkeypatch.setattr(main.auth, "user_from_request", lambda request: {"id": "a", "username": "a"})
+    monkeypatch.setattr(store, "personal_site", lambda: True)
+    monkeypatch.setattr(main.auth, "user_from_request", lambda request: {"id": 1, "username": "a"})
     client = TestClient(main.app, headers={"X-FinRAG-Account": "a"}, raise_server_exceptions=False)
     yield client
     client.close()

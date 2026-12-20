@@ -137,7 +137,8 @@ def test_io_fault_aborts_without_leak_then_recovers(directory, monkeypatch, oper
 
 def test_damage_not_in_details_or_tool(directory, monkeypatch):
     install(directory, "bad1", "valid")
-    monkeypatch.setattr(main.auth, "user_from_request", lambda request: {"id": "a", "username": "a"})
+    monkeypatch.setattr(store, "personal_site", lambda: True)
+    monkeypatch.setattr(main.auth, "user_from_request", lambda request: {"id": 1, "username": "a"})
     client = TestClient(main.app)
     try:
         detail = client.get("/notes/bad1")
@@ -179,7 +180,8 @@ _TWENTY = [f"entry{i}" for i in range(20)]
 def test_public_scan_progress(directory, monkeypatch, order, ids, skipped, complete, notice):
     install(directory, *order)
     original = {p: p.read_bytes() for p in directory.iterdir()}
-    monkeypatch.setattr(main.auth, "user_from_request", lambda request: {"id": "a", "username": "a"})
+    monkeypatch.setattr(store, "personal_site", lambda: True)
+    monkeypatch.setattr(main.auth, "user_from_request", lambda request: {"id": 1, "username": "a"})
     tool = next(t for t in tutor_agent._make_tools("一卷", [], []) if t.name == "list_notes")
     with monkeypatch.context() as patch:
         by_order(patch, directory, order)

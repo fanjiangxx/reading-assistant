@@ -113,7 +113,7 @@ def test_receipt(medium, directory, graph, monkeypatch, fault, copies):
     assert done == outcomes == (["ok"] if ok else ["error"])
     assert model.calls == 1 + int(ok)
     assert model.requests == ([] if generic else [WRITE] * copies)
-    files = list(directory.glob("*.md"))
+    files = list((directory / "reader-7").glob("*.md"))
     print("CASE", fault, copies, "writes", writes.call_count, "disk", len(files),
           "model", model.calls, "done", done, "qid", key)
     if copies == 1:
@@ -122,7 +122,7 @@ def test_receipt(medium, directory, graph, monkeypatch, fault, copies):
     assert len(attempts) == {"before": 1, "after": 1, "collision": 8}.get(fault, 0)
     assert len(files) == int(ok or fault == "after")
     if files:
-        assert store.get_note(files[0].stem)["body"] == "内容"
+        assert store.get_note(files[0].stem, owner_id=7)["body"] == "内容"
     assert "DO-NOT-SHOW" not in response.text + str(rows)
     assert str(directory) not in response.text + str(rows)
     meta = answer["meta"]
@@ -166,7 +166,7 @@ def test_history_failure_cannot_hide_a_lost_note_receipt(medium, directory, grap
     monkeypatch.setattr(store, "_publish", lose_ack)
     response = tx.ask(medium, "/tutor", text=QUESTION)
     assert model.calls == 1
-    assert len(list(directory.glob("*.md"))) == 1
+    assert len(list((directory / "reader-7").glob("*.md"))) == 1
     assert len(medium.rows(tx.SID)) == (3 if loss == "after" else 2)
     assert rounds.payload(response, "session_error")["status"] == "unconfirmed"
     assert "DO-NOT-SHOW" not in response.text
@@ -181,7 +181,7 @@ def test_model_error_after_publication_is_not_a_safe_retry(medium, directory, gr
     model = graph([[WRITE], ["fail"]])
     response = tx.ask(medium, "/tutor", text=QUESTION)
     assert model.calls == 2
-    assert len(list(directory.glob("*.md"))) == 1
+    assert len(list((directory / "reader-7").glob("*.md"))) == 1
     msg = rounds.history(medium)[-1]
     assert "先查看笔记" in msg["content"]
     assert "重试" not in response.text + msg["content"]

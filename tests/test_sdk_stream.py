@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from openai import APIConnectionError, APIError, OpenAI
 from openai.types.chat import ChatCompletionChunk
@@ -109,10 +109,14 @@ def sdk(monkeypatch):
         yield state
 
 
+def signed_in(request: Request):
+    request.state.user = {"id": 7, "username": "reader"}
+
+
 def ask_web():
     app = FastAPI()
     app.include_router(chat.router)
-    app.dependency_overrides[security.require_user] = lambda: None
+    app.dependency_overrides[security.require_user] = signed_in
     with TestClient(app) as client:
         response = client.get("/ask", params={"problem": QUESTION, "session_id": "synthetic"})
     assert response.status_code == 200

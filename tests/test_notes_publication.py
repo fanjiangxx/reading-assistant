@@ -32,9 +32,11 @@ def directory(tmp_path, monkeypatch):
 
 @pytest.fixture
 def client(monkeypatch):
+    monkeypatch.setattr(store, "personal_site", lambda: True)
+
     def identity(request):
         name = request.headers.get("x-test-reader")
-        return {"id": name, "username": name} if name else None
+        return {"id": 1 if name == "alpha" else 2, "username": name} if name else None
 
     monkeypatch.setattr(main.auth, "user_from_request", identity)
     return TestClient(main.app, headers={"x-test-reader": "alpha", "X-FinRAG-Account": "alpha"})
@@ -51,7 +53,8 @@ def save(client, source, title, body, book):
 
     assert tutor_agent.persist_note is store.save_note
     saved = []
-    tools = tutor_agent._make_tools(book, [], saved)
+    owner_id = 2 if client.headers["x-test-reader"] == "beta" else 1
+    tools = tutor_agent._make_tools(book, [], saved, owner_id=owner_id)
     write = next(t for t in tools if t.name == "save_note")
     message = write.invoke({"title": title, "body": body})
     note, = saved
@@ -59,19 +62,19 @@ def save(client, source, title, body, book):
     return note
 
 
-def assert_stored(directory, records):
-    listing = store.list_notes(limit=200)
+def assert_stored(directory, records, owner_id=None):
+    listing = store.list_notes(limit=200, owner_id=owner_id)
     assert len(listing) == len(records), f"accepted={len(records)} visible={len(listing)}"
     assert len({n["id"] for n, _ in records}) == len(records)
     assert {p.stem for p in directory.glob("*.md")} == {n["id"] for n, _ in records}
     for receipt, body in records:
         listed = next(row for row in listing if row["id"] == receipt["id"])
-        detail = store.get_note(receipt["id"])
+        detail = store.get_note(receipt["id"], owner_id=owner_id)
         for key in ("id", "path", "title", "doc_id", "created", "source"):
             assert receipt[key] == listed[key] == detail[key]
         assert detail["body"] == body
         assert listed["preview"].startswith(body.replace("\n", " ")[:160])
-        path = directory.parent / receipt["path"]
+        path = store._ROOT / receipt["path"]
         assert path.parent == directory
         assert path.read_text(encoding="utf-8").endswith("\n\n" + body + "\n")
 
@@ -115,7 +118,10 @@ def test_two_readers_keep_account_checks_and_book_labels(client, directory):
     b = save(client, "user", "随书摘记", "摘录二", "二卷")
     c = save(client, "tutor", "随书摘记", "摘录三", "二卷")
     assert [n["doc_id"] for n in (a, b, c)] == ["一卷", "二卷", "二卷"]
-    assert_stored(directory, [(a, "摘录一"), (b, "摘录二"), (c, "摘录三")])
+    assert_stored(directory, [(a, "摘录一")], owner_id=1)
+    assert_stored(directory / "reader-2", [(b, "摘录二"), (c, "摘录三")], owner_id=2)
+    assert client.get("/notes/" + a["id"]).status_code == 404
+    assert {n["id"] for n in client.get("/notes").json()["notes"]} == {b["id"], c["id"]}
 
 
 def test_legacy_ids_remain_exact(directory):

@@ -17,6 +17,8 @@ from tempfile import NamedTemporaryFile
 from typing import TextIO, TypedDict
 from uuid import uuid4
 
+from db import personal_site
+
 _ROOT = Path(__file__).resolve().parent
 _NOTES_DIR = _ROOT / "data" / "notes"
 _SAFE = re.compile(r"[^\w.\u4e00-\u9fff\-]+", re.UNICODE)
@@ -31,6 +33,25 @@ def notes_dir() -> Path:
 _publish = os.rename if os.name == "nt" else os.link
 
 
+def web_note_owner(user_id: int) -> int:
+    """Only the authenticated account can choose a shelf. None is reserved for local scripts."""
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("缺少有效的读者编号。")
+    return user_id
+
+
+def _directory(owner_id: int | None) -> Path:
+    root = notes_dir()
+    if owner_id is None or (web_note_owner(owner_id) == 1 and personal_site()):
+        return root
+    # Unattributed Markdown remains private to the original personal site.
+    directory = root / f"reader-{owner_id}"
+    directory.mkdir(exist_ok=True)
+    if directory.resolve(strict=True) != root.resolve() / directory.name or directory.is_symlink():
+        raise OSError("Invalid note directory.")
+    return directory
+
+
 def _write_pending(stream: TextIO, content: str) -> None:
     if stream.write(content) != len(content):
         raise OSError("笔记未写完整。")
@@ -38,8 +59,8 @@ def _write_pending(stream: TextIO, content: str) -> None:
     fsync(stream.fileno())
 
 
-def _store_markdown(content: str) -> Path:
-    directory = notes_dir()
+def _store_markdown(content: str, owner_id: int | None) -> Path:
+    directory = _directory(owner_id)
     windows = os.name == "nt"
     with NamedTemporaryFile(
         mode="w", encoding="utf-8", newline="", dir=directory, prefix=".note-", suffix=".part", delete=not windows,
@@ -247,6 +268,7 @@ def save_note(
     *,
     doc_id: str | None = None,
     source: str = "user",
+    owner_id: int | None = None,
 ) -> dict:
     """写入一条 Markdown 笔记；返回元数据。"""
     title_clean = (title or "").strip() or "未命名笔记"
@@ -258,7 +280,7 @@ def save_note(
     metadata = {"title": title_clean, "created": created, "source": source}
     if doc:
         metadata["doc_id"] = doc
-    path = _store_markdown(_markdown(metadata, body_clean))
+    path = _store_markdown(_markdown(metadata, body_clean), owner_id)
     return {
         "id": path.stem,
         "title": title_clean,
@@ -276,9 +298,9 @@ class NoteScan(TypedDict):
     complete: bool
 
 
-def _scan_files(limit: int) -> NoteScan:
+def _scan_files(limit: int, owner_id: int | None) -> NoteScan:
     files = []
-    for path in notes_dir().iterdir():
+    for path in _directory(owner_id).iterdir():
         if path.match("*.md"):
             info = path.stat(follow_symlinks=False)
             if S_ISREG(info.st_mode):
@@ -300,27 +322,27 @@ def _scan_files(limit: int) -> NoteScan:
     return {"notes": out, "skipped": skipped, "complete": len(out) + skipped == len(files)}
 
 
-def scan_notes(limit: int = 50) -> NoteScan:
+def scan_notes(limit: int = 50, *, owner_id: int | None = None) -> NoteScan:
     """按新到旧扫描。未扫尽时，skipped 只计已读范围；I/O 失败不返回部分结果。"""
     count = max(1, min(int(limit), 200))
     try:
-        return _scan_files(count)
+        return _scan_files(count, owner_id)
     except OSError as exc:
         error = PermissionError if isinstance(exc, PermissionError) else OSError
     raise error("Note storage is not readable.")
 
 
-def list_notes(limit: int = 50) -> list[dict]:
-    return scan_notes(limit)["notes"]
+def list_notes(limit: int = 50, *, owner_id: int | None = None) -> list[dict]:
+    return scan_notes(limit, owner_id=owner_id)["notes"]
 
 
-def get_note(note_id: str) -> dict:
+def get_note(note_id: str, *, owner_id: int | None = None) -> dict:
     nid = _SAFE.sub("_", (note_id or "").strip()).lstrip("._")
     if not nid:
         raise KeyError("缺少 note id")
-    path = notes_dir() / f"{nid}.md"
+    path = _directory(owner_id) / f"{nid}.md"
     try:
-        record = _read_note(path) if S_ISREG(path.stat().st_mode) else None
+        record = _read_note(path) if S_ISREG(path.stat(follow_symlinks=False).st_mode) else None
     except FileNotFoundError:
         record = None
     if record is None:

@@ -21,9 +21,11 @@ def directory(tmp_path, monkeypatch):
 
 @pytest.fixture
 def api(directory, monkeypatch):
+    monkeypatch.setattr(store, "personal_site", lambda: True)
+
     def identity(request):
         who = request.headers.get("reader")
-        return {"username": who, "id": who} if who else None
+        return {"username": who, "id": 1 if who == "one" else 2} if who else None
 
     monkeypatch.setattr(main.auth, "user_from_request", identity)
     with TestClient(main.app, headers={"reader": "one", "X-FinRAG-Account": "one"}) as client:
@@ -193,7 +195,7 @@ def test_graph(directory, monkeypatch, fault):
     assert model.requests == [action]
     assert model.calls == (2 if fault == "ok" else 1)
     assert len(calls) == {"before": 1, "after": 1, "collision": 8}.get(fault, 0)
-    assert len(list(directory.glob("*.md"))) == int(fault in {"ok", "after"})
+    assert len(list((directory / "reader-1").glob("*.md"))) == int(fault in {"ok", "after"})
     assert "DO-NOT-SHOW" not in answer[1] + result.text
     if fault == "ok":
         assert outcomes == ["ok"]
@@ -215,7 +217,9 @@ def test_identity_and_source(api, directory):
     row = api.post("/notes", json=note).json()["note"]
     assert row["source"] == "tutor"
     other = {"reader": "two", "X-FinRAG-Account": "two"}
-    assert api.get("/notes/" + row["id"], headers=other).json()["note"]["body"] == "正文"
+    assert api.get("/notes/" + row["id"]).json()["note"]["body"] == "正文"
+    assert api.get("/notes/" + row["id"], headers=other).status_code == 404
+    assert api.get("/notes", headers=other).json()["notes"] == []
 
 @pytest.mark.parametrize("fault", ["invalid", "before", "after", "collision"])
 def test_unacknowledged_tool(directory, monkeypatch, fault):

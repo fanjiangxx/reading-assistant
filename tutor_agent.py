@@ -13,6 +13,7 @@ import re
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Literal
 
 from langchain.agents import create_agent
@@ -163,6 +164,7 @@ def _make_tools(
     doc_ids: list[str] | None = None,
     evidence: TutorEvidence | None = None,
     feedback: list[NoteFeedback] | None = None,
+    owner_id: int | None = None,
 ):
     def attempt():
         record = NoteFeedback()
@@ -231,14 +233,14 @@ def _make_tools(
     @tool(response_format="content_and_artifact")
     def save_note(title: str, body: str) -> tuple[str, dict]:
         """把学习要点存成 Markdown 笔记（长期沉淀）。用户要求记下来时调用。"""
-        note = attempt().save(persist_note, title, body, doc_id=scope, source="tutor")
+        note = attempt().save(persist_note, title, body, doc_id=scope, source="tutor", owner_id=owner_id)
         saved.append(note)
         return f"已保存笔记 id={note['id']} title={note['title']}", note
 
     @tool
     def list_notes() -> str:
         """列出最近保存的学习笔记。"""
-        return attempt().list_titles(list_saved_notes)
+        return attempt().list_titles(partial(list_saved_notes, owner_id=owner_id))
 
     @tool
     def quiz_or_feynman(topic: str, mode: str = "feynman") -> str:
@@ -360,6 +362,7 @@ def stream_tutor(
     doc_ids: list[str] | None = None,
     connection: RequestModel | None = None,
     candidate_hits: list[dict] | None = None,
+    owner_id: int | None = None,
 ) -> Iterator[dict]:
     """流式跑一轮 Tutor：工具步骤、来源、答案 token 边跑边出。
 
@@ -385,7 +388,8 @@ def stream_tutor(
     budget = TutorBudget(text, *_step_limits())
     evidence = TutorEvidence(candidate_hits)
     feedback = []
-    tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids, evidence=evidence, feedback=feedback)
+    tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids, evidence=evidence, feedback=feedback,
+                        owner_id=owner_id)
     # 主线程先把索引暖起来，避免首个 tool 在线程池里撞 Chroma 初始化。
     chunks = load_chunks()
     ensure_indexed(chunks)

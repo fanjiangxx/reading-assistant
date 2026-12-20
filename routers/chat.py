@@ -11,6 +11,7 @@ from langsmith import trace as ls_trace
 import metrics
 from answer_contract import REFUSAL_SENTENCE
 from answer_evidence import ask_windows, build_evidence
+from notes_store import web_note_owner
 from observability import langsmith_tracing_on
 from pipeline import begin_ask
 from round_receipt import start_turn
@@ -220,7 +221,7 @@ def _tutor_stream(lease, text, mode, model):
     answer_started = False
     for ev in stream_tutor(
         text, doc_id=lease.scope, history=history, mode=(mode or "").strip() or None,
-        doc_ids=lease.scopes, connection=model,
+        doc_ids=lease.scopes, connection=model, owner_id=web_note_owner(lease.owner_id),
     ):
         if lease.disconnected or lease.stopped():
             return

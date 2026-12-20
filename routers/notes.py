@@ -1,7 +1,7 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from notes_store import get_note, save_note, scan_notes
+from notes_store import get_note, save_note, scan_notes, web_note_owner
 from routers.security import AUTHENTICATED
 
 router = APIRouter(dependencies=AUTHENTICATED)
@@ -54,17 +54,17 @@ class NoteFeedback:
 
 
 @router.get("/notes")
-def notes_list_api(limit: int = 50):
+def notes_list_api(request: Request, limit: int = 50):
     """P4：列出 data/notes 下的 Markdown 笔记。"""
     try:
-        page = scan_notes(limit=limit)
+        page = scan_notes(limit=limit, owner_id=web_note_owner(request.state.user["id"]))
     except OSError:
         return _failure("unavailable", "笔记列表读取失败，请稍后重试。", 503)
     return JSONResponse({"ok": True, **page})
 
 
 @router.post("/notes")
-async def notes_create_api(payload: dict):
+async def notes_create_api(request: Request, payload: dict):
     """P4：主动保存一条 Markdown 笔记（Obsidian 可开）。"""
     if not isinstance(payload, dict):
         return _failure("invalid", "需要 JSON 对象。", 400)
@@ -72,19 +72,20 @@ async def notes_create_api(payload: dict):
     body = str(payload.get("body") or "").strip()
     doc_id = str(payload.get("doc_id") or "").strip() or None
     source = str(payload.get("source") or "user").strip() or "user"
+    owner = web_note_owner(request.state.user["id"])
     feedback = NoteFeedback()
     try:
-        note = feedback.save(save_note, title, body, doc_id=doc_id, source=source)
+        note = feedback.save(save_note, title, body, doc_id=doc_id, source=source, owner_id=owner)
     except (ValueError, OSError):
         return _failure(feedback.status, feedback.notice, 400 if feedback.status == "invalid" else 500)
     return JSONResponse({"ok": True, "note": note})
 
 
 @router.get("/notes/{note_id}")
-def notes_get_api(note_id: str):
+def notes_get_api(request: Request, note_id: str):
     """P4：读取单条笔记全文。"""
     try:
-        return JSONResponse({"ok": True, "note": get_note(note_id)})
+        return JSONResponse({"ok": True, "note": get_note(note_id, owner_id=web_note_owner(request.state.user["id"]))})
     except KeyError:
         return _failure("missing", "这份笔记不存在或无法读取。", 404)
     except OSError:
