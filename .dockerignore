@@ -71,6 +71,7 @@
 !round_actions.py
 !round_receipt.py
 !routers/__init__.py
+!routers/credentials.py
 !routers/chat.py
 !routers/evidence.py
 !routers/library.py
@@ -110,6 +111,7 @@
 !static/js/chat-stream.js
 !static/js/chat.js
 !static/js/desk.js
+!static/js/credentials.js
 !static/js/docking.js
 !static/js/evidence-model.js
 !static/js/evidence.js

@@ -19,6 +19,7 @@ PROTECTED = {
         "/practice", "/practice/{pid}",
     ),
     "DELETE": ("/library",),
+    "PUT": ("/auth/credentials",),
 }
 PUBLIC = {
     "GET": ("/", "/health", "/version", "/auth/me"),

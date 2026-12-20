@@ -344,6 +344,17 @@ dialog#reading-panel {
 #account-panel p {font-size:13px;color:var(--muted)}
 #settings-account {overflow-wrap:anywhere;font-size:17px}
 #settings-logout {grid-area:1/2/3;padding:8px 12px;font-size:13px}
+#credentials {grid-column:1/-1;min-width:0;border-top:1px solid var(--line);margin-top:12px;padding-top:16px}
+#credentials p {line-height:1.65}
+#edit-owner {margin-top:12px}
+#credentials .btn {padding:9px 14px;font-size:14px}
+#owner-form {display:grid;gap:12px;margin-top:16px}
+#owner-form label {font-size:13px;font-weight:600;display:grid;gap:5px;min-width:0}
+#owner-form input {padding:10px 12px;width:100%;min-width:0;font-weight:400}
+#owner-form div {display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+#owner-form #owner-status {color:var(--err)}
+#owner-status:empty {display:none}
+#owner-help {margin-top:-8px}
 #reading-panel .pref-body label {cursor:pointer}
 @media(max-width:360px) {
   #reading-panel .sample {padding-inline:9px}

@@ -46,6 +46,7 @@ def provision():
 
 
 def configure(role):
+    os.environ["FINRAG_PERSONAL_SITE"] = "1"
     peer = KEYS / "peer.crt"
     settings = dict(ROLE=role, TRANSPORT="unix", SOCKET=str(SOCKET), CA=str(peer),
                     CERT=str(KEYS / "site.crt"), KEY=str(KEYS / "site.key"))
@@ -78,6 +79,11 @@ def eligible(uid, action):
     with db.cursor() as cur:
         if cur is None:
             raise db.TransactionUnavailable
+        if db.personal_site():
+            if uid != 1:
+                return False
+            cur.execute("SELECT id FROM users WHERE id=1 AND password_hash IS NOT NULL")
+            return cur.fetchone() == (uid,)
         cur.execute("SELECT username FROM users WHERE id=%s", (uid,))
         return cur.fetchone() == (os.environ["FINRAG_DEMO_USER"],)
 
@@ -131,6 +137,44 @@ def publish():
         worker.main(resources=prepare_media(), eligible=eligible)
 
 
+def setup_owner():
+    """Only for a brand new library. Existing accounts use authenticated settings."""
+    from getpass import getpass
+
+    from fastapi import HTTPException
+
+    import auth
+    import db
+    from routers.credentials import validate
+
+    if not sys.stdin.isatty() or os.getenv("DB_NAME") != "zhiye_local" or os.getenv("DB_HOST") != "mysql":
+        raise SystemExit("请在个人书库的 API 容器内交互初始化。")
+    with db.cursor() as cur:
+        if cur is None:
+            raise SystemExit("数据库未就绪。")
+        cur.execute("SELECT password_hash FROM users WHERE id=1")
+        if cur.fetchone() != (None,):
+            raise SystemExit("已有登录信息，请在网页设置中修改。")
+    name = input("设置登录名：").strip()
+    password = getpass("设置密码（15 至 128 个字符）：")
+    try:
+        validate(name, password)
+    except HTTPException as exc:
+        raise SystemExit(exc.detail) from None
+    if password != getpass("再次输入密码："):
+        raise SystemExit("两次输入不一致，未保存。")
+    encoded = auth._password_hash.hash(password)
+    with db.transaction() as cur:
+        cur.execute(
+            "UPDATE users SET username=%s, password_hash=%s, credential_version=1 "
+            "WHERE id=1 AND password_hash IS NULL AND credential_version=0",
+            (name, encoded),
+        )
+        if cur.rowcount != 1:
+            raise SystemExit("登录信息已变化，请重新登录。")
+    print("设置完成，请返回网页登录。")
+
+
 if __name__ == "__main__":
     match sys.argv[1:]:
         case ["init"]:
@@ -141,5 +185,8 @@ if __name__ == "__main__":
         case ["api"]:
             configure("api")
             os.execv(sys.executable, [sys.executable, "main.py"])
+        case ["setup"]:
+            configure("api")
+            setup_owner()
         case _:
-            raise SystemExit("Expected init, publisher or api")
+            raise SystemExit("Expected init, publisher, api or setup")

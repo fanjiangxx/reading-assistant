@@ -6,7 +6,7 @@
 - 浏览器用 HttpOnly Cookie 带 token，EventSource 同源自动带上；
   API 客户端也可以走 `Authorization: Bearer`。
 
-边界：只有 demo 单用户；不做注册/找回密码/OAuth2；生产必须换 FINRAG_JWT_SECRET。
+专用站点固定原读者编号，登录名和密码可更新。通用开发环境保留原登录方式。
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pwdlib import PasswordHash
 
-from db import cursor
+from db import cursor, personal_site
 
 logger = logging.getLogger(__name__)
 
@@ -86,8 +86,7 @@ def log_status() -> None:
             "FINRAG_JWT_SECRET 未设置，使用默认开发密钥；生产必须换成随机值"
         )
     logger.info(
-        "JWT 登录已启用：demo_user=%s token=%ss cookie_secure=%s",
-        _demo_user(),
+        "JWT 登录已启用：token=%ss cookie_secure=%s",
         _token_minutes() * 60,
         _cookie_secure(),
     )
@@ -106,8 +105,9 @@ def _fetch_user(where: str, value) -> dict | None:
         if cur is None:
             return None
         try:
+            version = ", credential_version" if personal_site() else ""
             cur.execute(
-                f"SELECT id, username, password_hash FROM users WHERE {where}=%s LIMIT 1",
+                f"SELECT id, username, password_hash{version} FROM users WHERE {where}=%s LIMIT 1",
                 (value,),
             )
             row = cur.fetchone()
@@ -119,11 +119,30 @@ def _fetch_user(where: str, value) -> dict | None:
     user = _row_user(row)
     if user is not None:
         user["password_hash"] = row[2] or ""
+        if personal_site():
+            if user["id"] != 1:
+                return None
+            user["credential_version"] = int(row[3])
     return user
 
 
 def ensure_demo_user() -> None:
     """启动时保证 demo 用户存在且有 Argon2 哈希；只补空哈希，不覆盖已有密码。"""
+    if personal_site():
+        initial = os.getenv("FINRAG_DEMO_PASSWORD", "")
+        with cursor() as cur:
+            if cur is None:
+                raise RuntimeError("个人书库数据库不可用")
+            cur.execute("SELECT password_hash FROM users WHERE id=1")
+            row = cur.fetchone()
+            if not row:
+                raise RuntimeError("找不到原书库读者，已停止初始化")
+            if not row[0] and 15 <= len(initial) <= 128 and initial.strip():
+                cur.execute(
+                    "UPDATE users SET password_hash=%s WHERE id=1 AND password_hash IS NULL",
+                    (_password_hash.hash(initial),),
+                )
+        return
     username = _demo_user()
     password = _demo_password()
     with cursor() as cur:
@@ -176,7 +195,18 @@ def create_access_token(user: dict) -> str:
         "iat": now,
         "exp": now + timedelta(minutes=_token_minutes()),
     }
+    if personal_site():
+        payload["cv"] = user["credential_version"]
     return jwt.encode(payload, _secret(), algorithm=ALGORITHM)
+
+
+def _public_user(user: dict) -> dict:
+    if not personal_site():
+        return user
+    return {
+        "id": user["id"], "username": user["username"], "local_owner": True,
+        "personalized": user["credential_version"] > 0,
+    }
 
 
 def user_from_request(request: Request) -> dict | None:
@@ -198,8 +228,15 @@ def user_from_request(request: Request) -> dict | None:
         return None
     user = _fetch_user("id", uid)
     if user is not None:
+        if personal_site() and (
+            uid != 1 or payload.get("cv", 0) != user["credential_version"]
+            or payload.get("username") != user["username"]
+        ):
+            return None
         user.pop("password_hash", None)
         request.state.publication_identity = (uid, payload.get("exp"))
+        request.state.credential_version = user.get("credential_version")
+        return _public_user(user)
     return user
 
 
@@ -242,6 +279,7 @@ def login(payload: dict, response: Response):
             headers={"WWW-Authenticate": "Bearer"},
         )
     token = create_access_token(user)
+    response.headers["Cache-Control"] = "no-store"
     max_age = _token_minutes() * 60
     response.set_cookie(
         key=COOKIE_NAME,
@@ -254,7 +292,7 @@ def login(payload: dict, response: Response):
     )
     return {
         "ok": True,
-        "user": user,
+        "user": _public_user(user),
         "expires_in": max_age,
     }
 
@@ -268,5 +306,6 @@ def logout(request: Request, response: Response):
 
 
 @router.get("/me")
-def me(user: Annotated[dict, Depends(get_current_user)]):
+def me(response: Response, user: Annotated[dict, Depends(get_current_user)]):
+    response.headers["Cache-Control"] = "no-store"
     return {"ok": True, "user": user}

@@ -9,6 +9,7 @@
 
 | 日期 | 纠结什么 | 采用了 | 行业来源 | 为什么不选别的 |
 |---|---|---|---|---|
+| 2026-12-20 | 个人书库如何修改登录信息 | 固定读者编号，复核当前密码，沿用 Argon2，原子更新登录信息和版本，后续请求复核版本 | [OWASP 认证指南](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#change-password-feature) · [FastAPI 密码存储](https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/) | 依赖可变登录名会让原书失去访问权限。仅删除本机 Cookie 无法撤销其他设备的旧登录。共享目录尚未支持多读者，限定单人使用 |
 | 2026-12-20 | 模型连接失败怎样提示 | 按传输异常和 HTTP 状态分类，响应只返回固定提示，记录分类，不透传供应商原文 | [OpenAI Python 异常与重试](https://github.com/openai/openai-python#handling-errors) · [HTTPX 异常](https://www.python-httpx.org/exceptions/) | 把认证失败当断网会重复请求。429 不能单独证明欠费，模型错误和应用登录失效也要分开 |
 | 2026-12-20 | 深入查证与外部工具如何演进 | 复用 create_agent 和已有 MCP 只读工具。出现跨进程续跑需求再试持久化流程 | [Agents](https://docs.langchain.com/oss/python/langchain/agents) · [持久化](https://docs.langchain.com/oss/python/langgraph/durable-execution) · [MCP](https://modelcontextprotocol.io/docs/learn/architecture) | 会话回放和执行恢复的保证不同，先验证中断时写入能否去重 |
 | 2026-12-20 | 是否扩展关系检索与长任务 | 先量化跨段检索缺口和长期任务需求，保留独立对照实验 | [GraphRAG](https://microsoft.github.io/graphrag/index/overview/) · [Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) | 暂无质量收益足以抵消额外索引、调用与维护成本的证据 |

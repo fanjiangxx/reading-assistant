@@ -176,6 +176,10 @@ def _first_connection(cfg):
         raise
 
 
+def personal_site() -> bool:
+    return os.getenv("FINRAG_PERSONAL_SITE") == "1"
+
+
 def _bootstrap() -> bool:
     global _cached, _reason, _retry_at
     cfg = _cfg()
@@ -213,6 +217,10 @@ def _bootstrap() -> bool:
                     "ALTER TABLE sessions ADD COLUMN hits JSON NULL",
                     "ALTER TABLE sessions ADD COLUMN meta JSON NULL",
                     "ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) NULL",
+                    *(
+                        ["ALTER TABLE users ADD COLUMN credential_version BIGINT UNSIGNED NOT NULL DEFAULT 0"]
+                        if personal_site() else []
+                    ),
                 ):
                     try:
                         cur.execute(alter)
@@ -230,9 +238,13 @@ def _bootstrap() -> bool:
                     except Exception as exc:  # noqa: BLE001
                         if "check that column/key exists" not in str(exc):
                             raise
-                cur.execute(
-                    "INSERT IGNORE INTO users(id, username) VALUES (1, 'demo')"
-                )
+                if personal_site():
+                    # Preserve the original local owner through username changes.
+                    cur.execute("SELECT id FROM users LIMIT 1")
+                    if not cur.fetchone():
+                        cur.execute("INSERT IGNORE INTO users(id, username) VALUES (1, 'demo')")
+                else:
+                    cur.execute("INSERT IGNORE INTO users(id, username) VALUES (1, 'demo')")
         finally:
             conn.close()
     except Exception:

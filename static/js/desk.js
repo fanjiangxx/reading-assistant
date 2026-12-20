@@ -3,6 +3,7 @@ import { icon, landscape, populateIcons } from "./illustrations.js";
 import { bindWorkbench } from "./workbench.js";
 import { bindPosition } from "./position.js";
 import { bindModelSettings } from "./model-settings.js";
+import { bindCredentials } from "./credentials.js";
 import { startNewSession } from "./sessions.js";
 import { renderScopeChips, shortBookName } from "./scope.js";
 import { input, readerBody, state } from "./state.js";
@@ -214,17 +215,24 @@ function bindSettings() {
     <section id="account-panel" aria-labelledby="account-tab">
       <p>当前账号</p><strong id="settings-account"></strong>
       <button id="settings-logout" class="btn secondary">退出登录</button>
+      <div id="credentials" hidden></div>
     </section>
     <section id="model-panel" aria-labelledby="model-tab" hidden></section>`;
   const model = bindModelSettings($("#model-panel"));
+  const credentials = bindCredentials($("#credentials"));
   function switchPanel(showModel) {
     if ($("#account-panel").hidden === showModel) return;
     $("#account-panel").hidden=showModel;
     $("#model-panel").hidden=!showModel;
     $("#account-tab").setAttribute("aria-pressed",String(!showModel));
     $("#model-tab").setAttribute("aria-pressed",String(showModel));
-    if (showModel) model.open();
-    else model.clear();
+    if (showModel) {
+      credentials.clear();
+      model.open();
+    } else {
+      model.clear();
+      credentials.open(state.currentUser);
+    }
   }
   $("#model-tab").onclick=()=>switchPanel(true);
   $("#account-tab").onclick=()=>switchPanel(false);
@@ -235,6 +243,7 @@ function bindSettings() {
   const opener=$("#open-settings");
   opener.onclick=()=>{
     $("#settings-account").textContent=$("#current-user").textContent;
+    credentials.open(state.currentUser);
     box.showModal();
     $("#close-settings").focus();
   };
@@ -242,6 +251,7 @@ function bindSettings() {
   $("#close-settings").onclick = () => box.close();
   box.onclose = () => {
     switchPanel(false);
+    credentials.clear();
     $("#settings-account").textContent="";
     if (!$("#auth-gate").classList.contains("open")) opener.focus();
   };

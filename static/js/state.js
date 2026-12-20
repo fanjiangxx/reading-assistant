@@ -120,7 +120,8 @@ export async function storageDigest(parts) {
 
 export async function prepareStorage(user) {
   if (!user?.username || storageIds.has(user)) return;
-  const id=await storageDigest([user.id ?? null,user.username]);
+  // The dedicated library originally keyed reading positions by its bootstrap name.
+  const id=await storageDigest([user.id ?? null,user.local_owner ? "demo" : user.username]);
   storageIds.set(user,id);
 }
 

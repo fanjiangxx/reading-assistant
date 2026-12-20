@@ -128,7 +128,15 @@ async function checkAuth(initialFetch) {
   } catch (_) {
     state.currentUser = null;
     if (currentUserEl) currentUserEl.textContent = "";
+    let changed=false;
+    try {
+      changed=sessionStorage.getItem("zhiye:relogin")==="1";
+      sessionStorage.removeItem("zhiye:relogin");
+    } catch {}
     showAuthGate();
+    if (changed && authForm) {
+      authForm.querySelector(".auth-sub").textContent="登录信息已更新，请使用新登录名和密码。";
+    }
   }
 }
 

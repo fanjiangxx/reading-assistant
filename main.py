@@ -22,7 +22,16 @@ with startup_environment(__name__, override=True):
     from observability import langsmith_tracing_on, log_langsmith_status
     from publication_port import open_port
     from publication_runtime import configured_endpoint
-    from routers import chat, library, model_settings, notes, practice, reader, sessions
+    from routers import (
+        chat,
+        credentials,
+        library,
+        model_settings,
+        notes,
+        practice,
+        reader,
+        sessions,
+    )
     from routers.security import AuthenticationRequired, unauthenticated_response
 
 _ROOT = Path(__file__).resolve().parent
@@ -54,7 +63,7 @@ app = FastAPI(
 app.add_exception_handler(AuthenticationRequired, unauthenticated_response)
 for router in (
     auth.router, library.router, sessions.router, reader.router, chat.router, notes.router,
-    model_settings.router, practice.router,
+    model_settings.router, practice.router, credentials.router,
 ):
     deps = [Depends(request_corpus, scope="request")] if router in (chat.router, sessions.router) else []
     app.include_router(router, dependencies=deps)

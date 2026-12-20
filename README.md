@@ -6,7 +6,17 @@
 docker compose -f compose.zhiye.yml up -d --build --wait
 ```
 
-首次启动需 Docker Desktop 使用 Linux 容器。将 `ZHIYE_BGE_DIR` 指向本机完整的 BGE-small-zh-v1.5 模型目录（含分词文件和 model.safetensors），本机已有默认挂载可省略。端口可用 `ZHIYE_PORT` 修改。页面登录名为 `demo`，本机演示初始密码为 `demo123`，如需独立密码，在首次初始化数据库前设置 `ZHIYE_READER_PASSWORD`。改变量不会重置已有密码。限本人独享的本机，禁止对外转发端口。
+首次启动需 Docker Desktop 使用 Linux 容器。将 `ZHIYE_BGE_DIR` 指向本机完整的 BGE-small-zh-v1.5 模型目录（含分词文件和 model.safetensors），本机已有默认挂载可省略。端口可用 `ZHIYE_PORT` 修改。限本人独享的本机，禁止对外转发端口。Windows 上可用 `start_zhiye.cmd` 启动，优先读取项目的模型配置。
+
+**已有书库**　沿用原登录信息，进入「设置 → 账号 → 设置个人登录信息」。输入登录名、当前密码和新密码，保存后重新登录。新密码使用 15 至 128 个字符。原书、笔记和历史归属不变。其他设备下次请求需要重新登录，临时自定义模型连接会重置。先保存草稿，再修改。
+
+**全新书库**　首次启动后，在项目目录的交互终端执行以下命令设置个人登录名和密码。密码输入时不显示。此命令只能初始化空账号，不能用来找回或覆盖已有密码。
+
+```powershell
+docker compose -f compose.zhiye.yml exec api python local_site.py setup
+```
+
+如果部署前已设置 15 至 128 个字符的 `ZHIYE_READER_PASSWORD`，初始登录名为 `demo`，使用该密码登录后在设置中更改。修改环境变量不会覆盖已有登录信息。个人书库只支持一位拥有者。
 
 导入与阅读可在本机完成。此配置关闭 PDF 在线配图描述。在线提问会使用配置的模型服务，可能发送问题和相关原文并计费。启动后先验证登录和导入，再点开书核对正文。仅访问健康检查无法确认导入成功。
 
