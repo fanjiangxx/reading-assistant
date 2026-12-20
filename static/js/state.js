@@ -99,16 +99,20 @@ export const MAX_CACHED_RUNS = 20;
 
 export const bookTextCache = new class extends Map {
   tables=new Map();
-  set(doc,text,tables) {
+  versions=new Map();
+  set(doc,text,tables,version) {
+    this.versions.set(doc,version || null);
     if (tables || this.get(doc)!==text) this.tables.set(doc,tables || []);
     return super.set(doc,text);
   }
   delete(doc) {
     this.tables.delete(doc);
+    this.versions.delete(doc);
     return super.delete(doc);
   }
   clear() {
     this.tables.clear();
+    this.versions.clear();
     super.clear();
   }
 }();

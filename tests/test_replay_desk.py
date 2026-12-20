@@ -78,6 +78,9 @@ def test_order_scope_and_fresh_session():
     assert "回答0" in ask(0)
     for scope in ("A", "B,A", "", "A,B,B"):
         assert "回答1" not in ask(1, doc_ids=scope)
+    for changes in ({"problem": "#《A》问题1"}, {"problem": "#《B》问题1", "doc_ids": "A"},
+                    {"problem": "#《B》别的问题"}):
+        assert "回答1" not in ask(1, **changes)
     assert "回答1" not in ask(1, rid="new-0")
     assert "回答1" in ask(1)
     assert "回答2" not in ask(2, doc_ids="A,B")

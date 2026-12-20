@@ -26,10 +26,10 @@ exports.check=async ({size,navigate,until,js,click,press,text})=>{
     await text(turn.question);
     await click("#go");
     const answer=JSON.stringify(turn.assistant_text.split("[")[0]);
-    await until("document.querySelector('.answer')?.textContent.includes("+answer+") && !document.querySelector('#go').disabled");
-    assert.equal(await js("document.querySelectorAll('.answer .cite').length"),turn.citations.length);
+    await until("document.querySelector('.assistant-turn:last-child .answer')?.textContent.includes("+answer+") && !document.querySelector('#go').disabled");
+    assert.equal(await js("document.querySelectorAll('.assistant-turn:last-child .answer .cite').length"),turn.citations.length);
     for(const [j,cite] of turn.citations.entries()) {
-      await click(".answer .cite[data-cite-page='"+cite.page+"']:nth-of-type("+(j+1)+")");
+      await click(".assistant-turn:last-child .answer .cite[data-cite-page='"+cite.page+"']:nth-of-type("+(j+1)+")");
       await until("document.querySelector('#evidence-hit')?.textContent==="+JSON.stringify(cite.quote));
       await click("#assistant [data-go=chat]");
     }

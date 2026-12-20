@@ -67,6 +67,7 @@
         <header class="bar">
           <i data-icon="book"></i><h2 id="current-book-title">正文阅读</h2>
           <button id="view-original" title="查看原件" aria-label="查看原件" hidden><i data-icon="page"></i>原件</button>
+          <button id="reference-original" title="查看原件" aria-label="查看原件" hidden><i data-icon="page"></i>原件</button>
           <button id="type-settings" title="阅读设置">Aa</button>
         </header>
         <article class="book-stream empty" id="reader-body" tabindex="0">正在打开书库…</article>
@@ -185,12 +186,12 @@
     </div>
     <div class="page-sheet-body" id="page-sheet-body">
       <img id="page-sheet-img" alt="原件页" />
-      <div class="page-structure" id="page-structure" hidden></div>
+      <div class="page-structure" id="page-structure" tabindex="0" aria-label="本页结构" hidden></div>
     </div>
     <div class="note-sheet-foot">
-      <button type="button" class="btn secondary" id="page-structure-btn" disabled>结构</button>
+      <button type="button" class="btn secondary" id="page-structure-btn" aria-controls="page-structure" aria-pressed="false" disabled>结构</button>
       <button type="button" class="btn secondary" id="page-prev">上一页</button>
-      <span class="page-pos" id="page-pos">1 / 1</span>
+      <span class="page-pos" id="page-pos" aria-live="polite">1 / 1</span>
       <button type="button" class="btn secondary" id="page-next">下一页</button>
     </div>
   </section>

@@ -185,6 +185,9 @@ class Replay:
         expected, stream, messages = self.rounds[index]
         if session["doc"] != self.primary or params.get("doc_id") != self.primary:
             return error_stream(f"请在书库选择 {self.primary}，再打开问答。")
+        # The inline book mention precedes the question in the current composer.
+        if index == 1 and params.get("problem") == f"#《{self.extra}》" + expected["problem"]:
+            params["problem"] = expected["problem"]
         if params.get("problem") != expected["problem"]:
             return error_stream(f"请按顺序粘贴终端列出的第 {index+1} 问原文。")
         if params != expected:

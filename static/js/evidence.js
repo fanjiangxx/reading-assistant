@@ -75,7 +75,8 @@ async function bookTextFor(doc,active) {
   const data = await res.json();
   if (!active() || user!==state.currentUser || !data?.ok || typeof data.text!=="string" ||
       (data.doc_id!=null && data.doc_id!==doc)) return {};
-  if (data.text) bookTextCache.set(doc,data.text,readingTables(data.text,data.tables));
+  const version=data.doc_id===doc?res.headers?.get?.("X-Document-Version"):null;
+  if (data.text) bookTextCache.set(doc,data.text,readingTables(data.text,data.tables),version);
   return {text:data.text};
 }
 
@@ -204,7 +205,7 @@ async function matchesSpan(entry,data,chunk,pdf) {
   return info.end<=chars.length && chars.slice(info.start,info.end).join("")===info.text;
 }
 
-function jumpEvidenceToLocate(data,entry,link,check,active) {
+function jumpEvidenceToLocate(data,entry,link,check,active,version) {
   const sameBook = state.evidenceDoc === state.selectedBook && state.evidenceText===state.bookFullText;
   state.lastLocate = sameBook ? data : null;
   evidenceMeta.className = "reader-meta";
@@ -258,6 +259,14 @@ function jumpEvidenceToLocate(data,entry,link,check,active) {
     user:state.currentUser,doc:state.selectedBook,load:state.bookLoadToken,text:state.bookFullText,
     check,range:state.lastLocate,active
   };
+  if (!sameBook && mark && entry?.located && !check?.issue && /^[a-f0-9]{64}$/.test(version)) {
+    const other={doc:state.evidenceDoc,version,text:state.evidenceText,page:data.page,
+      range:info.boundary==="page_window" ? data : range,active,check};
+    if (state.canLocateReference?.(other)) {
+      target={other};
+      syncToMidBtn.textContent="在原书中看";
+    }
+  }
   syncToMidBtn.disabled=!target;
   if (entry) document.dispatchEvent(new Event("proof-located"));
   if (mark) document.dispatchEvent(new CustomEvent("evidence-located",{detail:focus}));
@@ -376,6 +385,7 @@ export async function openEvidence(hit,link) {
   if (proof && (!proof.currentTurn() || !entry?.info || (link && !entry.links.includes(link)))) return;
   const check=state.sourceReview(proof,entry);
   target=null;
+  state.clearReferenceMark?.();
   updateReview(check,"checking");
   if (proof) proof.current=null;
   if (entry) {
@@ -417,7 +427,8 @@ export async function openEvidence(hit,link) {
   if (!doc || !hit.id) {
     return failed("书名或位置缺失，无法定位。",null);
   }
-  if (state.evidenceDoc !== doc || !state.evidenceText) {
+  if (state.evidenceDoc !== doc || !state.evidenceText ||
+      bookTextCache.has(doc) && bookTextCache.get(doc)!==state.evidenceText) {
     // 右栏可以脱离中间阅读区：只把右栏切到这本书，中间不动。
     evidenceMeta.className = "reader-meta";
     evidenceMeta.textContent = "正在加载《" + shortBookName(doc) + "》原文…";
@@ -470,7 +481,12 @@ export async function openEvidence(hit,link) {
       return failed("未能核实原文位置或版本。");
     }
     if (!active()) return;
-    jumpEvidenceToLocate(offsets,entry,link,check,active);
+    const revision=res.headers?.get?.("X-Document-Version");
+    const bodyVersion=bookTextCache.versions?.get(doc);
+    if (bodyVersion && revision && revision!==bodyVersion) {
+      return failed("原文版本有变。",entry,"changed");
+    }
+    jumpEvidenceToLocate(offsets,entry,link,check,active,revision);
     if (active() && doc === state.selectedBook) state.bookPageCurrent = Number(data.page) || state.bookPageCurrent;
   } catch {
     failed("原文加载失败，请稍后再试。");
@@ -478,10 +494,13 @@ export async function openEvidence(hit,link) {
 }
 
 function applyLocateToMid() {
-  if (state.evidenceDoc && state.evidenceDoc !== state.selectedBook) {
-    showToast(
-      "这条证据来自《" + shortBookName(state.evidenceDoc) + "》，中间阅读区保持不变"
-    );
+  const other=target?.other;
+  if (other) {
+    if (!other.active() || other.check?.issue || !state.sessionReady) return;
+    if (!state.locateReference?.(other)) {
+      syncToMidBtn.disabled=true;
+      showToast("原书已变化，请重新打开来源。","err");
+    }
     return;
   }
   const owner=target;

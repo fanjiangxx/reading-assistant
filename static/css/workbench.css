@@ -88,8 +88,8 @@
 #reader .bar .tab-group {border-radius:7px}
 #reader .bar .tab-group:has([data-visible]) {background:var(--mark-soft)}
 #reader .bar .tab-group:has([aria-pressed=true]) {box-shadow:inset 0 -2px var(--mark)}
-#reader .bar:has(.view-strip:not([hidden])) #view-original {font-size:0;gap:0;min-width:30px}
-#reader .bar:has(.view-strip:not([hidden])) #view-original .glyph {display:block}
+#reader .bar:has(.view-strip:not([hidden])) :is(#view-original,#reference-original) {font-size:0;gap:0;min-width:30px}
+#reader .bar:has(.view-strip:not([hidden])) :is(#view-original,#reference-original) .glyph {display:block}
 .view-tabs {overflow-x:auto;min-width:0;gap:3px;flex:1;overscroll-behavior:contain}
 .tab-group {flex:none;max-width:min(88%,15em);border-radius:7px 7px 0 0;color:var(--muted)}
 .tab-group:has([data-visible]) {background:var(--paper);color:var(--ink)}

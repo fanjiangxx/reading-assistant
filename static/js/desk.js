@@ -363,8 +363,8 @@ export function bindDesk() {
   populateIcons(document);
   bindShelf();
   bindPosition();
-  bindWorkbench(()=>{
-    if ($("#reader").hidden) navigate("reader");
+  bindWorkbench((followSource=false)=>{
+    if (followSource || $("#reader").hidden) navigate("reader");
     else if (!comparison) tab="reader";
   },()=>{
     const fitted=columns(),desktop=width()>=1024;

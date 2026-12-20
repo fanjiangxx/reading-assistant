@@ -143,7 +143,7 @@ export function paintReadingView(body,model,center,highlight) {
     center: center != null ? center : model.midWindowCenter,
     highlight: highlight || null,
     forceWindow: model.bookIsLarge,
-    markId: "mid-hit",
+    markId: model.readingDoc ? "reference-hit" : "mid-hit",
     doc:model.readingDoc ?? model.selectedBook,
   });
   if (model.bookIsLarge) {
@@ -225,7 +225,7 @@ export async function loadBook(docId) {
     state.bookFullText = data.text || "";
     const version=res.headers?.get("X-Document-Version");
     state.openReading(docId,data.doc_id===docId ? version : null);
-    bookTextCache.set(docId,state.bookFullText,readingTables(state.bookFullText,data.tables));
+    bookTextCache.set(docId,state.bookFullText,readingTables(state.bookFullText,data.tables),state.reading?.version);
     if (!state.evidenceDoc) {
       state.evidenceDoc = docId;
       state.evidenceText = state.bookFullText;

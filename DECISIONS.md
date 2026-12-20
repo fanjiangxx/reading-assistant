@@ -40,3 +40,4 @@
 | 2026-12-20 | 批量整理多个回答 | 在原会话中选择，仅在预览时调整输出顺序，按会话保存草稿 | [上下文操作模式](https://developer.android.com/develop/ui/views/components/menus) | 勾选后移动列表会使用户丢失定位，长对话更难区分同题回答 |
 | 2026-12-20 | 笔记与原文之间的返回路径 | 浏览器记录页面内令牌，原书和用户状态留在内存，返回时核对账号及出处 | [浏览器会话历史](https://developer.mozilla.org/en-US/docs/Web/API/History_API/Working_with_the_History_API) | 直接监听鼠标按键无法覆盖浏览器前进后退和键盘。正文不应写入地址或历史数据 |
 | 2026-12-20 | 书和笔记共用阅读区 | 标签表示已打开的资料，分割树记录方向、比例和资料标识。预览与落点复用同一组尺寸计算，空间不足时保留布局并只显示活动页 | [Obsidian 标签分组](https://help.obsidian.md/tabs) · [WAI 分隔条](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/) | 阅读焦点和问答书独立。合并布局只改变显示，另行指定问答书才能更换默认范围 |
+| 2026-12-20 | 并读时的出处与原件 | 以书籍标识和版本区分页码。先核对引用片段，读者选择跳转后再定位。关闭时中止请求并释放页图，异步返回时复核阅读目标 | [中止请求](https://developer.mozilla.org/en-US/docs/Web/API/AbortController/abort) · [释放对象 URL](https://developer.mozilla.org/en-US/docs/Web/API/URL/revokeObjectURL_static) | 问答范围不随阅读焦点变化。同名书换版时旧页码和旧定位不可复用 |

@@ -5,7 +5,7 @@ import { paintNote } from "./note-links.js";
 import { trackPosition } from "./position.js";
 import { setSelectedBook } from "./library.js";
 
-export function createCompanion(item,initialText) {
+export function createCompanion(item,initialText,initialVersion) {
   const {kind,id,title}=item;
   const book=kind==="book";
   const user=state.currentUser;
@@ -29,7 +29,20 @@ export function createCompanion(item,initialText) {
   const output=el.querySelector("output");
   slider.setAttribute("aria-label",title+" 阅读进度");
   const model={readingDoc:id,bookFullText:"",bookIsLarge:false,midWindowCenter:0};
-  let savedNote;
+  let savedNote,original;
+  function matches(version,text) {
+    return book && !signal.aborted && user===state.currentUser &&
+      original?.version===version && model.bookFullText===text;
+  }
+  function locate(range) {
+    clearTimeout(timer);
+    const mark=paintReadingView(body,model,null,range);
+    if (!mark) return;
+    mark.scrollIntoView({block:"center",behavior:"instant"});
+    body.focus({preventScroll:true});
+    position.measure();
+    return mark;
+  }
   const edit=document.createElement("button");
   const position=trackPosition(body,slider,output,model,center=>{
     if (book) paintReadingView(body,model,center,null);
@@ -64,8 +77,13 @@ export function createCompanion(item,initialText) {
   function render(text,doc,tables) {
     model.bookFullText=text;
     model.bookIsLarge=book && text.length>LARGE_BOOK_CHARS;
-    if (book) bookTextCache.set(id,text,tables);
-    else {
+    if (book) {
+      const version=body.dataset.edition;
+      bookTextCache.set(id,text,tables,version);
+      original={doc:id,version,valid:()=>matches(version,text)};
+      if (el.hasAttribute("data-active"))
+        document.dispatchEvent(new CustomEvent("reading-reference",{detail:original}));
+    } else {
       const source=doc || item.doc;
       edit.disabled=false;
       meta.textContent=source ? source.replace(/\.[^.]+$/,"") : "";
@@ -81,6 +99,7 @@ export function createCompanion(item,initialText) {
     const url=(book?"/book/text?doc_id=":"/notes/")+encodeURIComponent(id);
     try {
       const headers=book?{}:{"X-Note-Reader":String(user.id)};
+      if (book && item.version) headers["X-Document-Version"]=item.version;
       const res=await fetch(url,{signal,headers,cache:"no-store"});
       const data=await res.json();
       if (signal.aborted || user!==state.currentUser) return;
@@ -90,7 +109,11 @@ export function createCompanion(item,initialText) {
       if (!res.ok || !data?.ok || typeof text!=="string" ||
           (identity!=null && String(identity)!==id)) throw new Error();
       if (!book) savedNote=entry;
-      else body.dataset.edition=res.headers.get("X-Document-Version") || "";
+      else {
+        const version=res.headers.get("X-Document-Version") || "";
+        if (item.version && (version!==item.version || identity!==id)) throw Error();
+        body.dataset.edition=identity===id?version:"";
+      }
       render(text,entry.doc_id,book?readingTables(text,entry.tables):undefined);
     } catch {
       if (signal.aborted || user!==state.currentUser) return;
@@ -104,7 +127,7 @@ export function createCompanion(item,initialText) {
     }
   }
   if (book && initialText) {
-    body.dataset.edition=state.editions.get(id)?.version || "";
+    body.dataset.edition=initialVersion || "";
     render(initialText);
   }
   else load();
@@ -112,8 +135,10 @@ export function createCompanion(item,initialText) {
     lifetime.abort();
     clearTimeout(timer);
     position.dispose();
-    if (book && bookTextCache.get(id)===model.bookFullText) bookTextCache.delete(id);
+    // The proof pane can still own this version after its reading tab closes.
+    if (book && state.evidenceDoc!==id && bookTextCache.get(id)===model.bookFullText)
+      bookTextCache.delete(id);
     el.remove();
   }
-  return {el,body,dispose,checkpoint:position.checkpoint};
+  return {el,body,dispose,matches,locate,get original(){return original;},checkpoint:position.checkpoint};
 }

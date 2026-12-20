@@ -89,6 +89,7 @@ export function bindWorkbench(reveal,available,readingChanged) {
   }
   function reset() {
     ready=false;
+    state.clearReferenceMark();
     splits.finish();
     for (const key of views.keys()) discard(key);
     opened=[];
@@ -176,6 +177,8 @@ export function bindWorkbench(reveal,available,readingChanged) {
       if (!el.hidden) placeRect(el,panes.get(key));
     }
     reader.toggleAttribute("data-reference",active!==owner);
+    const source=active!==owner && views.get(active)?.original || null;
+    document.dispatchEvent(new CustomEvent("reading-reference",{detail:source}));
     const heading=main.hidden?active:owner;
     const name=title(heading) || "正文阅读";
     if (currentBookTitle.textContent!==name) currentBookTitle.textContent=name;
@@ -186,6 +189,10 @@ export function bindWorkbench(reveal,available,readingChanged) {
     }
     for (const btn of $("#notes-list").querySelectorAll("[data-note-id]"))
       btn.setAttribute("aria-current",String(keyOf("note",btn.dataset.noteRef)===active));
+    revealTab();
+  }
+  document.addEventListener("original-closed",revealTab);
+  function revealTab() {
     const selected=buttons.get(active)?.parentElement;
     if (selected && tabs.clientWidth) {
       const rect=selected.getBoundingClientRect(), box=tabs.getBoundingClientRect();
@@ -312,6 +319,35 @@ export function bindWorkbench(reveal,available,readingChanged) {
     choose(title(active),actions);
   };
 
+  let referenceMark;
+  state.clearReferenceMark=()=>{
+    if (referenceMark?.isConnected) referenceMark.replaceWith(document.createTextNode(referenceMark.textContent));
+    referenceMark=null;
+  };
+  state.canLocateReference=({doc,version,text})=>{
+    const key=keyOf("book",doc), item=catalog.get(key);
+    return !!item && key!==owner && (!item.version || item.version===version) &&
+      bookTextCache.versions.get(doc)===version && bookTextCache.get(doc)===text &&
+      (!views.has(key) || views.get(key).matches(version,text));
+  };
+  state.locateReference=source=>{
+    if (!state.canLocateReference(source)) return false;
+    const {doc,version,text,range,page}=source;
+    const key=keyOf("book",doc);
+    if (!views.has(key)) {
+      const view=createCompanion(catalog.get(key),text,version);
+      views.set(key,view);
+      stage.append(view.el);
+    }
+    state.clearReferenceMark();
+    reveal(true);
+    open(key,"tab");
+    referenceMark=views.get(key).locate(range);
+    if (!referenceMark) return false;
+    document.dispatchEvent(new CustomEvent("source-page",{detail:{doc,version,page}}));
+    return true;
+  };
+
   function showCurrent() {
     if (!owner) return;
     if (!opened.includes(owner)) opened.push(owner);
@@ -340,7 +376,9 @@ export function bindWorkbench(reveal,available,readingChanged) {
     if (opened.includes(old)) {
       if (opened.length>1 && catalog.has(old)) {
         document.dispatchEvent(new Event("reader-loading"));
-        const previous=createCompanion(catalog.get(old),state.bookFullText);
+        const oldBook=catalog.get(old),reading=state.reading;
+        const version=reading?.doc===oldBook.id?reading.version:null;
+        const previous=createCompanion(oldBook,state.bookFullText,version);
         views.set(old,previous);
         stage.append(previous.el);
       } else remove(old);
@@ -379,7 +417,7 @@ export function bindWorkbench(reveal,available,readingChanged) {
       const id=kind==="book"?item.name:item.id;
       if (!id || typeof id!=="string") continue;
       const key=keyOf(kind,kind==="note"?item.ref:id);
-      const revision=JSON.stringify([item.size,item.mtime,item.created,item.updated_at,item.updated,item.op_id,item.doc_id]);
+      const revision=JSON.stringify([item.size,item.mtime,item.created,item.updated_at,item.updated,item.op_id,item.doc_id,item.version]);
       let previous;
       if (catalog.get(key)?.unverified || catalog.get(key)?.revision!==revision) {
         if (kind==="note") previous=views.get(key)?.checkpoint?.();
@@ -387,7 +425,8 @@ export function bindWorkbench(reveal,available,readingChanged) {
         if (kind==="book") bookTextCache.delete(id);
       }
       const name=kind==="book"?id.replace(/\.[^.]+$/,""):item.title;
-      catalog.set(key,{kind,id,ref:item.ref,revision,previous,title:name || id,doc:item.doc_id});
+      const version=kind==="book" && /^[a-f0-9]{64}$/.test(item.version)?item.version:null;
+      catalog.set(key,{kind,id,ref:item.ref,revision,previous,version,title:name || id,doc:item.doc_id});
       live.add(key);
     }
     for (const [key,item] of catalog) {
