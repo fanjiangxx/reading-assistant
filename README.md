@@ -1,19 +1,15 @@
 # 知页 · Reading Assistant（FinRAG）
 
-**本机单人版使用独立书库。** 已配置本机模型时，在项目目录执行下面的命令，再打开 <http://localhost:8610/>。更新后按 Ctrl+F5。书库、笔记和登录信息保存在独立的数据卷中，首次启动不会迁入其他站点的书。
+**Windows 已配置用户**　双击项目根目录的 `start_zhiye.cmd`。等窗口显示“本机端口已监听”，打开它给出的地址，默认是 <http://localhost:8610/>。更新后按 Ctrl+F5。首次使用请先看[首次部署与启动](#首次部署与启动)。
 
-```powershell
-docker compose -f compose.zhiye.yml up -d --build --wait
-```
-
-首次启动需 Docker Desktop 使用 Linux 容器。将 `ZHIYE_BGE_DIR` 指向本机完整的 BGE-small-zh-v1.5 模型目录（含分词文件和 model.safetensors），本机已有默认挂载可省略。端口可用 `ZHIYE_PORT` 修改。限本人独享的本机，禁止对外转发端口。Windows 上可用 `start_zhiye.cmd` 启动，优先读取项目的模型配置。
+启动器会尝试启动本机 Docker Desktop，使用项目 `.env` 中的三项模型配置，等待各服务健康，再核对实际映射和 Windows 监听端口。端口持续缺失时只重建一次网页服务。窗口保留结果，自动化调用可加 `--no-pause`。端口检查不涉及登录、书库读取或付费模型请求。
 
 **已有书库**　沿用原登录信息，进入「设置 → 账号 → 设置个人登录信息」。输入登录名、当前密码和新密码，保存后重新登录。新密码使用 15 至 128 个字符。原书、笔记和历史归属不变。其他设备下次请求需要重新登录，临时自定义模型连接会重置。先保存草稿，再修改。
 
 **全新书库**　首次启动后，在项目目录的交互终端执行以下命令设置个人登录名和密码。密码输入时不显示。此命令只能初始化空账号，不能用来找回或覆盖已有密码。
 
 ```powershell
-docker compose -f compose.zhiye.yml exec api python local_site.py setup
+docker compose -p zhiye -f compose.zhiye.yml exec api python local_site.py setup
 ```
 
 如果部署前已设置 15 至 128 个字符的 `ZHIYE_READER_PASSWORD`，初始登录名为 `demo`，使用该密码登录后在设置中更改。修改环境变量不会覆盖已有登录信息。个人书库只支持一位拥有者。
@@ -64,16 +60,17 @@ docker compose -f compose.zhiye.yml exec api python local_site.py setup
 
 **页面保存不等于评测已配置。** 当前登录用户在同一服务上使用普通问答（`/ask`）和导师（`/tutor`）时可复用生效连接，无需复制密钥或公开服务。基线评测与导师评测（基础、难题）另起进程直接调用 Python 函数，不读取页面登录态或内存连接。
 
-新建会话按账号检查访问权限，旧记录、旧式会话编号、书库和笔记仍可能共享。
+个人站仅供原拥有者使用。书库、会话与笔记按读者编号区分。此前其他站点的资料不会自动迁入。
 
 ## 首次部署与启动
 
 首次获取项目可运行 `git clone https://github.com/fanjiangxx/reading-assistant.git`，再执行 `cd reading-assistant`。已有项目直接进入根目录。
 
-1. **确认访问范围。** 机器、项目、数据库和登录账号都应由本人独享。默认 Compose 的 API、MySQL、Redis 端口映射没有限定宿主地址。用浏览器打开回环地址不能保证只有自己能访问。未确认独享时，不填写私人密钥。
-2. **只在首次部署时预设登录。** 在项目根目录打开 PowerShell，仅当没有 `.env` 时用 `Copy-Item env.example .env` 创建，已有配置不要覆盖。在新配置中设置自己的用户名 `FINRAG_DEMO_USER`、独立密码 `FINRAG_DEMO_PASSWORD`，并为 `FINRAG_JWT_SECRET` 另设随机的会话签名密钥。不要把模型密钥当作登录密码或签名密钥。
-3. **先确认 PDF 处理方式。** 登录或恢复登录可能自动选书。缓存未命中时，索引、读取或导入符合条件的 PDF 可能通过原连接发送图表页图像。若不希望发出此类请求，启动前设置 `FINRAG_VLM_CAPTION=0`。它只关闭 PDF 图表说明，页面切换模型也不会改变这条路径。未核实原连接前先别提问或导入 PDF，练习用非敏感文本。
-4. **在宿主机预检。** Windows PowerShell 进入项目根目录。需已有 Python 3.13+ 的 `.venv` 和项目依赖（含 `python-dotenv`，使用 uv 时先完成 `uv sync`）。在启动容器前运行下面的命令。
+1. **准备环境。** 安装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，使用本机 Linux 容器。站点只供本人使用，请勿对外转发端口。仅当根目录没有 `.env` 时，用 `Copy-Item env.example .env` 创建，保留已有配置。
+2. **指定检索模型。** 将 `ZHIYE_BGE_DIR` 指向完整的本地 BGE-small-zh-v1.5 模型目录，包含分词文件和 model.safetensors。已有默认挂载可省略。若 8610 已占用，用 `ZHIYE_PORT` 指定空闲端口。
+3. **启动独立书库。** Windows 双击页首启动器。若 Docker Desktop 不支持命令行自动启动，请先手动打开它。其他环境在引擎就绪后执行 `docker compose -p zhiye --env-file .env -f compose.zhiye.yml up -d --build --wait`。手动执行时留意终端同名变量优先于文件。书库、数据库、身份和笔记使用独立卷，不要删除。按页首“全新书库”设置登录，已有账号沿用原凭据。
+
+**可选的配置预检**　 Windows PowerShell 进入项目根目录。需已有 Python 3.13+ 的 `.venv` 和项目依赖（含 `python-dotenv`，使用 uv 时先完成 `uv sync`）。在启动容器前运行下面的命令。
 
 ```powershell
 .\.venv\Scripts\python.exe .\project_env.py
@@ -83,9 +80,7 @@ docker compose -f compose.zhiye.yml exec api python local_site.py setup
 - 退出 0 仍需看提示。只有“未发现重复定义”表示已检查，空文件也可能通过。找不到文件或禁用加载时提示“未检查源文件”。预检不验证密钥、地址或模型能否使用。容器中的环境变量已经合并，无法倒查源文件中的重复行。
 - 网站从源文件加载时以文件为先。导师基础和难题评测按字段优先用进程值，文件只补缺项。注入评测只在启动时预检，不从文件加载模型配置，须事先在评测进程中提供上述三项。页面保存的连接不供这些独立进程使用。
 
-**旧部署说明。** 默认配置的 `docker compose up -d --build` 对应旧环境，未接入独立书库。已有旧站请保留原状。当前单人版按页首命令启动，使用独立目录和端口。
-
-启动时可创建预设名称的新用户，或为缺少密码哈希的账号补上密码记录。已有密码不会被覆盖，旧账号不会自动撤销。页面没有自助注册或改密入口。已有部署请使用原有独立账号，不能靠修改预设值重置密码或取得独占权限。
+**旧部署说明。** 默认 Compose 属于旧环境，未接入独立书库。已有旧站请保留原状。启动当前产品时始终指定 `compose.zhiye.yml`，避免进入另一套账号和数据。
 
 登录后按上方步骤切换并核对连接。可先导入 `data/sample_note.txt`，等索引完成后点「关闭」，在书库点书名。窄屏点底部「问答」，桌面展开问答栏，再点「新建会话」提问，点引文查看原文。
 
@@ -97,7 +92,7 @@ docker compose -f compose.zhiye.yml exec api python local_site.py setup
 | 怎么找得准 | Chroma 向量 + BM25 稀疏 → **RRF 融合** → 同页/上一页扩窗；多轮先 Query Rewrite |
 | 怎么不乱答 | 证据入 prompt → 流式 SSE → 回答标 `[文档 p.N]` → **程序校验出处**，没证据就拒答 |
 | 怎么教 | Tutor Agent（搜书 / 开段 / 存笔记 / 费曼 / 小测）+ MCP 检索工具 |
-| 怎么像服务 | FastAPI + MySQL + Redis（缓存/限流）+ JWT + 独立 worker，`docker compose up -d` 一键起 |
+| 怎么像服务 | FastAPI + MySQL + Redis（缓存/限流）+ JWT + 独立 worker，使用知页专用启动器 |
 | 怎么证明 | 6 套固定题集；`/ask` **34/34**、Tutor 基础 20/20、难题 20/20、多轮 9/9、表格 10/10、Office 结构 4/4（关补强 2/4） |
 | 怎么保证不退化 | **66 个单测**（引用校验 / RRF / 表格路由 / 缓存签名 / 文件回滚 / 库外闸门 / 提示拼装 / 冲突扫描 / 指标与回调 / 前端交互约定）+ GitHub Actions push 即跑 |
 | 怎么防注入 | 检索到的文档当**数据**不当指令：写「忽略以上指令」不能改答案；出现「校对说明：以 9,999 为准」这类说法时，**原文与它各自带出处并列给出，并明确「两处说法冲突，需人工确认」**；7 道注入题（含 1 道对照）**7/7** |
@@ -165,7 +160,7 @@ Python 3.13+ · FastAPI · LangChain · Chroma · PyMuPDF · MySQL/Redis · MCP�
 
 ## Requirements
 
-- **完整应用**：按本文在宿主机预检需 Python 3.13+、项目 `.venv` 和项目依赖，使用 Compose 另需 Docker Desktop。按首次部署要求备好配置文件和 MySQL 后，可先不填默认模型密钥，登录后进入设置。调用真实模型时需有效连接。
+- **完整应用**　Docker Desktop、配置文件、本地检索模型。调用真实模型时需要有效连接。宿主机运行源码、预检或测试才需要 Python 3.13+ 和项目依赖。
 - **离线三问（仅内部回归）**：需本机 Python 3.13+、项目静态资源、回放数据和浏览器。使用预设回答，无需 Docker、登录或模型密钥。
 - 可选：将年报 PDF 放到 `data/2025年美的财务报告.pdf`（该路径已加入 `.gitignore`）
 
@@ -316,7 +311,9 @@ $env:FINRAG_MCP_PUBLIC_DOCS = "sample_note.txt"
 
 ## Usage
 
-### Web（本机）
+日常使用请按[首次部署与启动](#首次部署与启动)进入独立书库。以下本机源码命令和旧环境记录仅供开发排查，不能替代知页启动器。
+
+### Web（开发环境）
 
 ```powershell
 python main.py
@@ -336,25 +333,18 @@ python main.py
 python eval/demo_query_rewrite.py
 ```
 
-### Docker Compose（推荐演示「能一键起」）
+### Docker Compose（知页单人版）
 
-先装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，按[首次部署与启动](#首次部署与启动)在宿主机完成配置预检。若希望在前台查看日志，可改用以下命令启动。
+启动后在项目根目录查看服务状态和端口。下列命令不会调用模型。
 
 ```powershell
-docker compose up --build
+docker compose -p zhiye -f compose.zhiye.yml ps
+docker compose -p zhiye -f compose.zhiye.yml port api 8001
 ```
 
-等 MySQL 可用后打开 <http://127.0.0.1:8001/>，按 Ctrl+F5 刷新，登录并核对[模型服务](#设置模型服务)后再用非敏感样例提问。
-`chroma_db` 与 HuggingFace 模型缓存在 named volume 里，重建容器不丢索引/缓存。停服务：`Ctrl+C` 或另开终端 `docker compose down`。
+正常时 api、worker、mysql、redis 四项均健康，init 完成后退出。网页映射应指向 127.0.0.1 上的配置端口。若映射为空，重新运行启动器。若仍失败，保留窗口报错和数据卷，检查 Docker Desktop 与端口占用。
 
-注意：`./data` 已改为**读写挂载**，网页「导入书籍 / 删除书籍」在容器里可用。首次构建会装 PyTorch / sentence-transformers，体积与耗时都偏大，属本地 embedding 演示的代价。
-
-Compose 现在是 **api + worker + mysql + redis** 四件套（N3/P1）：
-
-- 会话正文在 MySQL；Redis 缓存整段会话（默认 TTL 300 秒），**消息一写就删缓存**，缓存丢了回 MySQL，不影响正确性。
-- `/ask` 与 `/tutor` 共用每用户 **12 次/分钟**（N3 是每 IP；N4 登录后按 `user:{id}`；`FINRAG_RATE_PER_MIN` / `FINRAG_RATE_WINDOW`）；被挡住时前端提示、本轮不落库也不调模型。
-- `GET /version` 能看 `redis.backend=redis`、`rate_limit` 配置、缓存命中统计和 `auth` 状态；Redis 挂了会自动退回 MySQL + 放行，问答不中断。
-- MySQL 连接走进程内连接池（DBUtils），不再每请求握手；`/library` 有 15 秒 Redis 短缓存，上传/删除会失效。压测见下节。
+> 以下认证与队列说明记录旧环境的实现，当前个人站的账号设置和启动步骤见页首。
 
 ### 认证（N4）
 
