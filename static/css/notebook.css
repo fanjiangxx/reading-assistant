@@ -1,0 +1,120 @@
+/* Full-height notebook within the reader's navigation. */
+#note-sheet {display:none;flex:1;min-height:0;grid-template-columns:clamp(285px,26vw,392px) minmax(0,1fr);background:var(--card)}
+#note-sheet.open {display:grid}
+.app:has(#note-sheet.open) :is(.workspace-main,.mobile-tabs,.desk-tools) {display:none}
+.app:has(#note-sheet.open) .masthead {display:flex}
+.app:has(#note-sheet.open) .primary [data-go] {background:none;color:var(--muted);font-weight:400}
+#manage-journal {justify-content:flex-start;padding:12px 18px;color:var(--mark)}
+#manage-journal .glyph:last-child {margin-left:auto}
+#journal-list,#journal-page {display:flex;flex-direction:column;min-height:0;min-width:0}
+#journal-list {background:color-mix(in srgb,var(--card) 48%,var(--paper));border-right:1px solid var(--line);overflow:auto}
+#journal-list header,#journal-list footer,#journal-bar,.collect header,.collect footer,.journal-tools,.collect-options,
+.journal-query,.journal-filters,.journal-properties,.journal-origins,.journal-notice,.journal-pager {display:flex;align-items:center;gap:8px}
+#journal-list header {padding:20px 18px 16px}
+#journal-heading,.collect h2 {font:650 1.32rem/1.5 var(--serif)}
+#journal-count,#collect-count {font-size:.88rem;color:var(--muted)}
+#journal-new,.collect header button,#collect-save,#close-note-sheet {margin-left:auto}
+:is(#note-sheet,.collect,.journal-notice) button {min-height:36px;padding:6px 10px}
+:is(#note-sheet,.collect,.journal-notice) button:hover {background:color-mix(in srgb,var(--mark) 9%,transparent)}
+:is(#note-sheet,.collect) .journal-primary {background:var(--mark);color:var(--card);padding-inline:14px;font-weight:600}
+:is(#note-sheet,.collect) .journal-primary:hover {background:var(--deep);color:var(--card)}
+.journal-query {margin:0 16px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--muted)}
+.journal-query input {flex:1;border:none;padding:8px 0;background:transparent;color:var(--ink);outline:none}
+.journal-query:focus-within {outline:2px solid var(--mark)}
+.journal-filters {padding:8px 14px 12px;gap:2px}
+.journal-filters select {font-size:13px;color:var(--muted);background:transparent;border:0;padding:5px 1px;flex:1;min-height:34px}
+.journal-filters option {background:var(--card)}
+#journal-rows {overflow:auto;flex:1;min-height:90px;padding:0 10px}
+#journal-rows[aria-busy=true] {opacity:.7}
+#note-sheet .journal-row {display:block;border-radius:10px;text-align:left;width:100%;padding:14px 15px;margin-bottom:4px;font:14px/1.55 var(--sans)}
+.journal-row strong {display:flex;gap:5px;align-items:center;font-size:16px;overflow-wrap:anywhere}
+.journal-row .glyph {width:16px;height:16px;color:var(--mark);flex:none}
+.journal-row span {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;margin:5px 0 7px;color:var(--muted)}
+.journal-row small {color:var(--muted);font-size:12px;display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.journal-row[aria-current=true],#journal-bar [aria-pressed=true],#journal-trash[aria-pressed=true] {color:var(--deep);background:var(--mark-soft)}
+.journal-pager {justify-content:center}
+#journal-list footer {margin-top:auto;justify-content:space-between;padding:9px 16px;border-top:1px solid var(--line);color:var(--muted)}
+#journal-draft {margin:0 14px 8px;background:var(--mark-soft);color:var(--deep)}
+#journal-list .journal-empty,#journal-list .problem {padding:18px;text-align:center;color:var(--muted)}
+#journal-bar {min-height:58px;flex:none;border-bottom:1px solid var(--line);padding:7px 20px;color:var(--muted)}
+#journal-show,#journal-exit {display:none}
+.journal-tools {gap:4px;flex-wrap:wrap}
+#journal-scroll {flex:1;overflow:auto;outline-offset:-2px}
+#journal-paper {width:min(100%,800px);margin:auto;padding:clamp(24px,5vw,66px) clamp(20px,4vw,48px);overflow-wrap:anywhere}
+.journal-properties {flex-wrap:wrap;font:13px/1.6 var(--sans);color:var(--muted)}
+.journal-properties span {color:var(--mark)}
+.journal-origins {overflow:auto;max-height:110px;flex-wrap:wrap;gap:3px 12px;margin-top:8px}
+#note-sheet .journal-origins button {color:var(--mark);font:14px/1.4 var(--sans);text-align:left;padding:4px 0;min-height:28px}
+.journal-origins .glyph {width:16px;flex:none}
+#note-sheet-title {margin:18px 0 24px;font:650 clamp(24px,2.8vw,34px)/1.4 var(--reading-font,var(--serif));color:var(--ink)}
+#note-sheet-body {font:17px/1.95 var(--reading-font,var(--serif))}
+#note-sheet-body h2 {margin-block:1.35em .45em;font-size:1.24em}
+#journal-paper.editing {padding-top:25px;display:flex;flex-direction:column;height:100%}
+#journal-paper.editing :is(input,textarea) {width:100%;border:0;background:transparent;padding:4px}
+#journal-paper.editing #note-sheet-body {display:flex;flex-direction:column;min-height:140px;flex:1}
+#journal-paper.editing #note-sheet-title {margin:10px 0 14px}
+#journal-text {min-height:140px;resize:none;line-height:1.9;flex:1}
+#journal-status {text-align:center;color:var(--muted);flex:none;font-size:.88rem}
+#journal-status:not(:empty) {padding:8px 10px;border-top:1px solid var(--line)}
+#journal-status.problem,.collect [role=status] {color:var(--err)}
+.journal-notice {position:fixed;z-index:150;bottom:max(20px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+  max-width:calc(100% - 20px);width:max-content;background:var(--card);border:1px solid var(--line);border-radius:14px;
+  box-shadow:var(--shadow);color:var(--ink);padding:6px 8px 6px 16px}
+.journal-notice button {color:var(--mark);font-weight:600;flex:none}
+.collect {padding:0;width:min(920px,96vw);max-height:94dvh;color:var(--ink);border:1px solid var(--line);border-radius:16px;
+  background:var(--card);box-shadow:var(--shadow)}
+.collect::backdrop {background:var(--veil)}
+.collect header,.collect footer {padding:12px 20px;flex:none}
+.collect header {border-bottom:1px solid var(--line)}
+.collect footer {border-top:1px solid var(--line);flex-wrap:wrap}
+.collect footer span {margin-right:auto;overflow-wrap:anywhere}
+.collect-view {display:grid;grid-template-columns:36% minmax(0,1fr);height:min(58dvh,580px)}
+.collect-list {padding:14px;background:var(--paper);overflow:auto}
+.collect-list>div {display:flex;align-items:center;padding:6px;border-radius:8px;min-height:46px}
+.collect-list>div:has(:checked) {color:var(--deep);background:var(--mark-soft);margin-bottom:5px}
+.collect-list label,.collect-options label {display:flex;align-items:center;cursor:pointer;gap:6px;overflow-wrap:anywhere;flex:1;padding:4px 0}
+.collect-list input,.collect-options input {width:16px;height:16px;flex:none}
+.collect-content {display:flex;flex-direction:column;padding:19px;gap:12px;overflow:auto}
+.collect-options {justify-content:space-between;flex-wrap:wrap}
+.collect-options label {flex:none}
+.collect-preview {overflow:auto;min-height:100px;font:16px/1.8 var(--reading-font,var(--serif));overflow-wrap:anywhere}
+.collect-preview article+article {border-top:1px solid var(--line);margin-top:16px;padding-top:16px}
+#collect-target {display:flex;gap:6px}
+#collect-target>* {flex:1}
+.recover-collection {padding:30px;text-align:center}
+.recover-collection p {font-size:17px;margin-bottom:16px}
+:is(.collect,#note-sheet) :focus-visible {outline-offset:-2px}
+@media(max-width:739px) {
+  #note-sheet.open {grid-template-columns:1fr}
+  #note-sheet.show-page #journal-list,#note-sheet:not(.show-page) #journal-page {display:none}
+  #journal-show,#journal-exit {display:inline-flex}
+  #journal-bar {gap:1px;padding:6px;min-height:49px}
+  #journal-bar button {padding:5px 8px}
+  #journal-bar .glyph {width:17px;height:17px}
+  #journal-bar .journal-tools {gap:1px}
+  #journal-paper {padding:20px 18px}
+  #journal-list {border:0}
+  #journal-search,#journal-tags {font-size:16px}
+  .journal-notice {bottom:76px}
+  .collect-view {grid-template-columns:1fr;grid-template-rows:34% minmax(0,1fr);height:64dvh}
+  .collect-list,.collect-content {padding:9px;gap:7px}
+  .collect header,.collect footer {padding:7px 10px}
+  .collect select,.collect input {padding:6px}
+  .collect-options {gap:3px}
+}
+@media(max-height:480px) {
+  .collect-view {height:61dvh;grid-template-columns:42% minmax(0,1fr);grid-template-rows:100%}
+  .collect header,.collect footer {padding:3px 8px}
+  #journal-bar {min-height:40px;padding-block:2px}
+}
+
+.app:has(#note-sheet.open,#notes-pane:not([hidden])) .journal-notice {
+  position:static;transform:none;z-index:auto;flex:none;justify-content:center;
+  background:var(--mark-soft);border:0;border-radius:0;box-shadow:none;
+  max-width:100%;width:100%;padding:0 10px;color:var(--deep)
+}
+.app:has(#note-sheet.open) .primary [data-go]::after {display:none}
+#journal-actions .glyph {width:19px;height:19px}
+#journal-actions button[aria-label="版本历史"] {padding-inline:8px}
+#journal-bar .journal-tools {overflow-wrap:anywhere}
+#journal-list #journal-rows {scroll-padding-bottom:12px}

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const {start} = require("./desk_chrome");
 const http = require("node:http");
 const assert = require("node:assert/strict");
-const scenario=["clips","notes","thinking","composer","reflow","model","account","replay","stream","cites","explore","position","theme","layout","layout_return","workbench","restore","selection","receipts","answer","packets","windows"].find(name=>process.argv.includes("--"+name));
+const scenario=["notebook","clips","notes","thinking","composer","reflow","model","account","replay","stream","cites","explore","position","theme","layout","layout_return","workbench","restore","selection","receipts","answer","packets","windows"].find(name=>process.argv.includes("--"+name));
 const suite=scenario && require("./desk_"+scenario);
 const books = ["河道与聚落.pdf","月光下的田野笔记.epub","城市街巷形态研究.pdf","北岸建筑图谱与测绘方法第二版.docx","木构与石作.md","风与水的地理学.epub","山川之间.pdf"];
 const title = books.at(-1);
@@ -76,6 +76,7 @@ const server = http.createServer((req,res)=>{
     res.writeHead(200,{"Content-Type":"text/event-stream"});
     return res.end("event: sources\ndata: "+JSON.stringify([source])+"\n\nevent: token\ndata: "+text+"\n\nevent: evidence\ndata: "+JSON.stringify(data)+"\n\nevent: done\ndata: ok\n\n");
   }
+  if(route==="/notebook") return json({ok:true,notes:[],total:0,books:[],tags:[]});
   if(route==="/favicon.ico") return res.writeHead(204).end();
   errors.push(route);
   json({},404);
@@ -355,6 +356,7 @@ async function main(){
 }
 const watchdog=setTimeout(()=>process.exit(2),80000);
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{
+  suite?.dispose?.();
   clearTimeout(watchdog);
   if (server.listening) {server.close();server.closeAllConnections();}
 });

@@ -16,6 +16,7 @@
       <nav class="primary" aria-label="主导航">
         <button data-go="library"><i data-icon="shelf"></i>书库</button>
         <button data-go="reader"><i data-icon="book"></i>研读台</button>
+        <button id="open-journal"><i data-icon="new"></i>笔记</button>
       </nav>
       <div class="tools">
         <div class="desk-tools">
@@ -30,6 +31,17 @@
         </details>
       </div>
     </header>
+    <section id="note-sheet" aria-label="我的笔记" aria-hidden="true">
+      <div id="journal-list"></div>
+      <section id="journal-page">
+        <header id="journal-bar"><button id="close-note-sheet">返回</button></header>
+        <div id="journal-scroll">
+          <article id="journal-paper"><p id="note-sheet-path"></p>
+            <h2 id="note-sheet-title">笔记</h2><div id="note-sheet-body"></div>
+          </article>
+        </div>
+      </section>
+    </section>
     <main class="workspace-main">
       <aside class="sidebar" id="shelf" aria-label="书库">
         <div class="shelf-head">
@@ -45,6 +57,7 @@
           <p id="no-books" class="empty" hidden>没有找到这本书，换个关键词试试。</p>
         </section>
         <section id="notes-pane" hidden>
+          <button id="manage-journal"><i data-icon="new"></i>管理笔记<i data-icon="arrow"></i></button>
           <p class="notes-status" id="notes-status"></p>
           <ul id="notes-list"><li><p class="empty">正在加载笔记…</p></li></ul>
         </section>
@@ -157,22 +170,6 @@
     <button id="add-excerpt" type="button" title="用选文追问"><i data-icon="chat"></i>追问</button>
     <button id="pick-note" type="button" title="选文存为笔记"><i data-icon="save"></i></button>
   </div>
-  <div class="note-sheet-backdrop" id="note-sheet-backdrop" hidden></div>
-  <section class="note-sheet" id="note-sheet" aria-label="笔记阅读" aria-hidden="true">
-    <div class="note-sheet-head">
-      <div>
-        <h2 id="note-sheet-title">笔记</h2>
-        <p class="note-sheet-path" id="note-sheet-path"></p>
-      </div>
-      <button type="button" class="btn ghost" id="close-note-sheet">关闭</button>
-    </div>
-    <div class="note-sheet-body" id="note-sheet-body"></div>
-    <div class="note-sheet-foot">
-      <button type="button" class="btn secondary" id="copy-note-path">复制路径</button>
-      <button type="button" class="btn" id="close-note-sheet-ok">完成</button>
-    </div>
-  </section>
-
   <div class="note-sheet-backdrop" id="page-sheet-backdrop" hidden></div>
   <section class="note-sheet page-sheet" id="page-sheet" aria-label="原件页" aria-hidden="true">
     <div class="note-sheet-head">

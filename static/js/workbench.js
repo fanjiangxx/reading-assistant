@@ -393,7 +393,7 @@ export function bindWorkbench(reveal) {
       const id=kind==="book"?item.name:item.id;
       if (!id || typeof id!=="string") continue;
       const key=keyOf(kind,kind==="note"?item.ref:id);
-      const revision=JSON.stringify([item.size,item.mtime,item.created,item.updated_at,item.doc_id]);
+      const revision=JSON.stringify([item.size,item.mtime,item.created,item.updated_at,item.updated,item.doc_id]);
       if (catalog.get(key)?.unverified || catalog.get(key)?.revision!==revision) {
         discard(key);
         if (kind==="book") bookTextCache.delete(id);

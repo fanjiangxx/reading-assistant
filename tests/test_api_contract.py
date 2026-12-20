@@ -10,12 +10,12 @@ PROTECTED = {
     "GET": (
         "/ask", "/tutor", "/sessions", "/sessions/messages", "/library", "/book",
         "/book/text", "/book/pages", "/book/page", "/book/structure", "/book/locate",
-        "/book/toc", "/book/section", "/book/context", "/notes", "/notes/{note_id}",
+        "/book/toc", "/book/section", "/book/context", "/notebook", "/notes", "/notes/{note_id}",
         "/upload/status", "/stats", "/practice", "/practice/{pid}",
     ),
     "POST": (
         "/ask/evidence", "/session/clear", "/sessions/new", "/sessions/stop", "/sessions/rename",
-        "/sessions/delete", "/library/delete", "/upload", "/notes", "/stop",
+        "/sessions/delete", "/library/delete", "/upload", "/notes", "/notes/{note_id}", "/stop",
         "/practice", "/practice/{pid}",
     ),
     "DELETE": ("/library",),

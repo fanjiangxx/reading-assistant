@@ -30,6 +30,12 @@ function buttonLabel(button, name, selected) {
   button.setAttribute("aria-pressed",String(selected));
 }
 
+function markNavigation() {
+  const notebook=$("#note-sheet").classList.contains("open");
+  $(".primary [data-go=reader]").setAttribute("aria-pressed",!notebook && view==="desk");
+  $(".primary [data-go=library]").setAttribute("aria-pressed",!notebook && view==="library");
+}
+
 function paint() {
   const fitted=columns();
   const visible=panel(view,tab,width());
@@ -67,8 +73,7 @@ function paint() {
   assistant.classList.toggle("proof-open",!!comparison);
   $("#chat-panel").hidden = false;
   $("#sources").hidden=!comparison;
-  $(".primary [data-go=reader]").setAttribute("aria-pressed",view==="desk");
-  $(".primary [data-go=library]").setAttribute("aria-pressed",view==="library");
+  markNavigation();
   all("#assistant [data-go]").forEach(btn=>btn.setAttribute("aria-pressed",btn.dataset.go===(comparison?"sources":"chat")));
   all(".mobile-tabs button").forEach(btn=>btn.setAttribute("aria-pressed",btn.dataset.go===visible));
   $(".app").classList.toggle("focused",prefs.focus);
@@ -265,7 +270,7 @@ function bindOverlays() {
   document.addEventListener("click",e=>{if (!account.contains(e.target)) account.open=false;});
   const overlays = [
     ["auth-gate","auth-user"],["confirm-backdrop","confirm-cancel"],
-    ["import-drawer","close-import"],["page-sheet","close-page-sheet"],["note-sheet","close-note-sheet"]
+    ["import-drawer","close-import"],["page-sheet","close-page-sheet"]
   ];
   let shown, previous;
   function sync() {
@@ -300,6 +305,7 @@ function bindOverlays() {
 
 export function bindDesk() {
   bindSettings();
+  new MutationObserver(markNavigation).observe($("#note-sheet"),{attributes:true,attributeFilter:["class"]});
   bindWorkspace();
   bindOverlays();
   $(".auth-card").insertAdjacentHTML("afterbegin",landscape);

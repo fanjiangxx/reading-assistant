@@ -1,3 +1,5 @@
+import { collect, registerClip } from "./collect.js";
+import { notifyUndo, operation } from "./journal.js";
 import { icon } from "./illustrations.js";
 import { showToast } from "./library.js";
 import { saveNote } from "./notes.js";
@@ -69,9 +71,9 @@ function editor() {
   document.body.append(sheet);
   const form=sheet.querySelector("form"), title=form.elements.namedItem("title"), body=form.elements.namedItem("body");
   const submit=form.querySelector("[type=submit]"), status=form.querySelector("[role=status]");
-  let active;
+  let active, request;
   function close() {
-    active=null;
+    active=request=null;
     sheet.close();
     form.reset();
     status.textContent=sheet.querySelector("small").textContent="";
@@ -92,6 +94,11 @@ function editor() {
     }
     const current=()=>clip===active && clip.valid();
     const payload={title:title.value.trim(),body:body.value.trim(),doc_id:clip.doc};
+    const fingerprint=JSON.stringify(payload);
+    if (fingerprint!==request?.fingerprint) request={fingerprint,op:operation("create",{
+      origins:[clip.origin || {doc:clip.doc}]
+    })};
+    payload.operation=request.op;
     title.readOnly=body.readOnly=true;
     const id=await saveNote(payload,submit,current,text=>{ if (current()) status.textContent=text; });
     if (clip!==active) return;
@@ -99,7 +106,7 @@ function editor() {
     if (!current()) return close();
     if (id) {
       close();
-      showToast("已保存到笔记","ok");
+      notifyUndo("已保存到笔记",[{note:id}]);
     }
   };
   return clip=>{
@@ -189,7 +196,10 @@ function bindAnswers(edit) {
     const {currentUser:user,currentSessionId:sid,selectedBook:doc}=state;
     const question=round?.question || "";
     const valid=()=>user===state.currentUser && sid===state.currentSessionId && doc===state.selectedBook && thread.contains(row);
-    const clip={question,doc,valid,get answer(){return readableAnswer(row,answer)}};
+    const origin={doc,label:heading(question || answer),session:sid || "",turn:turn || "",edition:state.reading?.doc===doc ? state.reading.version || "" : ""};
+    const clip={question,doc,valid,origin,get answer(){return readableAnswer(row,answer)}};
+    if (turn) row.dataset.noteTurn=turn;
+    registerClip(row,clip);
     const actions=row.querySelector(".turn-tools") || document.createElement("div");
     if (actions.querySelector(".clip-note")) return;
     actions.className="turn-tools";
@@ -215,6 +225,11 @@ function bindAnswers(edit) {
       setTimeout(()=>URL.revokeObjectURL(link.href),1000);
     };
     menu.append(download);
+    const group=document.createElement("button");
+    group.className="collect-answers";
+    group.textContent="多选整理";
+    group.onclick=()=>collect(clip);
+    menu.prepend(group);
     actions.append(duplicate);
     const star=tool("star","收藏回答");
     actions.append(star,note,more,menu);
@@ -239,7 +254,7 @@ function bindPick(edit) {
     table.onclick=()=>{
       if (!text || !grid.isConnected || state.proof?.current!==source) return;
       const doc=source.info.doc_id, label=doc+" · 第 "+source.info.page+" 页";
-      edit({doc,source:label,answer:label+"\n\n"+text,valid:()=>source.located && grid.isConnected && state.proof?.current===source});
+      edit({doc,source:label,origin:{doc,page:source.info.page,edition:source.edition?.version || ""},answer:label+"\n\n"+text,valid:()=>source.located && grid.isConnected && state.proof?.current===source});
     };
   });
   toolbar.onmousedown=e=>e.preventDefault();
@@ -259,7 +274,7 @@ function bindPick(edit) {
     get("pick-copy").onclick=()=>{ if (valid()) copy(get("pick-copy"),quote); };
     get("pick-note").onclick=()=>{
       hide();
-      edit({doc,source:label,answer:quote+"\n\n— "+label,valid});
+      edit({doc,source:label,origin:{doc,page:source.info.page,edition:source.edition?.version || ""},answer:quote+"\n\n— "+label,valid});
     };
     toolbar.hidden=false;
     place(toolbar,rect,true);

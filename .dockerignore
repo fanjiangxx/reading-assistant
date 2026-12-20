@@ -36,6 +36,7 @@
 !metrics.py
 !model_settings.py
 !model_transport.py
+!note_workspace.py
 !notes_store.py
 !observability.py
 !ocr.py
@@ -123,6 +124,10 @@
 !static/js/markdown.js
 !static/js/model-settings.js
 !static/js/notes.js
+!static/js/journal.js
+!static/js/notebook.js
+!static/js/collect.js
+!static/css/notebook.css
 !static/js/page-preview.js
 !static/js/position.js
 !static/js/practice-view.js

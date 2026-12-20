@@ -244,15 +244,20 @@ def _read_legacy(raw: str) -> tuple[dict[str, str], str]:
     return _legacy_tail(text, end + 1, meta)
 
 
-def _read_note(path: Path) -> tuple[dict, str] | None:
-    data = path.read_bytes()
+def decode_record(path: Path, data: bytes) -> tuple[dict, str] | None:
     try:
         text = data.decode("utf-8")
-        parser = _read_v2 if text.startswith("---\nnote_format:") else _read_legacy
-        meta, body = parser(text)
-    except ValueError:
+        if text.startswith("---\nnote_format: 3\n"):
+            from note_workspace import parse_edition
+
+            meta, body = parse_edition(text)
+        else:
+            parser = _read_v2 if text.startswith("---\nnote_format:") else _read_legacy
+            meta, body = parser(text)
+    except (ValueError, KeyError, TypeError):
         return None
     return {
+        **meta,
         "id": path.stem,
         "title": meta.get("title", path.stem),
         "doc_id": meta.get("doc_id"),
@@ -260,6 +265,10 @@ def _read_note(path: Path) -> tuple[dict, str] | None:
         "created": meta.get("created", ""),
         "path": str(path.relative_to(_ROOT)).replace("\\", "/"),
     }, body
+
+
+def _read_note(path: Path) -> tuple[dict, str] | None:
+    return decode_record(path, path.read_bytes())
 
 
 def save_note(
@@ -306,7 +315,7 @@ def _scan_files(limit: int, owner_id: int | None) -> NoteScan:
             if S_ISREG(info.st_mode):
                 files.append((info.st_mtime, path))
     files.sort(key=lambda pair: pair[0], reverse=True)
-    skipped = 0
+    skipped = hidden = 0
     out = []
     for _, path in files:
         record = _read_note(path)
@@ -314,12 +323,15 @@ def _scan_files(limit: int, owner_id: int | None) -> NoteScan:
             skipped += 1
             continue
         note, body = record
+        if note.get("trashed"):
+            hidden += 1
+            continue
         preview = re.sub(r"\r\n?|\n", " ", body)
         note["preview"] = preview[:160] + ("…" if len(preview) > 160 else "")
         out.append(note)
         if len(out) == limit:
             break
-    return {"notes": out, "skipped": skipped, "complete": len(out) + skipped == len(files)}
+    return {"notes": out, "skipped": skipped, "complete": len(out) + skipped + hidden == len(files)}
 
 
 def scan_notes(limit: int = 50, *, owner_id: int | None = None) -> NoteScan:
@@ -345,7 +357,7 @@ def get_note(note_id: str, *, owner_id: int | None = None) -> dict:
         record = _read_note(path) if S_ISREG(path.stat(follow_symlinks=False).st_mode) else None
     except FileNotFoundError:
         record = None
-    if record is None:
+    if record is None or record[0].get("trashed"):
         raise KeyError(f"没有笔记 {nid}")
     note, body = record
     return {**note, "body": body}

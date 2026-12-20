@@ -31,7 +31,6 @@ export const notesStatus = document.querySelector("#notes-status");
 
 export const noteSheet = document.querySelector("#note-sheet");
 
-export const noteSheetBackdrop = document.querySelector("#note-sheet-backdrop");
 
 export const noteSheetTitle = document.querySelector("#note-sheet-title");
 
@@ -41,9 +40,7 @@ export const noteSheetBody = document.querySelector("#note-sheet-body");
 
 export const closeNoteSheetBtn = document.querySelector("#close-note-sheet");
 
-export const closeNoteSheetOk = document.querySelector("#close-note-sheet-ok");
 
-export const copyNotePathBtn = document.querySelector("#copy-note-path");
 
 export const currentBookTitle = document.querySelector("#current-book-title");
 

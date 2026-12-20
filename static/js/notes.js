@@ -1,10 +1,7 @@
 import { paintRich } from "./markdown.js";
 import {
   closeNoteSheetBtn,
-  closeNoteSheetOk,
-  copyNotePathBtn,
   noteSheet,
-  noteSheetBackdrop,
   noteSheetBody,
   noteSheetPath,
   noteSheetTitle,
@@ -36,10 +33,7 @@ export function closeNoteSheet() {
     noteSheet.classList.remove("open");
     noteSheet.setAttribute("aria-hidden", "true");
   }
-  if (noteSheetBackdrop) {
-    noteSheetBackdrop.classList.remove("open");
-    noteSheetBackdrop.hidden = true;
-  }
+  state.journalClose?.();
   state.openNotePath = "";
   notesList &&
     notesList.querySelectorAll("button.active").forEach((b) => {
@@ -55,10 +49,7 @@ function openNoteSheet(note) {
   paintRich(noteSheetBody, note.body || "", { closeNoteOnCite: true });
   noteSheet.classList.add("open");
   noteSheet.setAttribute("aria-hidden", "false");
-  if (noteSheetBackdrop) {
-    noteSheetBackdrop.hidden = false;
-    noteSheetBackdrop.classList.add("open");
-  }
+  state.journalOpen?.(note);
 }
 
 function context() {
@@ -77,7 +68,7 @@ async function openNoteById(id, savedAnswer) {
   const prefix = savedAnswer ? "已保存。" : "";
   setNotesStatus(prefix + "正在读取…");
   try {
-    const response = await fetch("/notes/" + encodeURIComponent(id), {cache:"no-store"});
+    const response = await fetch("/notes/" + encodeURIComponent(id), {cache:"no-store",headers:{"X-Note-Reader":String(state.currentUser.id)}});
     const data = await response.json();
     if (!current()) return;
     const note = data?.note;
@@ -196,7 +187,7 @@ function saveProblem(response, data) {
   return "保存未确认，请先查看笔记列表，避免重复保存。";
 }
 
-export async function saveNote({title,body,doc_id},submit,valid,report=setNotesStatus) {
+export async function saveNote({title,body,doc_id,operation},submit,valid,report=setNotesStatus) {
   if (saving || !valid()) return;
   const ticket = selection, matches = context();
   const action = saving = {submit};
@@ -208,7 +199,7 @@ export async function saveNote({title,body,doc_id},submit,valid,report=setNotesS
     const response = await fetch("/notes", {
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({title, body, doc_id, source:"user"})
+      body:JSON.stringify({title, body, doc_id, source:"user", ...operation})
     });
     const data = await response.json();
     if (!current()) return;
@@ -219,7 +210,7 @@ export async function saveNote({title,body,doc_id},submit,valid,report=setNotesS
     }
     report("笔记已保存。", "ok");
     if (await refreshNotes({valid:current}) && current() && report===setNotesStatus) await openNoteById(id, sameAnswer);
-    return id;
+    return data.note;
   } catch {
     if (current()) report(saveProblem(), "err");
   } finally {
@@ -245,22 +236,4 @@ export function bindNoteSheet() {
     resetSheet();
   });
   if (closeNoteSheetBtn) closeNoteSheetBtn.addEventListener("click", closeNoteSheet);
-  if (closeNoteSheetOk) closeNoteSheetOk.addEventListener("click", closeNoteSheet);
-  if (noteSheetBackdrop) noteSheetBackdrop.addEventListener("click", closeNoteSheet);
-  if (copyNotePathBtn) {
-    copyNotePathBtn.addEventListener("click", async () => {
-      if (!state.openNotePath) {
-        setNotesStatus("没有可复制的路径", "err");
-        return;
-      }
-      const ticket = selection;
-      try {
-        await navigator.clipboard.writeText(state.openNotePath);
-        if (ticket !== selection) return;
-        setNotesStatus("已复制路径：" + state.openNotePath, "ok");
-      } catch (_) {
-        if (ticket === selection) setNotesStatus("复制失败，请手动选中路径", "err");
-      }
-    });
-  }
 }

@@ -100,8 +100,9 @@ def test_hash_input_opens_the_book_picker():
 
 def test_hidden_attribute_hides_sheet_backdrops():
     page = _Page()
-    for name in ("page-sheet-backdrop", "note-sheet-backdrop"):
-        assert "hidden" in page.elements[name][1]
+    assert "hidden" in page.elements["page-sheet-backdrop"][1]
+    assert "note-sheet-backdrop" not in page.elements
+    assert page.elements["note-sheet"][1]["aria-hidden"] == "true"
     css = "\n".join(path.read_text(encoding="utf-8") for path in STATIC.rglob("*.css"))
     assert re.search(r"\[hidden\]\s*{\s*display:\s*none\s*!important", css)
 
