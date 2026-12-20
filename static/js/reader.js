@@ -272,7 +272,7 @@ function selectionInsideReader() {
   const node = range.commonAncestorContainer;
   const el = node.nodeType === 1 ? node : node.parentElement;
   if (!el || !readerBody.contains(el)) return "";
-  return text;
+  return range.toString().trim();
 }
 
 function refreshSelectionButton() {

@@ -31,6 +31,18 @@ class Origin(BaseModel):
     edition: Short = ""
 
 
+class Anchor(BaseModel):
+    """A bound label in Markdown. Positions are Unicode code points."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    at: int = Field(ge=0, le=1_000_000)
+    label: str = Field(min_length=1, max_length=512)
+    doc: Short
+    page: int = Field(gt=0)
+    edition: Digest | None = None
+    chunk: Short
+    digest: Digest
+
+
 class Mutation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     reader: int = Field(gt=0)
@@ -44,6 +56,7 @@ class Mutation(BaseModel):
     pinned: bool = False
     doc_id: Short | None = None
     origins: list[Origin] = Field(default_factory=list, max_length=80)
+    anchors: list[Anchor] = Field(default_factory=list, max_length=1024)
     source: Literal["user"] = "user"
 
 
@@ -62,6 +75,7 @@ class Header(BaseModel):
     pinned: bool
     trashed: bool
     origins: list[Origin]
+    anchors: list[Anchor] = Field(default_factory=list, max_length=1024)
     parent: Digest | None
     op_id: str
     receipt: Digest
@@ -121,7 +135,7 @@ def _read(path, version=None):
     if not record or (version and version != stamp):
         raise KeyError
     info, body = record
-    return {"pinned": False, "tags": [], "trashed": False, "origins": [], "updated": info["created"],
+    return {"anchors": [], "pinned": False, "tags": [], "trashed": False, "origins": [], "updated": info["created"],
             **info, "version": stamp, "body": body}, raw
 
 
@@ -145,9 +159,11 @@ def browse(owner, q="", tag="", book="", trash=False, sort="updated", offset=0):
         if note["trashed"] != trash:
             continue
         tags.update(note["tags"])
+        linked = {value["doc"] for value in [*note["origins"], *note["anchors"]] if value["doc"]}
         if note["doc_id"]:
-            books.add(note["doc_id"])
-        if (tag and tag not in note["tags"]) or (book and book != note["doc_id"]):
+            linked.add(note["doc_id"])
+        books.update(linked)
+        if (tag and tag not in note["tags"]) or (book and book not in linked):
             continue
         if terms:
             text = "\n".join([note["title"], note["doc_id"] or "", *note["tags"], note["body"]]).casefold()
@@ -218,6 +234,51 @@ def _publish(path, data, *, replace=False):
             Path(tmp.name).unlink(missing_ok=True)
 
 
+def _relocate(old, content):
+    """Preserve labels on untouched sides of edits. Never infer links from new text."""
+    before = old["body"]
+    if not old["anchors"] or content == before:
+        return old["anchors"]
+    limit = min(len(before), len(content))
+    left = 0
+    while left < limit and before[left] == content[left]:
+        left += 1
+    right = 0
+    while right < limit - left and before[-right-1] == content[-right-1]:
+        right += 1
+    kept = []
+    for a in old["anchors"]:
+        start, label = a["at"], a["label"]
+        if start + len(label) <= left:
+            kept.append(a)
+        elif start >= len(before) - right:
+            kept.append({**a, "at": start + len(content) - len(before)})
+        else:
+            context = before[max(0, start - 24):start + len(label) + 24]
+            pos = content.find(context)
+            if pos >= 0 and content.find(context, pos + 1) == -1 and before.count(context) == 1:
+                kept.append({**a, "at": pos + min(start, 24)})
+    return sorted(kept, key=lambda item: item["at"])
+
+
+def _anchors(old, note, op):
+    if op.action == "edit":
+        links = _relocate(old, note["body"])
+    else:
+        links = list(old["anchors"]) if old else []
+        offset = len(old["body"]) + 2 if old else 0
+        links.extend({**a.model_dump(), "at": a.at + offset} for a in op.anchors)
+    cursor = 0
+    for link in links:
+        start, label = link["at"], link["label"]
+        if start < cursor or not note["body"].startswith(label, start):
+            raise ValueError
+        cursor = start + len(label)
+    if len(links) > 1024:
+        raise ValueError
+    return links
+
+
 def _apply(path, old, op):
     now = datetime.now(UTC).isoformat(timespec="microseconds")
     if not old:
@@ -241,6 +302,8 @@ def _apply(path, old, op):
         note = {**previous, "trashed": False}
     else:
         raise ValueError
+    if op.action in ("create", "edit", "append"):
+        note["anchors"] = _anchors(old, note, op)
     if op.action in ("create", "append"):
         for origin in op.origins:
             value = origin.model_dump()
@@ -259,7 +322,7 @@ def commit(owner, nid, op):
         raise ValueError
     root = store._directory(owner)
     path = _path(root, nid or op.op_id)
-    receipt = _digest(op.model_dump_json().encode())
+    receipt = _digest(op.model_dump_json(exclude=None if op.anchors else {"anchors"}).encode())
     with _lock(root):
         old = None
         if nid or path.exists():

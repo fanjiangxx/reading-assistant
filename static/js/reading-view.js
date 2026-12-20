@@ -1,7 +1,7 @@
 import { readingTables } from "./reading-layout.js";
 import { bookTextCache, LARGE_BOOK_CHARS, state } from "./state.js";
 import { paintReadingView, extendReadingWindow } from "./reader.js";
-import { paintRich } from "./markdown.js";
+import { paintNote } from "./note-links.js";
 import { trackPosition } from "./position.js";
 import { setSelectedBook } from "./library.js";
 
@@ -23,16 +23,19 @@ export function createCompanion(item,initialText) {
       <output>0%</output>
     </footer>`;
   const body=el.querySelector("article");
+  if (book) body.dataset.readingBook=id;
   const slider=el.querySelector("input");
   const meta=el.querySelector(".view-meta");
   const output=el.querySelector("output");
   slider.setAttribute("aria-label",title+" 阅读进度");
   const model={readingDoc:id,bookFullText:"",bookIsLarge:false,midWindowCenter:0};
+  let savedNote;
+  const edit=document.createElement("button");
   const position=trackPosition(body,slider,output,model,center=>{
     if (book) paintReadingView(body,model,center,null);
     else {
       body.className="book-stream";
-      paintRich(body,model.bookFullText);
+      paintNote(body,savedNote);
     }
   });
   let timer;
@@ -49,6 +52,14 @@ export function createCompanion(item,initialText) {
     choose.setAttribute("aria-label",choose.title);
     choose.onclick=()=>setSelectedBook(id);
     meta.replaceWith(choose);
+  } else {
+    edit.type="button";
+    edit.className="edit-reading-note";
+    edit.textContent="编辑";
+    edit.setAttribute("aria-label","编辑 · "+title);
+    edit.disabled=true;
+    edit.onclick=()=>document.dispatchEvent(new CustomEvent("edit-reading-note",{detail:id}));
+    el.querySelector(".progress-bar")?.append(edit);
   }
   function render(text,doc,tables) {
     model.bookFullText=text;
@@ -56,17 +67,21 @@ export function createCompanion(item,initialText) {
     if (book) bookTextCache.set(id,text,tables);
     else {
       const source=doc || item.doc;
-      meta.textContent=source ? "摘自《"+source+"》" : "未标明关联书";
+      edit.disabled=false;
+      meta.textContent=source ? source.replace(/\.[^.]+$/,"") : "";
+      meta.hidden=!source;
       meta.title=meta.textContent;
     }
-    position.ready(kind,book?id:item.ref);
+    position.ready(kind,book?id:item.ref,item.previous);
+    item.previous=null;
   }
   async function load() {
     body.className="empty";
     body.textContent="正在打开…";
     const url=(book?"/book/text?doc_id=":"/notes/")+encodeURIComponent(id);
     try {
-      const res=await fetch(url,{signal,cache:"no-store"});
+      const headers=book?{}:{"X-Note-Reader":String(user.id)};
+      const res=await fetch(url,{signal,headers,cache:"no-store"});
       const data=await res.json();
       if (signal.aborted || user!==state.currentUser) return;
       const entry=book?data:data?.note;
@@ -74,6 +89,8 @@ export function createCompanion(item,initialText) {
       const text=book?entry?.text:entry?.body;
       if (!res.ok || !data?.ok || typeof text!=="string" ||
           (identity!=null && String(identity)!==id)) throw new Error();
+      if (!book) savedNote=entry;
+      else body.dataset.edition=res.headers.get("X-Document-Version") || "";
       render(text,entry.doc_id,book?readingTables(text,entry.tables):undefined);
     } catch {
       if (signal.aborted || user!==state.currentUser) return;
@@ -86,7 +103,10 @@ export function createCompanion(item,initialText) {
       body.append(retry);
     }
   }
-  if (book && initialText) render(initialText);
+  if (book && initialText) {
+    body.dataset.edition=state.editions.get(id)?.version || "";
+    render(initialText);
+  }
   else load();
   function dispose() {
     lifetime.abort();
@@ -95,5 +115,5 @@ export function createCompanion(item,initialText) {
     if (book && bookTextCache.get(id)===model.bookFullText) bookTextCache.delete(id);
     el.remove();
   }
-  return {el,body,dispose};
+  return {el,body,dispose,checkpoint:position.checkpoint};
 }

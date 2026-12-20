@@ -74,6 +74,20 @@ exports.check=async({load,click,js,until,shot,press,settle,size,tab})=>{
   await loaded();
   assert(await js("(async()=>{const {paintPageBlocks}=await import('/static/js/reading-layout.js');const box=document.createElement('div');paintPageBlocks(box,['【表格结构】\\n|类别|金额|\\n|---|---|\\n|A\\\\|B|1.005|']);return box.querySelector('td')?.textContent==='A|B' && box.querySelector('td:last-child')?.textContent==='1.005' && !box.textContent.includes('表格结构')})()"));
   assert.equal(await js("document.querySelector('#reader-body').textContent"),text);
+  await js(`(()=>{
+    const cols=document.querySelectorAll('#reader-body table td'),range=document.createRange();
+    range.setStart(cols[1].firstChild,0);
+    range.setEnd(cols[2].firstChild,4);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  })()`);
+  await until("document.querySelector('#reader-pick').offsetWidth>0");
+  await shot("select-text");
+  assert(await js("document.querySelector('#reader-pick').getBoundingClientRect().top>=document.querySelector('#reader-body table').getBoundingClientRect().bottom"));
+  await click("#ask-from-selection");
+  const passage=await js("(async()=>{const {state}=await import('/static/js/state.js');return [state.pendingPassage,state.passageReady()]})()");
+  assert.deepEqual(passage,["七点半\n二十七人",true]);
+  await click("#clear-passage");
   await click(fourth+" .answer-star");
   await until("!!document.querySelector('#saved-turns').offsetWidth");
   await loaded();
@@ -97,6 +111,12 @@ exports.check=async({load,click,js,until,shot,press,settle,size,tab})=>{
   assert.equal(notes.length,1);
   assert.equal(notes[0].title,"渡口客流");
   assert.equal(notes[0].body,body);
+  assert.equal(notes[0].anchors.length,1);
+  const anchor=notes[0].anchors[0];
+  assert.equal(anchor.doc,name);
+  assert.equal(anchor.edition,version);
+  assert.equal(anchor.page,1);
+  assert.equal(Array.from(body).slice(anchor.at).join("").startsWith(anchor.label),true);
   await open();
   assert.equal(await js("document.querySelector('#evidence-hit').textContent"),text);
   assert.equal(await js("document.querySelector('#evidence-hit mark').textContent"),"二十七人");

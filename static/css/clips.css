@@ -38,9 +38,9 @@
   border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
   max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px);overflow:auto;
 }
-.reader-menu:popover-open {display:grid;min-width:148px;max-width:min(320px,calc(100vw - 12px))}
+.reader-menu:popover-open {display:grid;justify-items:stretch;min-width:116px;max-width:min(320px,calc(100vw - 12px))}
 .reader-menu.reader-menu button,.pick-tools button {
-  padding:9px 12px;border:0;border-radius:7px;font:500 .94rem/1.45 var(--sans);color:var(--ink);
+  padding:6px 9px;min-height:32px;justify-content:flex-start;border:0;border-radius:7px;font:500 .86rem/1.4 var(--sans);color:var(--ink);
   display:flex;align-items:center;gap:7px;background:transparent;text-align:start;overflow-wrap:anywhere;
 }
 .reader-menu.reader-menu button:hover,.pick-tools button:hover {background:var(--mark-soft);color:var(--deep)}
@@ -77,3 +77,11 @@
   #assistant.proof-open #sources:has(#followup-form:focus-within) {scroll-padding-block:8px}
   #assistant.proof-open #followup-form textarea {min-height:34px;padding-block:3px}
 }
+
+@media (pointer:coarse){.reader-menu.reader-menu button,.pick-tools button {min-height:42px}}
+
+#reader-pick {padding:4px;gap:2px}
+#reader-pick button {white-space:nowrap}
+#reader-pick .glyph {width:16px;height:16px}
+#reader-pick #ask-from-selection {background:var(--mark-soft);color:var(--deep)}
+@media(max-width:400px){#reader-pick button {gap:3px;padding-inline:6px}}

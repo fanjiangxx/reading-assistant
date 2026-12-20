@@ -21,7 +21,7 @@ CASES = (
     "retry", "bad-detail", "race", "close", "book", "account", "list-race",
     "double", "failed", "lost", "network", "invalid", "save-book", "save-account",
     "save-select", "save-close", "save-refresh", "tabs-partial", "tabs-io",
-    "tabs-damage", "tabs-empty", "tabs-account", "selection", "wrong-id",
+    "tabs-damage", "tabs-empty", "tabs-account", "selection", "wrong-id", "edit-race",
 )
 
 
@@ -35,7 +35,7 @@ def post(client, text):
 
 
 def collect(client, folder, patch):
-    cases = {"empty": packet(client.get("/notes?limit=30"))}
+    cases = {"empty": packet(client.get("/notes?limit=200"))}
     (folder / "hidden.md").write_bytes(b"DO-NOT-SHOW\xff")
     cases["all"] = packet(client.get("/notes"))
     cases["bad"] = packet(client.get("/notes/hidden"))
@@ -60,7 +60,7 @@ def collect(client, folder, patch):
     cases["payload"] = payload
     cases["exact"] = packet(client.post("/notes", json=payload))
     row = cases["exact"][1]["note"]
-    cases["saved_list"] = packet(client.get("/notes?limit=30"))
+    cases["saved_list"] = packet(client.get("/notes?limit=200"))
     cases["saved_detail"] = packet(client.get("/notes/" + row["id"]))
     assert cases["saved_detail"][1]["note"]["body"] == payload["body"]
     assert len(cases["saved_list"][1]["notes"]) == 4

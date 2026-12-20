@@ -1,3 +1,4 @@
+import { bindSplits, keys, measure, placeRect, restoreTree, splitAt, without } from "./split-layout.js";
 import { accountKey, currentBookTitle, readerBody, state, bookTextCache } from "./state.js";
 import { action, bindChoices, bindColumns, bindDocking, contains } from "./docking.js";
 import { createCompanion } from "./reading-view.js";
@@ -6,7 +7,7 @@ const keyOf=(kind,id)=>JSON.stringify([kind,id]);
 const $=s=>document.querySelector(s);
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 
-export function bindWorkbench(reveal) {
+export function bindWorkbench(reveal,available,readingChanged) {
   const grid=$(".workspace-main"),reader=$("#reader");
   const strip=document.createElement("div");
   strip.className="view-strip";
@@ -23,29 +24,24 @@ export function bindWorkbench(reveal) {
   const main=document.createElement("section");
   main.className="reading-view";
   main.setAttribute("aria-label","当前书");
-  const divider=document.createElement("div");
-  divider.id="split-books";
-  divider.className="divider";
-  divider.hidden=true;
-  divider.tabIndex=0;
-  divider.setAttribute("role","separator");
-  divider.setAttribute("aria-orientation","vertical");
-  divider.setAttribute("aria-label","并读分隔，方向键调整，双击等宽");
+  const splits=bindSplits(stage,layout,save);
   main.append(readerBody,$(".progress-bar"));
-  stage.append(main,divider);
-  reader.append(strip,stage);
+  stage.append(main);
+  $("#reader .bar").append(strip);
+  reader.append(stage);
 
   const choose=bindChoices();
   const columns=bindColumns(grid,choose,save);
   const catalog=new Map(),views=new Map(),buttons=new Map();
-  let owner="",active="",opened=[],pair=[],ratio=.5,pending;
+  let owner="",active="",opened=[],tree=null,pending;
+  let ready=false;
   const storageKey=()=>accountKey("view-set-v1");
   const title=key=>catalog.get(key)?.title || "";
   function snapshot() {
-    return {owner,active,opened:[...opened],pair:[...pair],ratio,order:columns.order};
+    return {owner,active,opened:[...opened],tree,order:columns.order};
   }
   function save() {
-    if (!state.currentUser || !owner) return;
+    if (!state.currentUser || !owner && !opened.length && !ready) return;
     const data=snapshot();
     if (pending) {
       data.opened.push(...pending.opened.filter(key=>noteKey(key) && !catalog.has(key)));
@@ -60,14 +56,13 @@ export function bindWorkbench(reveal) {
     } catch { return false; }
   }
   function restoreViews(data) {
-    const keys=Array.isArray(data.opened)?[...new Set(data.opened)]:[];
-    const deferred=keys.filter(key=>!catalog.has(key) && noteKey(key));
+    const saved=Array.isArray(data.opened)?[...new Set(data.opened)]:[];
+    const deferred=saved.filter(key=>!catalog.has(key) && noteKey(key));
     pending=deferred.length?data:null;
-    opened=keys.filter(key=>catalog.has(key));
-    if (!opened.length) opened=[owner];
-    pair=Array.isArray(data.pair)?[...new Set(data.pair.filter(k=>opened.includes(k)))]:[];
-    active=opened.includes(data.active)?data.active:pair[0] || opened[0];
-    if (pair.length!==2 || !pair.includes(active)) pair=[];
+    opened=saved.filter(key=>catalog.has(key));
+    if (!opened.length && owner) opened=[owner];
+    tree=restoreTree(data,opened);
+    active=opened.includes(data.active)?data.active:keys(tree)[0] || opened[0];
     paint(!pending);
   }
   function restore() {
@@ -75,7 +70,6 @@ export function bindWorkbench(reveal) {
     try { data=JSON.parse(sessionStorage.getItem(storageKey())); } catch {}
     if (data?.owner!==owner) return restoreViews({opened:[owner]});
     columns.arrange(data.order);
-    if (Number.isFinite(data.ratio)) ratio=clamp(data.ratio,0,1);
     restoreViews(data);
   }
 
@@ -88,33 +82,37 @@ export function bindWorkbench(reveal) {
     if (i<0) return;
     discard(key);
     opened.splice(i,1);
-    if (active===key) active=pair.find(k=>k!==key) || opened[i] || opened.at(-1);
-    if (pair.includes(key)) pair=[];
+    const member=keys(tree).includes(key);
+    tree=without(tree,key);
+    if (active===key) active=(member && keys(tree)[0]) || opened[i] || opened.at(-1);
     if (!opened.length && owner && catalog.has(owner)) opened=[active=owner];
   }
   function reset() {
-    finishSizing(false);
+    ready=false;
+    splits.finish();
     for (const key of views.keys()) discard(key);
     opened=[];
-    pair=[];
+    tree=null;
     active=owner="";
     pending=null;
-    ratio=.5;
+
     catalog.clear();
     columns.arrange();
     paint();
   }
 
-  const minimum=()=>parseFloat(getComputedStyle(stage).fontSize)*14;
-  const canSplit=()=>stage.clientWidth>=2*minimum() && stage.clientWidth>0;
-  function divide(value) {
-    const limit=minimum()/stage.clientWidth;
-    const part=clamp(value,limit,1-limit);
-    stage.style.setProperty("--first",part*100+"%");
-    divider.setAttribute("aria-valuemin",Math.ceil(limit*100));
-    divider.setAttribute("aria-valuemax",Math.floor((1-limit)*100));
-    divider.setAttribute("aria-valuenow",Math.round(part*100));
-    return part;
+  function bounds() {
+    const {width,height}=stage.getBoundingClientRect();
+    return {left:0,top:0,width,height};
+  }
+  function unit() {
+    const size=parseFloat(getComputedStyle(stage).fontSize);
+    return {width:Math.max(222,13*size),height:Math.max(206,10*size)};
+  }
+  function geometry() {
+    const rect=bounds(),min=unit();
+    const group=keys(tree).includes(active) && measure(tree,rect,min);
+    return group || measure(active || "empty",rect,min);
   }
   function labelPane(el,key) {
     let caption=el.querySelector(".pane-name");
@@ -155,16 +153,14 @@ export function bindWorkbench(reveal) {
   }
 
   function layout() {
-    const split=pair.length===2 && canSplit();
-    const shown=split?pair:[active];
-    stage.classList.toggle("parallel",split);
-    divider.hidden=!split;
-    if (split) divide(ratio);
+    const {panes,bars}=geometry();
+    const shown=[...panes.keys()];
+    stage.classList.toggle("parallel",!!bars.length);
+    splits.draw(bars);
     main.hidden=!!active && !shown.includes(owner);
     main.toggleAttribute("data-active",active===owner);
     labelPane(main,owner);
-    main.style.order=shown.indexOf(owner)*2;
-    main.toggleAttribute("data-first",shown[0]===owner);
+    if (!main.hidden) placeRect(main,panes.get(owner) || bounds());
     for (const key of shown) {
       if (key && key!==owner && catalog.has(key) && !views.has(key)) {
         const item=catalog.get(key);
@@ -177,10 +173,9 @@ export function bindWorkbench(reveal) {
       el.hidden=!shown.includes(key);
       el.toggleAttribute("data-active",active===key);
       labelPane(el,key);
-      el.style.order=shown.indexOf(key)*2;
-      el.toggleAttribute("data-first",shown[0]===key);
+      if (!el.hidden) placeRect(el,panes.get(key));
     }
-    reader.toggleAttribute("data-reference",main.hidden);
+    reader.toggleAttribute("data-reference",active!==owner);
     const heading=main.hidden?active:owner;
     const name=title(heading) || "正文阅读";
     if (currentBookTitle.textContent!==name) currentBookTitle.textContent=name;
@@ -189,6 +184,8 @@ export function bindWorkbench(reveal) {
       b.setAttribute("aria-pressed",String(key===active));
       b.toggleAttribute("data-visible",shown.includes(key));
     }
+    for (const btn of $("#notes-list").querySelectorAll("[data-note-id]"))
+      btn.setAttribute("aria-current",String(keyOf("note",btn.dataset.noteRef)===active));
     const selected=buttons.get(active)?.parentElement;
     if (selected && tabs.clientWidth) {
       const rect=selected.getBoundingClientRect(), box=tabs.getBoundingClientRect();
@@ -198,48 +195,6 @@ export function bindWorkbench(reveal) {
   }
   new ResizeObserver(layout).observe(stage);
   document.addEventListener("type-changed",layout);
-  let sizing;
-  divider.onpointerdown=e=>{
-    if (e.button!==0 || sizing) return;
-    e.preventDefault();
-    divider.focus({preventScroll:true});
-    divider.setPointerCapture(e.pointerId);
-    sizing={id:e.pointerId,original:ratio};
-  };
-  divider.onpointermove=e=>{
-    if (sizing?.id!==e.pointerId || divider.hidden) return;
-    ratio=divide((e.clientX-stage.getBoundingClientRect().left)/stage.clientWidth);
-  };
-  function finishSizing(commit) {
-    if (!sizing) return;
-    const {id,original}=sizing;
-    sizing=null;
-    if (!commit) ratio=original;
-    if (divider.hasPointerCapture(id)) divider.releasePointerCapture(id);
-    if (!divider.hidden) divide(ratio);
-    if (commit) save();
-  }
-  divider.onpointerup=e=>{if (sizing?.id===e.pointerId)finishSizing(true)};
-  divider.onlostpointercapture=()=>finishSizing(false);
-  divider.ondblclick=()=>{ratio=divide(.5);save()};
-  divider.onkeydown=e=>{
-    const step=16/stage.clientWidth;
-    const current=divide(ratio);
-    const value={ArrowLeft:current-step,ArrowRight:current+step,Home:0,End:1,Enter:.5}[e.key];
-    if (!Number.isFinite(value)) return;
-    e.preventDefault();
-    ratio=divide(value);
-    save();
-  };
-  document.addEventListener("keydown",e=>{
-    if (sizing && e.key==="Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      finishSizing(false);
-    }
-  },true);
-  window.addEventListener("resize",()=>finishSizing(false));
-
   function focusActive() {
     const target=strip.hidden?readerBody:buttons.get(active);
     target?.focus({preventScroll:true});
@@ -256,7 +211,6 @@ export function bindWorkbench(reveal) {
   }
   function select(key) {
     selectNoteView(key);
-    if (!pair.includes(key)) pair=[];
     active=key;
     reveal();
     layout();
@@ -264,7 +218,7 @@ export function bindWorkbench(reveal) {
   }
   for (const type of ["wheel","pointerdown","keydown"]) {
     stage.addEventListener(type,()=>{
-      if (pending && (pending.active!==active || pending.pair?.length!==pair.length)) save();
+      if (pending && (pending.active!==active || keys(pending.tree).length!==keys(tree).length)) save();
     },{passive:true});
   }
   stage.addEventListener("focusin",e=>{
@@ -307,6 +261,7 @@ export function bindWorkbench(reveal) {
       tabs.append(group);
     }
     layout();
+    readingChanged?.(!!active);
     if (previous && !strip.hidden) {
       const tab=buttons.get(previous[0]);
       const target=focused===previous[1]?tab:tab?.nextElementSibling;
@@ -314,12 +269,18 @@ export function bindWorkbench(reveal) {
     }
     if (persist) save();
   }
-  function open(key,side) {
+  function partner(key) {
+    if (key!==active) return active;
+    return keys(tree).find(k=>k!==key) || opened.find(k=>k!==key);
+  }
+  function open(key,side,target=partner(key)) {
     if (!catalog.has(key)) return;
     selectNoteView(key);
     if (!opened.includes(key)) opened.push(key);
-    const other=active===key ? pair.find(k=>k!==key) || opened.find(k=>k!==key) : active;
-    pair=side==="tab" || !other ? [] : side==="left"?[key,other]:[other,key];
+    if (side!=="tab") {
+      const next=splitAt(tree,target,key,side);
+      if (next) tree=next;
+    }
     active=key;
     reveal();
     paint();
@@ -327,15 +288,25 @@ export function bindWorkbench(reveal) {
   }
   function choices(key) {
     const actions=[["tab","标签打开","new",()=>open(key,"tab")]];
-    if (opened.some(k=>k!==key)) {
-      actions.push(["left","在左侧并读","left",()=>open(key,"left")],
-        ["right","在右侧并读","right",()=>open(key,"right")]);
+    const target=partner(key);
+    if (!target) return actions;
+    for (const [side,name,art] of [["left","左","left"],["right","右","right"],
+      ["top","上","left"],["bottom","下","right"]]) {
+      const next=splitAt(tree,target,key,side);
+      const space=stage.clientWidth?bounds():available();
+      if (!next || !measure(next,space,unit())) continue;
+      actions.push([side,"在"+name+"方并读",art,()=>open(key,side,target)]);
     }
     return actions;
   }
   arrange.onclick=()=>{
     const actions=choices(active);
-    if (pair.length) actions.push(["swap","交换左右","restore",()=>{pair.reverse();paint()}]);
+    if (geometry().bars.length) {
+      actions[0]=["tab","仅看此页","page",()=>{tree=null;paint();focusActive()}];
+      actions.push(["swap",tree.axis==="x"?"交换左右":"交换上下","restore",()=>{
+        tree={...tree,a:tree.b,b:tree.a,ratio:1-tree.ratio};paint();
+      }]);
+    }
     if (opened.length>1) actions.push(["first","移到标签首位","arrow",()=>moveTab(active,0)]);
     if (!opened.includes(owner) && owner) actions.push(["owner","打开当前问答书","book",()=>open(owner,"tab")]);
     choose(title(active),actions);
@@ -344,7 +315,6 @@ export function bindWorkbench(reveal) {
   function showCurrent() {
     if (!owner) return;
     if (!opened.includes(owner)) opened.push(owner);
-    if (!pair.includes(owner)) pair=[];
     active=owner;
     paint();
   }
@@ -360,11 +330,11 @@ export function bindWorkbench(reveal) {
     if (!next) {
       opened=opened.filter(k=>catalog.get(k)?.kind==="note");
       active=opened[0];
-      pair=[];
+      tree=null;
       paint();
       return;
     }
-    if (!old) return restore();
+    if (!old && !opened.length) return restore();
     pending=null;
     discard(next);
     if (opened.includes(old)) {
@@ -378,6 +348,22 @@ export function bindWorkbench(reveal) {
     showCurrent();
   });
 
+  document.addEventListener("read-note",e=>{
+    const {ref,note}=e.detail;
+    const key=keyOf("note",ref);
+    if (note && !note.trashed && note.id) {
+      if (!catalog.has(key) || catalog.get(key).unverified) {
+        discard(key);
+        catalog.set(key,{kind:"note",id:note.id,ref,title:note.title,doc:note.doc_id});
+      }
+    }
+    if (!catalog.has(key)) return;
+    if (!note || keys(tree).includes(key) || !partner(key)) return open(key,"tab");
+    const target=partner(key);
+    reveal();
+    const side=["right","bottom"].find(dir=>measure(splitAt(tree,target,key,dir),bounds(),unit()));
+    open(key,side || "tab",target);
+  });
   document.addEventListener("note-unreadable",e=>{
     for (const [key,item] of catalog) {
       if (item.kind==="note" && item.id===e.detail) suspendNote(key,item);
@@ -387,19 +373,21 @@ export function bindWorkbench(reveal) {
   document.addEventListener("view-catalog",e=>{
     const {kind,items,complete,skipped}=e.detail;
     const authoritative=kind==="note" && complete===true && skipped===0;
-    const before=kind==="note" && owner && (pending || snapshot());
+    const before=kind==="note" && (pending || snapshot());
     const live=new Set();
     for (const item of items) {
       const id=kind==="book"?item.name:item.id;
       if (!id || typeof id!=="string") continue;
       const key=keyOf(kind,kind==="note"?item.ref:id);
-      const revision=JSON.stringify([item.size,item.mtime,item.created,item.updated_at,item.updated,item.doc_id]);
+      const revision=JSON.stringify([item.size,item.mtime,item.created,item.updated_at,item.updated,item.op_id,item.doc_id]);
+      let previous;
       if (catalog.get(key)?.unverified || catalog.get(key)?.revision!==revision) {
+        if (kind==="note") previous=views.get(key)?.checkpoint?.();
         discard(key);
         if (kind==="book") bookTextCache.delete(id);
       }
       const name=kind==="book"?id.replace(/\.[^.]+$/,""):item.title;
-      catalog.set(key,{kind,id,ref:item.ref,revision,title:name || id,doc:item.doc_id});
+      catalog.set(key,{kind,id,ref:item.ref,revision,previous,title:name || id,doc:item.doc_id});
       live.add(key);
     }
     for (const [key,item] of catalog) {
@@ -411,6 +399,11 @@ export function bindWorkbench(reveal) {
       catalog.delete(key);
       remove(key);
       if (kind==="book") bookTextCache.delete(item.id);
+    }
+    if (kind==="book") ready=true;
+    if (!owner && !opened.length && ready && ![...catalog.values()].some(i=>i.kind==="book")) {
+      restore();
+      return;
     }
     if (before && before.owner===owner && before.opened.some(noteKey)) {
       if (authoritative) before.opened=before.opened.filter(k=>!noteKey(k) || live.has(k));
@@ -424,6 +417,7 @@ export function bindWorkbench(reveal) {
       const source=row.querySelector(".book-select,[data-note-id]");
       if (!source || row.querySelector(".open-view")) continue;
       const key=keyFor(source);
+      if (source.dataset.noteId) source.setAttribute("aria-current",String(key===active));
       const item=catalog.get(key);
       if (!item) continue;
       const trigger=action("open-view","打开方式 · "+item.title,"split");
@@ -438,13 +432,16 @@ export function bindWorkbench(reveal) {
   function identify(target,pointer) {
     const header=target.closest(".shelf-head,#reader .bar,#assistant .bar");
     const heading=pointer!=="touch" && target.closest("[data-shelf],[data-go]");
-    if (header && header.querySelector(".move-column").offsetWidth &&
+    if (!target.closest(".view-strip") && header && header.querySelector(".move-column").offsetWidth &&
         (heading || !target.closest("button") || target.closest(".move-column")))
       return {column:header.parentElement.id};
     const tab=target.closest(".view-tab");
-    if (tab) return {key:opened[[...buttons.values()].indexOf(tab)],fromTab:true};
+    if (tab) {
+      const key=opened[[...buttons.values()].indexOf(tab)];
+      return {key,fromTab:true,card:catalog.get(key)};
+    }
     const source=target.closest(".book-select,[data-note-id]");
-    if (source && pointer!=="touch" && stage.clientWidth) return {key:keyFor(source)};
+    if (source && pointer!=="touch" && stage.clientWidth) return {key:keyFor(source),card:catalog.get(keyFor(source))};
   }
   bindDocking(grid,identify,(item,x,y)=>{
     if (item.column) return columns.locate(item.column,x,y);
@@ -461,13 +458,20 @@ export function bindWorkbench(reveal) {
     }
     const box=stage.getBoundingClientRect();
     if (!contains(box,x,y)) return;
-    const part=(x-box.left)/box.width;
-    const both=canSplit() && opened.some(k=>k!==key);
-    const side=!both?"tab":part<1/3?"left":part>2/3?"right":"tab";
-    const fraction=clamp(ratio,minimum()/box.width,1-minimum()/box.width);
-    const width=box.width*(side==="tab"?1:side==="left"?fraction:1-fraction);
-    const prefix={tab:"新标签",left:"左侧并读",right:"右侧并读"}[side];
-    return {left:side==="right"?box.right-width:box.left,top:box.top,width,height:box.height,
-      label:prefix+" · "+title(key),run:()=>open(key,side)};
+    const u=x-box.left,v=y-box.top;
+    const {panes}=geometry();
+    const hit=[...panes].find(([,r])=>u>=r.left && u<=r.left+r.width && v>=r.top && v<=r.top+r.height);
+    if (!hit) return;
+    const [target,r]=hit;
+    const dx=(u-r.left)/r.width,dy=(v-r.top)/r.height;
+    const edges=[["left",dx],["right",1-dx],["top",dy],["bottom",1-dy]];
+    const [side,distance]=edges.sort((a,b)=>a[1]-b[1])[0];
+    const next=distance<.27 && target!=="empty" && splitAt(tree,target,key,side);
+    const dest=next && measure(next,bounds(),unit())?.panes.get(key);
+    const spot=dest || panes.get(key) || bounds();
+    const prefix=dest?{left:"左侧并读",right:"右侧并读",top:"上方并读",bottom:"下方并读"}[side]:
+      opened.includes(key)?"切换标签":"新标签";
+    return {...spot,left:box.left+spot.left,top:box.top+spot.top,
+      label:prefix,run:()=>open(key,dest?side:"tab",target)};
   });
 }

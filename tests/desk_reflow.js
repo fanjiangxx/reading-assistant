@@ -203,8 +203,10 @@ async function composer(ctx,failures) {
   }
   await size(320,700);
   await tab("reader");
+  await js("document.querySelector('#mid-hit').scrollIntoView({block:'center'})");
+  await settle();
   await js("getSelection().selectAllChildren(document.querySelector('#mid-hit'))");
-  await until("!document.querySelector('#ask-from-selection').disabled");
+  await until("document.querySelector('#ask-from-selection').offsetWidth && !document.querySelector('#ask-from-selection').disabled");
   await click("#ask-from-selection");
   await js(field+".setSelectionRange("+draft.length+","+draft.length+")");
   await click("#add-book");

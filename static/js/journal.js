@@ -76,14 +76,16 @@ export function draftSlot(name) {
 }
 
 let clearNotice;
-export function notifyUndo(message,entries) {
+export function notifyUndo(message,entries,returnTo) {
   clearNotice?.();
   const owner=state.currentUser;
   const el=document.createElement("div");
   el.className="journal-notice";
   const status=document.createElement("span");
   status.setAttribute("role","status");
-  status.textContent=message;
+  status.title=message;
+  status.textContent=innerWidth<=360?message.split(" · ")[0].replace(/^已保存 .*$/u,"已保存")
+    .replace("笔记已保存","已保存").replace("已移到回收站","已移入回收站"):message;
   el.append(status);
   document.querySelector(".app .masthead").after(el);
   const pending=entries.filter(e=>e.note.version).map(({note,base})=>({
@@ -109,19 +111,34 @@ export function notifyUndo(message,entries) {
         pending.shift();
         if (owner===state.currentUser) document.dispatchEvent(new CustomEvent("notebook-change",{detail:id}));
       }
+      if (owner!==state.currentUser) return;
+      await refreshNotes();
+      if (owner!==state.currentUser || !el.isConnected) return;
       status.textContent="已撤销";
+      const destination=returnTo?.isConnected?returnTo:
+        byId("note-sheet")?.classList.contains("open")?byId("journal-search"):
+          document.querySelector(".reading-view[data-active] article") || document.querySelector(".answer-more");
+      if (destination?.offsetWidth) destination.focus({preventScroll:true});
+      else if (byId("journal-scroll")?.offsetWidth) byId("journal-scroll").focus();
       undo.remove();
       timer=setTimeout(close,2500);
     } catch (error) {
       status.textContent=describe(error);
       undo.disabled=false;
-    } finally {
       if (owner===state.currentUser) refreshNotes();
     }
   });
   if (pending.length) el.append(undo);
-  el.append(button("close","关闭提示",close));
+  el.append(button("close","关闭提示",()=>{
+    close();
+    const target=[returnTo,byId("journal-search"),document.querySelector(".reading-view[data-active] article"),
+      byId("problem"),byId("book-search")].find(item=>item?.isConnected && item.offsetWidth);
+    target?.focus({preventScroll:true});
+  }));
   timer=setTimeout(close,9000);
   el.onfocusin=el.onpointerenter=()=>clearTimeout(timer);
-  el.onpointerleave=()=>{if (!undo.disabled) timer=setTimeout(close,9000);};
+  el.onpointerleave=el.onfocusout=()=>{
+    clearTimeout(timer);
+    if (!undo.disabled) timer=setTimeout(close,9000);
+  };
 }

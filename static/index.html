@@ -14,9 +14,8 @@
     <header class="masthead">
       <h1 class="brand"><i data-icon="brand"></i>知页</h1>
       <nav class="primary" aria-label="主导航">
-        <button data-go="library"><i data-icon="shelf"></i>书库</button>
+        <button data-go="library"><i data-icon="shelf"></i>资料库</button>
         <button data-go="reader"><i data-icon="book"></i>研读台</button>
-        <button id="open-journal"><i data-icon="new"></i>笔记</button>
       </nav>
       <div class="tools">
         <div class="desk-tools">
@@ -43,10 +42,10 @@
       </section>
     </section>
     <main class="workspace-main">
-      <aside class="sidebar" id="shelf" aria-label="书库">
+      <aside class="sidebar" id="shelf" aria-label="资料库">
         <div class="shelf-head">
-          <button data-shelf="books" aria-pressed="true">我的书库 <span id="book-count"></span></button>
-          <button data-shelf="notes" aria-pressed="false">笔记</button>
+          <button data-shelf="books" aria-pressed="true">书籍 <span id="book-count"></span></button>
+          <button data-shelf="notes" aria-pressed="false" title="把笔记拖入研读台">笔记</button>
           <button id="open-import-top" class="icon-btn" title="导入书籍"><i data-icon="import"></i></button>
           <button id="open-import" class="btn"><i data-icon="import"></i>导入书籍</button>
         </div>
@@ -57,7 +56,8 @@
           <p id="no-books" class="empty" hidden>没有找到这本书，换个关键词试试。</p>
         </section>
         <section id="notes-pane" hidden>
-          <button id="manage-journal"><i data-icon="new"></i>管理笔记<i data-icon="arrow"></i></button>
+          <div class="note-controls"><button id="quick-note"><i data-icon="new"></i>新建</button><button id="open-journal">管理笔记<i data-icon="arrow"></i></button></div>
+          <label class="search"><i data-icon="search"></i><input type="search" id="note-search" aria-label="搜索最近笔记" placeholder="搜索最近笔记"></label>
           <p class="notes-status" id="notes-status"></p>
           <ul id="notes-list"><li><p class="empty">正在加载笔记…</p></li></ul>
         </section>
@@ -66,8 +66,7 @@
       <section id="reader" aria-label="正文阅读">
         <header class="bar">
           <i data-icon="book"></i><h2 id="current-book-title">正文阅读</h2>
-          <button id="view-original" title="查看原件" hidden><i data-icon="page"></i>原件</button>
-          <button id="ask-from-selection" disabled title="选中正文后提问"><i data-icon="select"></i>划词提问</button>
+          <button id="view-original" title="查看原件" aria-label="查看原件" hidden><i data-icon="page"></i>原件</button>
           <button id="type-settings" title="阅读设置">Aa</button>
         </header>
         <article class="book-stream empty" id="reader-body" tabindex="0">正在打开书库…</article>
@@ -97,7 +96,6 @@
                 <button type="button" id="clear-passage">清除</button>
               </div>
               <div class="scope-row">
-                <span id="scope-name" class="assistive" aria-live="polite"></span>
                 <button id="jump-bottom" class="jump-bottom" type="button" aria-label="最新消息" title="最新消息"><i data-icon="down"></i></button>
               </div>
             </div>
@@ -118,6 +116,7 @@
               <div class="mode-row">
                 <button id="add-book" type="button" aria-label="添加资料" title="添加资料（#）" aria-haspopup="listbox"><i data-icon="plus"></i></button>
                 <button id="deep-ask" type="button" aria-pressed="false" title="多次查阅所选资料，交叉核对答案"><i data-icon="research"></i>深入查证</button>
+                <span id="scope-name" class="assistive" aria-live="polite"></span>
                 <button type="button" id="question-size" aria-controls="problem" aria-expanded="false">展开</button>
                 <button class="btn" id="go" type="submit" aria-label="发送问题" title="发送问题（Enter）"><i data-icon="send"></i></button>
               </div>
@@ -156,7 +155,7 @@
       </aside>
     </main>
     <nav class="mobile-tabs" aria-label="切换工作区">
-      <button data-go="library"><i data-icon="shelf"></i>书库</button>
+      <button data-go="library"><i data-icon="shelf"></i>资料库</button>
       <button data-go="reader"><i data-icon="book"></i>阅读</button>
       <button data-go="chat"><i data-icon="chat"></i>问答</button>
       <button data-go="sources"><i data-icon="quote"></i>来源</button>
@@ -165,6 +164,11 @@
   </div>
   <dialog id="settings" aria-labelledby="settings-title"></dialog>
 
+  <div id="reader-pick" class="pick-tools" role="group" aria-label="正文选区" hidden>
+    <button id="reader-copy" type="button"><i data-icon="copy"></i>复制</button>
+    <button id="reader-note" type="button"><i data-icon="save"></i>存笔记</button>
+    <button id="ask-from-selection" type="button" disabled><i data-icon="chat"></i>问 AI</button>
+  </div>
   <div id="pick-tools" class="pick-tools" role="group" aria-label="选文操作" hidden>
     <button id="pick-copy" type="button" title="复制选文"><i data-icon="copy"></i></button>
     <button id="add-excerpt" type="button" title="用选文追问"><i data-icon="chat"></i>追问</button>

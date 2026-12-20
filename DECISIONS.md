@@ -36,3 +36,7 @@
 | 2026-12-20 | 网页和助手如何认领笔记 | 由服务端将已登录账号编号传到笔记工具，按编号分目录，列表与详情只读普通文件。仅个人站的原拥有者沿用旧目录 | [Python 路径与文件类型](https://docs.python.org/3.13/library/pathlib.html#pathlib.Path.stat) | 登录名可改，工具参数由模型生成。旧文件无账号字段，通用站不自动分配 |
 | 2026-12-20 | 旧资料由谁继承 | 只让已核定的个人站原账号继承原目录和旧式会话。通用站用登录编号分开同名书，按读者限制目录、原件和检索，向用户返回原书名 | [MySQL 字符串比较](https://dev.mysql.com/doc/refman/8.4/en/string-comparison-functions.html) | 不根据登录名或同名书推断旧数据归属。注册与独立配额另行评估 |
 | 2026-12-20 | 外部工具可以读哪些资料 | stdio 工具按本机明确指定的公开文件名单独检索，默认空集。预加载本地依赖后再启动标准输入输出 | [MCP 授权规范](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization) | 工具没有网页读者身份，不能复用网页上传目录或私有检索缓存。公开文件检索失去混合召回，需要按任务评估 |
+| 2026-12-20 | 笔记编辑后如何定位来源 | 连同 Markdown 保存逐处标签位置、文档、版本、页与片段标识。重新打开时核对片段摘要，匹配后按同版取页 | [W3C 文本选择器](https://www.w3.org/TR/annotation-model/#text-quote-selector) | 书名与页码不能唯一定位片段。位置随编辑变化，无法确认的标签仅保留文字 |
+| 2026-12-20 | 批量整理多个回答 | 在原会话中选择，仅在预览时调整输出顺序，按会话保存草稿 | [上下文操作模式](https://developer.android.com/develop/ui/views/components/menus) | 勾选后移动列表会使用户丢失定位，长对话更难区分同题回答 |
+| 2026-12-20 | 笔记与原文之间的返回路径 | 浏览器记录页面内令牌，原书和用户状态留在内存，返回时核对账号及出处 | [浏览器会话历史](https://developer.mozilla.org/en-US/docs/Web/API/History_API/Working_with_the_History_API) | 直接监听鼠标按键无法覆盖浏览器前进后退和键盘。正文不应写入地址或历史数据 |
+| 2026-12-20 | 书和笔记共用阅读区 | 标签表示已打开的资料，分割树记录方向、比例和资料标识。预览与落点复用同一组尺寸计算，空间不足时保留布局并只显示活动页 | [Obsidian 标签分组](https://help.obsidian.md/tabs) · [WAI 分隔条](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/) | 阅读焦点和问答书独立。合并布局只改变显示，另行指定问答书才能更换默认范围 |

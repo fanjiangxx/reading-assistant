@@ -20,7 +20,7 @@ function pick(d,quote){
   const node=d.get("reader-body");
   node.nodeType=1;
   d.context.getSelection=()=>({rangeCount:1,toString:()=>quote,
-    getRangeAt:()=>({commonAncestorContainer:node})});
+    getRangeAt:()=>({commonAncestorContainer:node,toString:()=>quote})});
   d.document.dispatchEvent(new Event("selectionchange"));
   d.get("ask-from-selection").click();
   assert.equal(d.state.liveSelection,quote);

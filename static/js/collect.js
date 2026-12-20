@@ -3,14 +3,32 @@ import { paintRich } from "./markdown.js";
 import { refreshNotes } from "./notes.js";
 import { state, thread } from "./state.js";
 
-const clips=new WeakMap();
-export function registerClip(row,clip) {
-  clips.set(row,clip);
-}
+import { joinedNotes, noteContent as clips } from "./note-links.js";
+import { chooseTurns } from "./select-turns.js";
 
 export function collect(anchor) {
   if (!anchor.valid()) return;
-  const opener=[...thread.querySelectorAll(".assistant-turn")].find(row=>clips.get(row)===anchor)?.querySelector(".answer-more");
+  const options=[];
+  let opener;
+  for (const row of thread.querySelectorAll(".assistant-turn")) {
+    const c=clips.get(row);
+    if (!c?.valid()) continue;
+    if (c===anchor) opener=row.querySelector(".answer-more");
+    const excerpt=c.excerpt;
+    options.push({question:c.question,answer:excerpt.text,excerpt,origin:c.origin,index:options.length,chosen:c===anchor,row});
+  }
+  if (!opener) return;
+  const slot=draftSlot("collect."+JSON.stringify([state.selectedBook,state.currentSessionId]));
+  const previous=draftSlot("collect");
+  const legacy=previous.read();
+  if (legacy?.queue?.length && legacy.doc===state.selectedBook && legacy.session===state.currentSessionId &&
+      !slot.read() && slot.save(legacy)) previous.clear();
+  const held=slot.read();
+  if (held?.queue?.length) return previewTurns(held.options,slot,opener,held);
+  chooseTurns(options,slot,opener,previewTurns);
+}
+
+function previewTurns(selected,slot,opener,held,returnToSelection,finish) {
   const dialog=document.createElement("dialog");
   dialog.className="collect";
   dialog.setAttribute("aria-labelledby","collect-label");
@@ -32,16 +50,15 @@ export function collect(anchor) {
   const session=state.currentSessionId, user=state.currentUser, doc=state.selectedBook;
   let sourceBook=doc;
   const valid=()=>dialog.open && session===state.currentSessionId && user===state.currentUser && doc===state.selectedBook;
-  const slot=draftSlot("collect");
-  const held=slot.read();
   let queue=null, stored=[], working=false, sequence=0, timer;
-  const options=[...thread.querySelectorAll(".assistant-turn")].map(row=>clips.get(row))
-    .filter(c=>c?.valid()).map((c,index)=>({question:c.question,answer:c.answer,origin:c.origin,index,chosen:c===anchor}));
-  let selected=options.filter(c=>c.chosen);
   const text=c=>pairs.checked && c.question ? "## "+c.question+"\n\n"+c.answer : c.answer;
   function close(event) {
     dialog.close();
-    if (!event && opener?.isConnected) opener.focus({preventScroll:true});
+    if (!event && returnToSelection && !queue && !discarded) returnToSelection();
+    else {
+      finish?.();
+      if (!event && opener?.isConnected) opener.focus({preventScroll:true});
+    }
     dialog.remove();
     clearTimeout(timer);
     for (const event of ["book-changed","account-clearing"]) document.removeEventListener(event,close);
@@ -50,8 +67,10 @@ export function collect(anchor) {
   const exit=button("close","关闭",()=>{if (!working) close();});
   get("header").append(exit);
   dialog.oncancel=e=>{e.preventDefault();if (!working) close();};
+  let dirty=!!held, discarded=false, manualOrder=!!held?.manualOrder;
   function remember() {
-    if (!slot.save({doc:sourceBook,session,options:selected,mode:mode.value,pairs:pairs.checked,
+    if (!dirty && !queue) return;
+    if (!slot.save({doc:sourceBook,session,manualOrder,options:selected,mode:mode.value,pairs:pairs.checked,
       title:name.value,queue,stored,search:search.value,target:select.value})) {
       info.textContent="浏览器无法保留草稿，请勿刷新。";
     }
@@ -66,28 +85,19 @@ export function collect(anchor) {
     else if (info.textContent.startsWith("每次最多")) info.textContent="";
     submit.textContent=mode.value==="separate"?"保存 "+count+" 篇":mode.value==="append"?"追加":"保存";
     list.replaceChildren();
-    for (const c of [...selected,...options.filter(c=>!c.chosen)]) {
+    for (const c of selected) {
       const row=document.createElement("div");
       const label=document.createElement("label");
-      const box=document.createElement("input");
-      box.type="checkbox";
-      box.checked=c.chosen;
-      box.dataset.index=c.index;
-      box.onchange=()=>{
-        c.chosen=box.checked;
-        if (c.chosen) selected.push(c);
-        else selected=selected.filter(q=>q!==c);
-        redraw();
-        list.querySelector('[data-index="'+c.index+'"]').focus();
-      };
-      const caption=(c.index+1)+" · "+shortTitle(c.question || c.answer);
-      label.append(box,caption);
+      label.textContent=shortTitle(c.question || c.answer);
+      label.tabIndex=-1;
+      label.dataset.index=c.index;
       row.append(label);
-      if (c.chosen && count>1) {
+      if (count>1) {
         const position=selected.indexOf(c);
         for (const step of [-1,1]) {
           const next=position+step;
           const move=button("",step<0?"上移":"下移",()=>{
+            dirty=manualOrder=true;
             [selected[next],selected[position]]=[selected[position],selected[next]];
             redraw();
             list.querySelector('[data-index="'+c.index+'"]').focus();
@@ -139,22 +149,24 @@ export function collect(anchor) {
     timer=setTimeout(targets,170);
   };
   select.onchange=pairs.onchange=redraw;
-  name.oninput=remember;
+  name.oninput=()=>{dirty=true;remember();};
+  dialog.addEventListener("change",()=>{dirty=true;},true);
   function prepare() {
     const title=name.value.trim() || shortTitle(selected[0].question || selected[0].answer);
     if (mode.value==="separate") {
       return selected.map(c=>({payload:operation("create",{doc_id:sourceBook,title:shortTitle(c.question || c.answer),
-        body:text(c),origins:[c.origin]})}));
+        ...joinedNotes([c],pairs.checked)})}));
     }
-    const value={body:selected.map(text).join("\n\n"),origins:selected.map(c=>c.origin)};
+    const value=joinedNotes(selected,pairs.checked);
     if (mode.value==="append") {
       const base=select.selectedOptions[0].dataset.version;
       return [{id:select.value,payload:operation("append",{...value,base})}];
     }
     return [{payload:operation("create",{...value,doc_id:sourceBook,title})}];
   }
-  const discard=button("","放弃草稿",()=>{
+  const discard=button("","取消整理",()=>{
     if (working) return;
+    discarded=true;
     slot.clear();
     if (stored.length) notifyUndo("已保存 "+stored.length+" 篇",stored);
     close();
@@ -198,42 +210,20 @@ export function collect(anchor) {
       if (user===state.currentUser && stored.length) refreshNotes();
     }
   };
-  function resume() {
-    sourceBook=held.doc;
-    selected=held.options;
-    const remaining=sourceBook===doc && session===held.session ?
-      options.filter(c=>!selected.some(x=>x.index===c.index)).map(c=>({...c,chosen:false})) : [];
-    options.splice(0,options.length,...selected,...remaining);
-    mode.value=held.mode;
-    pairs.checked=held.pairs;
-    name.value=held.title;
-    queue=held.queue;
-    stored=held.stored;
-    search.value=held.search;
-    redraw();
-    if (queue) pending();
-    else if (mode.value==="append") targets(held.target);
-  }
   dialog.showModal();
-  name.value=shortTitle(anchor.question || anchor.answer);
-  if (held?.options) {
-    const prompt=nodePrompt();
-    get(".collect-view").hidden=submit.hidden=discard.hidden=true;
-    get("footer").before(prompt);
-    prompt.querySelector("button").focus();
-    function nodePrompt() {
-      const root=document.createElement("div");
-      root.className="recover-collection";
-      const label=document.createElement("p");
-      label.textContent="继续《"+held.doc+"》的整理草稿？";
-      const begin=fn=>()=>{
-        root.remove();
-        get(".collect-view").hidden=submit.hidden=discard.hidden=false;
-        fn();
-        (queue?submit:name.hidden?mode:name).focus();
-      };
-      root.append(label,button("","继续整理",begin(resume)),button("","放弃并重新选择",begin(redraw)));
-      return root;
-    }
-  } else redraw();
+  mode.value=held?.mode || "merge";
+  pairs.checked=held?.pairs ?? true;
+  name.value=held?.title ?? shortTitle(selected[0].question || selected[0].answer);
+  queue=held?.queue || null;
+  stored=held?.stored || [];
+  search.value=held?.search || "";
+  if (queue) discard.textContent="放弃剩余项";
+  else if (returnToSelection) {
+    const back=button("left","继续选择",()=>{if (!working) close();},true);
+    get("footer").prepend(back);
+  }
+  redraw();
+  if (queue) pending();
+  else if (mode.value==="append") targets(held?.target);
+  (queue?submit:name.hidden?mode:name).focus();
 }

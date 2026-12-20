@@ -1,3 +1,4 @@
+import { icon } from "./illustrations.js";
 import { paintRich } from "./markdown.js";
 import {
   closeNoteSheetBtn,
@@ -22,10 +23,14 @@ function setNotesStatus(text, kind) {
   notesStatus.className = "notes-status" + (kind ? " " + kind : "");
 }
 
-export function closeNoteSheet() {
+export function cancelNoteRead() {
   selection++;
   setNotesStatus("");
   selectedId = "";
+}
+
+export function closeNoteSheet() {
+  cancelNoteRead();
   if (noteSheetBody) noteSheetBody.replaceChildren();
   if (noteSheetTitle) noteSheetTitle.textContent = "";
   if (noteSheetPath) noteSheetPath.textContent = "";
@@ -116,24 +121,44 @@ function noteRow(note) {
   btn.type = "button";
   btn.dataset.noteId = note.id;
   btn.dataset.noteRef = note.ref;
+  const books=new Set([note.doc_id,...[...(note.origins || []),...(note.anchors || [])].map(o=>o.doc)].filter(Boolean));
+  btn.noteGroups=[...books].map(doc=>"book:"+doc).concat((note.tags || []).map(tag=>"tag:"+tag));
+  if (!books.size) btn.noteGroups.push("unbound");
   btn.textContent = note.title || note.id;
   const meta = document.createElement("span");
   meta.className = "note-meta";
-  meta.textContent = [note.doc_id || "", String(note.created || "").slice(0, 19)]
-    .filter(Boolean).join(" · ");
+  meta.textContent = [note.doc_id, ...(note.tags || []).map(t=>"#"+t),
+    String(note.updated || note.created || "").slice(0, 10)].filter(Boolean).join(" · ");
+  meta.title=meta.textContent;
   btn.append(meta);
   btn.title = note.preview || "";
   btn.addEventListener("click", () => {
-    if (row.parentElement === notesList) openNoteById(note.id);
+    if (row.parentElement === notesList)
+      document.dispatchEvent(new CustomEvent("read-note",{detail:{ref:note.ref}}));
   });
-  row.appendChild(btn);
+  const manage=document.createElement("button");
+  manage.className="manage-entry";
+  manage.type="button";
+  manage.title="管理 · "+(note.title || note.id);
+  manage.setAttribute("aria-label",manage.title);
+  manage.innerHTML=icon("new");
+  manage.addEventListener("click",()=>{
+    if (row.parentElement===notesList) openNoteById(note.id);
+  });
+  row.append(btn,manage);
   notesList.appendChild(row);
 }
 
 function showCatalog(items, complete, skipped, message) {
   if (selectedId && !items.some(item => item.id === selectedId)) {
-    closeNoteSheet();
-    setNotesStatus("当前笔记未在本次列表中确认。");
+    if (state.journalOpen && noteSheet.classList.contains("open")) {
+      // The editor owns its own versioned record and may have moved it to trash.
+      selectedId="";
+      setNotesStatus("");
+    } else {
+      closeNoteSheet();
+      setNotesStatus("当前笔记未在本次列表中确认。");
+    }
   }
   document.dispatchEvent(new CustomEvent("view-catalog", {
     detail:{kind:"note", items, complete, skipped}
@@ -159,7 +184,7 @@ export async function refreshNotes({valid = () => true} = {}) {
   const user = state.currentUser, request = ++listRequest;
   const current = () => state.currentUser === user && request === listRequest && valid();
   try {
-    const res = await fetch("/notes?limit=30", {cache:"no-store"});
+    const res = await fetch("/notes?limit=200", {cache:"no-store"});
     const data = await res.json();
     if (!current()) return;
     const legacy = data?.ok === undefined && data?.skipped === undefined && data?.complete === undefined;

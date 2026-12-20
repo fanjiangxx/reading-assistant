@@ -130,7 +130,7 @@ export function setSelectedBook(name) {
     return Promise.resolve();
   }
   showEmptyThread("正在读取会话…",true);
-  loadBook(state.selectedBook);
+  state.readerReady=loadBook(state.selectedBook);
   // 换书必须换会话：否则会拿 A 书的历史去问 B 书。
   return enterBookSessions(state.selectedBook).finally(() => {
     if (switchToken === state.bookSwitchToken) {

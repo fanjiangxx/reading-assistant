@@ -36,7 +36,9 @@ exports.fixture=(url,req,res)=>{
     return json({ok:true,text,char_count:text.length});
   }
   if (route==="/book/locate") return json({ok:true,doc_id:doc,chunk_id:url.searchParams.get("chunk_id"),
-    page:9,start:context.length,end:context.length+passages[index].length});
+    page:9,start:context.length,end:context.length+passages[index].length,
+    char_count:context.length*2+passages[index].length+2,
+    span_sha256:require("node:crypto").createHash("sha256").update(passages[index]).digest("hex")});
   return false;
 };
 
@@ -116,13 +118,17 @@ exports.check=async({js,load,click,size,drag,press,until,settle,send,shot,text,a
     const v=await read();
     console.log(label,JSON.stringify([v.active,v.rowVisible,v.marked,v.top,v.sourceTop]));
     check(v.count===1 && v.active==="dock_"+i && v.doc===books[n] && v.rowVisible,label+" source");
-    check(v.marked && v.text===passages[n] && v.meta.includes(books[n].slice(0,-4)),label+" evidence");
+    // A PDF without a persisted source identity cannot be highlighted as verified.
+    const correct=legacy ? !v.marked && !v.text && v.meta.includes("未能核实") :
+      v.marked && v.text===passages[n];
+    check(correct && v.meta.includes(books[n].slice(0,-4)),label+" evidence");
     return v;
   };
   const locate=async (turn,i,n)=>{
     const before=total();
     await click(row(turn)+" .cite[data-cite-id=dock_"+i+"]");
-    await until("document.querySelector('#evidence-hit')?.textContent==="+JSON.stringify(passages[n]));
+    if (legacy) await until("document.querySelector('#evidence-meta').textContent.includes('未能核实')");
+    else await until("document.querySelector('#evidence-hit')?.textContent==="+JSON.stringify(passages[n]));
     assert.equal(total(),before+1);
     return source("locate "+turn+"/"+i,i,n);
   };

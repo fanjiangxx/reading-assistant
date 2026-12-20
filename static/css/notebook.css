@@ -4,8 +4,21 @@
 .app:has(#note-sheet.open) :is(.workspace-main,.mobile-tabs,.desk-tools) {display:none}
 .app:has(#note-sheet.open) .masthead {display:flex}
 .app:has(#note-sheet.open) .primary [data-go] {background:none;color:var(--muted);font-weight:400}
-#manage-journal {justify-content:flex-start;padding:12px 18px;color:var(--mark)}
-#manage-journal .glyph:last-child {margin-left:auto}
+.note-controls {display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:10px}
+.note-controls button {padding:6px 8px;min-height:34px;color:var(--mark);font-size:14px}
+.note-controls button:hover {background:var(--mark-soft)}
+#quick-note {background:var(--mark-soft)}
+#shelf:has(#notes-pane:not([hidden])) :is(#open-import,#open-import-top) {display:none}
+#notes-list button.manage-entry {display:inline-flex;flex:none;width:28px;padding:0;height:32px;color:var(--muted)}
+#notes-list button.manage-entry .glyph {width:15px}
+#notes-list li:has([aria-current=true]) {background:var(--mark-soft);border-radius:8px}
+#notes-list .note-meta {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#notes-list li {min-width:0}
+#notes-list [data-note-id] {font-weight:550}
+#notes-list [data-note-id] span {font-weight:400}
+[data-panel=library] #notes-list {display:grid;align-content:start;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:12px}
+[data-panel=library] #notes-list li {border:1px solid var(--line);border-radius:9px;padding-inline:5px}
+[data-panel=library] #notes-pane .search {max-width:460px}
 #journal-list,#journal-page {display:flex;flex-direction:column;min-height:0;min-width:0}
 #journal-list {background:color-mix(in srgb,var(--card) 48%,var(--paper));border-right:1px solid var(--line);overflow:auto}
 #journal-list header,#journal-list footer,#journal-bar,.collect header,.collect footer,.journal-tools,.collect-options,
@@ -108,13 +121,94 @@
   #journal-bar {min-height:40px;padding-block:2px}
 }
 
-.app:has(#note-sheet.open,#notes-pane:not([hidden])) .journal-notice {
-  position:static;transform:none;z-index:auto;flex:none;justify-content:center;
-  background:var(--mark-soft);border:0;border-radius:0;box-shadow:none;
-  max-width:100%;width:100%;padding:0 10px;color:var(--deep)
-}
 .app:has(#note-sheet.open) .primary [data-go]::after {display:none}
 #journal-actions .glyph {width:19px;height:19px}
 #journal-actions button[aria-label="版本历史"] {padding-inline:8px}
 #journal-bar .journal-tools {overflow-wrap:anywhere}
 #journal-list #journal-rows {scroll-padding-bottom:12px}
+
+#note-sheet .journal-entry {position:relative}
+#note-sheet .journal-entry .journal-row {padding-right:42px}
+#note-sheet .entry-more {position:absolute;top:7px;right:6px;min-height:32px;width:32px;padding:0;
+  color:var(--muted);font-size:20px;justify-content:center}
+@media (hover:hover) {
+  .journal-entry:not(:hover,:focus-within,:has([aria-expanded=true])) .entry-more {opacity:0}
+}
+.note-context [data-action=trash] {color:var(--err);border-top:1px solid var(--line)}
+#note-sheet.in-trash #journal-list header,#note-sheet.in-trash #journal-bar {background:var(--mark-soft);color:var(--deep)}
+#journal-heading {display:flex;align-items:center;gap:8px}
+#note-sheet.in-trash #journal-trash {font-weight:650}
+#note-sheet.in-trash #journal-new[hidden] {display:none}
+.app .journal-notice {max-width:min(94vw,26rem);font:500 .9rem/1.45 var(--sans);padding:3px 6px 3px 14px;border-radius:12px}
+.journal-notice span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#journal-scroll,#journal-rows {scroll-padding-bottom:70px}
+#note-sheet .note-cite,.md-body .note-cite {
+  display:inline;min-height:0;padding:0 3px;background:var(--mark-soft);color:var(--deep);
+  border-radius:5px;font:inherit;font-size:.86em;line-height:1.6;overflow-wrap:anywhere;text-align:left;
+}
+.note-cite:hover {text-decoration:underline}
+.note-source {width:min(800px,95vw);padding:0;background:var(--card);color:var(--ink);
+  border-radius:12px;border:1px solid var(--line);max-height:92dvh;box-shadow:var(--shadow)}
+.note-source::backdrop {background:var(--veil)}
+.note-source header {display:flex;align-items:center;justify-content:space-between;padding:10px 16px;gap:10px;border-bottom:1px solid var(--line)}
+.note-source strong {overflow-wrap:anywhere}
+.note-source button {color:var(--ink);background:none;border:0;font-size:22px;min-width:36px;min-height:36px}
+.note-source section {max-height:72dvh;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;padding:18px;line-height:1.85}
+.note-source img {display:block;width:100%;height:auto}
+
+#chat-panel.choosing-turns .ask-block,.choosing-turns .turn-tools,.selectable-turn .role::before {display:none}
+#thread .selectable-turn {cursor:pointer;position:relative;border-radius:9px}
+#thread .chosen-turn {background:color-mix(in srgb,var(--mark) 8%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--mark) 8%,transparent)}
+#thread input.pick-turn {width:18px;height:18px;min-width:18px;accent-color:var(--mark);cursor:pointer}
+.selection-bar {border-top:1px solid var(--line);padding:8px 12px;display:grid;gap:4px;font:14px/1.4 var(--sans);background:var(--paper)}
+.selection-bar>div {display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.selection-bar output {margin-right:auto;color:var(--deep);font-weight:600}
+.selection-bar button {min-height:34px;border-radius:8px;padding:4px 8px;color:var(--mark)}
+.selection-bar button:hover {background:var(--mark-soft)}
+.selection-bar input {flex:1;min-width:50px;width:0;border-radius:8px;padding:6px 8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.selection-bar button.pick-save {background:var(--mark);color:var(--card);font-weight:600}
+.selection-bar button:disabled {opacity:.5}
+.collect-list>div {margin-bottom:5px;background:var(--card);overflow-wrap:anywhere}
+.collect-list label {cursor:default;font-size:14px;text-align:left}
+.collect-list button {font-size:17px}
+.collect header h2 {margin-right:auto;font-size:1.12rem}
+.collect {width:min(780px,95vw)}
+
+@media (max-width:1023px) {
+  .app .journal-notice {
+    top:8px;bottom:auto;left:10px;transform:none;max-width:calc(100vw - 164px);
+    font-size:13px;padding:1px 4px 1px 9px;gap:3px
+  }
+  .app:has(.journal-notice) .brand {visibility:hidden}
+  .app .journal-notice button {min-height:32px;padding:2px 5px}
+}
+@media (max-width:360px) {
+  #journal-bar .journal-tools button {padding-inline:5px}
+  #journal-bar .journal-tools .journal-primary {gap:3px}
+  .app .journal-notice {max-width:calc(100vw - 132px)}
+}
+@media (max-height:540px) and (max-width:1023px) {
+  .app .journal-notice {top:3px}
+}
+@media (max-height:400px) and (max-width:1023px) {
+  [data-panel=chat] .app:not(:has(#note-sheet.open)) .journal-notice {
+    position:static;align-self:center;margin:2px auto;flex:none
+  }
+}
+
+
+
+@media (min-width:1024px) {
+  .app:has(.view-strip:not([hidden])):not(:has(#note-sheet.open)) .journal-notice {bottom:60px}
+}
+@media (max-width:445px) {
+  .app:has(.journal-notice) #focus-mode span {display:none}
+  .app:has(.journal-notice) #focus-mode .glyph {display:block}
+  [data-panel=reader] .app .journal-notice {max-width:calc(100vw - 160px)}
+}
+
+#note-category {
+  align-self:flex-start;width:min(100%,460px);margin-top:7px;min-height:32px;padding:3px 6px;
+  color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;
+  font-size:13px;text-overflow:ellipsis
+}

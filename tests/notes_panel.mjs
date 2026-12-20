@@ -95,16 +95,18 @@ async function app() {
     }
   });
   const stubs={
+    "illustrations.js":"export const icon=()=>''",
     "docking.js":'export const contains=()=>true,bindDocking=(el,id,fn)=>onDrop(fn),bindChoices=()=>()=>{},bindColumns=()=>({order:[],arrange(){}}),action=c=>{const b=document.createElement("button");b.className=c;return b}',
     "library.js":"export const setSelectedBook=()=>{}",
     "position.js":"export const trackPosition=(a,b,c,d,f)=>({ready(){f(0)},dispose(){}})",
     "reader.js":"export const paintReadingView=()=>{},extendReadingWindow=()=>{}",
+    "note-links.js":"export const paintNote=(el,note)=>{el.textContent=note.body}",
     "markdown.js":"export const escapeHtml=String,paintRich=(el,raw)=>{el.textContent=raw}"
   };
   const modules=new Map();
   function module(key){
     const name=key.slice(2);
-    assert.ok(Object.hasOwn(stubs,name)||["state.js","notes.js","workbench.js","reading-view.js","reading-layout.js"].includes(name));
+    assert.ok(Object.hasOwn(stubs,name)||["state.js","notes.js","workbench.js","split-layout.js","reading-view.js","reading-layout.js"].includes(name));
     if(!modules.has(key)) modules.set(key,new vm.SourceTextModule(stubs[name]??readFileSync("static/js/"+name,"utf8"),{context,identifier:key}));
     return modules.get(key);
   }
@@ -116,6 +118,7 @@ async function app() {
   }
   const {state,prepareStorage}=await use("./state.js");
   const notes=await use("./notes.js");
+  $("#reader").append($("#reader .bar"));
   const bench=await use("./workbench.js");
   const user={id:"1",username:"one"};
   await prepareStorage(user);
@@ -134,7 +137,7 @@ async function app() {
   const button=k=>list.querySelectorAll("[data-note-id]").find(el=>el.dataset.noteId===k);
   const send=(...args)=>queue.push(...args.map(x=>typeof x==="string"?data[x]:x));
   const load=r=>{send(r);return notes.refreshNotes()};
-  const choose=(k,r)=>{send(r);button(k).click()};
+  const choose=(k,r)=>{send(r);button(k).parentElement.querySelector(".manage-entry").click()};
   const status=()=>$("#notes-status").textContent;
   const body=()=>$("#note-sheet-body").textContent;
   const open=()=>$("#note-sheet").classList.contains("open");
@@ -176,7 +179,7 @@ for(const [name,packet,pattern,count] of [
 ])tests[name]=async e=>{
   await e.load(packet);
   assert.equal(e.calls.length,1);
-  assert.equal(e.calls[0][0],"/notes?limit=30");
+  assert.equal(e.calls[0][0],"/notes?limit=200");
   assert.equal(e.list.querySelectorAll("[data-note-id]").length,count);
   assert.match(e.list.textContent,pattern);
   if(name!=="empty"){
@@ -221,6 +224,18 @@ for(const name of ["race","close","book","account"])tests[name]=async e=>{
   assert.equal(e.open(),name==="race");
   assert.equal(e.calls.length,name==="race"?3:2);
 };
+tests["edit-race"]=async e=>{
+  await e.load("mixed");
+  const slow=Promise.withResolvers();
+  e.choose(a,slow.promise);
+  await tick();
+  e.notes.cancelNoteRead();
+  slow.resolve(data.detail_a);
+  await tick();
+  assert.equal(e.open(),false);
+  assert.equal(e.body(),"");
+  assert.equal(e.status(),"");
+};
 tests["list-race"]=async e=>{
   const slow=Promise.withResolvers();
   const old=e.load(slow.promise);
@@ -256,7 +271,7 @@ for(const name of ["double","save-refresh"])tests[name]=async e=>{
   assert.equal(e.body(),"a");
   assert.match(e.list.textContent,name==="double"?/未能读取/:/加载失败/);
   assert.ok(!e.save.disabled);
-  assert.deepEqual(e.calls.map(c=>c.slice(0,2)),[["/notes","POST"],["/notes?limit=30","GET"],["/notes/"+encodeURIComponent(a),"GET"]]);
+  assert.deepEqual(e.calls.map(c=>c.slice(0,2)),[["/notes","POST"],["/notes?limit=200","GET"],["/notes/"+encodeURIComponent(a),"GET"]]);
 };
 for(const name of ["save-book","save-account","save-select","save-close","save-session"])tests[name]=async e=>{
   await e.load("mixed");

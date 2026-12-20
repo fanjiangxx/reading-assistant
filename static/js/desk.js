@@ -14,7 +14,7 @@ const root = document.documentElement;
 const prefs = readPrefs();
 const width = () => root.clientWidth;
 let view = "desk", tab = "reader";
-let shelf = "books";
+let shelf = "books", reading=false;
 let maximized = false;
 let comparison=null;
 const columns=()=>workspaceColumns(prefs,width(),comparison);
@@ -96,7 +96,7 @@ function navigate(target, reveal=true) {
       save();
     }
   }
-  if (view === "library") setShelf("books");
+  if (view === "library" && !state.currentUser) setShelf("books");
   paint();
 }
 
@@ -120,6 +120,12 @@ function search() {
   $("#resume").hidden = !state.selectedBook || !!q;
 }
 
+function readingChanged(hasView) {
+  reading=hasView;
+  all("nav [data-go]:not([data-go=library])").forEach(btn=>{
+    btn.disabled=!state.selectedBook && !(reading && btn.dataset.go==="reader");
+  });
+}
 function bookChanged() {
   const name = state.selectedBook;
   $("#resume strong").textContent = name.replace(/\.[^.]+$/, "");
@@ -127,19 +133,61 @@ function bookChanged() {
   $("#scope-name").title = name;
   input.placeholder=name ? "向《"+shortBookName(name)+"》提问…" : "向这本书提问…";
   for (const id of ["go","add-book","new-session","problem"]) $("#"+id).disabled = !name;
-  all("nav [data-go]:not([data-go=library])").forEach(btn=>btn.disabled=!name);
+  readingChanged(reading);
   search();
   if (!name) navigate("library");
 }
 
 function bindShelf() {
   all("[data-shelf]").forEach(b=>b.onclick=()=>setShelf(b.dataset.shelf));
+  const noteSearch=$("#note-search"), notes=$("#notes-list");
+  const category=document.createElement("select");
+  category.id="note-category";
+  category.setAttribute("aria-label","按书籍或标签筛选最近笔记");
+  noteSearch.closest("label").after(category);
+  const empty=document.createElement("p");
+  empty.className="empty";
+  empty.textContent="没有匹配的笔记";
+  empty.hidden=true;
+  notes.after(empty);
+  function filterNotes() {
+    const q=noteSearch.value.trim().toLowerCase();
+    let hits=0;
+    for (const btn of notes.querySelectorAll("[data-note-id]")) {
+      const row=btn.closest("li");
+      const groups=btn.noteGroups;
+      const match=!q || [btn.textContent,btn.title,...groups].join(" ").toLowerCase().includes(q);
+      row.hidden=!match || !!category.value && !groups.includes(category.value);
+      if (!row.hidden) hits++;
+    }
+    empty.hidden=(!q && !category.value) || !!hits;
+  }
+  function categories() {
+    const chosen=category.value;
+    const values=new Set([...notes.querySelectorAll("[data-note-id]")].flatMap(btn=>btn.noteGroups));
+    category.replaceChildren(new Option("全部最近笔记",""));
+    if (values.has("unbound")) category.add(new Option("未关联书籍","unbound"));
+    for (const [prefix,name] of [["book:","书籍"],["tag:","标签"]]) {
+      const group=document.createElement("optgroup");
+      group.label=name;
+      for (const key of [...values].sort((a,b)=>a.localeCompare(b,"zh"))) {
+        if (key.startsWith(prefix)) group.append(new Option(key.slice(prefix.length),key));
+      }
+      if (group.children.length) category.append(group);
+    }
+    category.value=values.has(chosen)?chosen:"";
+    category.hidden=!values.size || values.size===1 && values.has("unbound");
+    filterNotes();
+  }
+  category.onchange=noteSearch.oninput=filterNotes;
+  categories();
+  new MutationObserver(categories).observe(notes,{childList:true});
   $("#book-search").oninput = search;
-  $("#book-search").addEventListener("keydown",e=>{
+  for (const field of [$("#book-search"),noteSearch]) field.addEventListener("keydown",e=>{
     if (e.key === "Escape" && e.target.value) {
       e.preventDefault();
       e.target.value = "";
-      search();
+      field.oninput();
     }
   });
   $("#resume").onclick = () => {
@@ -160,7 +208,10 @@ function bindShelf() {
   document.addEventListener("account-clearing",()=>{
     $("#scope-name").textContent=$("#scope-name").title="";
     $("#reader-meta").textContent=$("#resume strong").textContent="";
-    $("#notes-status").textContent="";
+    $("#notes-status").textContent=noteSearch.value="";
+    empty.hidden=category.hidden=true;
+    category.replaceChildren();
+    setShelf("books");
   });
   const thread=$("#thread");
   bindComparison(thread);
@@ -315,7 +366,11 @@ export function bindDesk() {
   bindWorkbench(()=>{
     if ($("#reader").hidden) navigate("reader");
     else if (!comparison) tab="reader";
-  });
+  },()=>{
+    const fitted=columns(),desktop=width()>=1024;
+    return {left:0,top:0,width:width()-(desktop?fitted.left+fitted.right:0),
+      height:Math.max(0,$(".workspace-main").clientHeight-(desktop?56:48))};
+  },readingChanged);
   $("#question-size").onclick = ({currentTarget:button}) => {
     const expand = button.getAttribute("aria-expanded") !== "true";
     button.setAttribute("aria-expanded",String(expand));

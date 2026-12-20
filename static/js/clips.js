@@ -1,10 +1,11 @@
-import { collect, registerClip } from "./collect.js";
+import { answerExcerpt, bindExcerpt, noteContent } from "./note-links.js";
+import { collect } from "./collect.js";
 import { notifyUndo, operation } from "./journal.js";
 import { icon } from "./illustrations.js";
-import { showToast } from "./library.js";
+import { setSelectedBook, showToast } from "./library.js";
 import { saveNote } from "./notes.js";
 import { tableMarkdown } from "./reading-layout.js";
-import { accountKey, evidenceBody, noteReference, state, thread, turnProofs } from "./state.js";
+import { accountKey, readerBody, evidenceBody, noteReference, state, thread, turnProofs } from "./state.js";
 
 const get=id=>document.getElementById(id);
 
@@ -37,6 +38,20 @@ function place(panel,rect,above) {
   const y=above && top>6 || bottom+height>innerHeight ? top : bottom;
   panel.style.left=Math.max(6,Math.min(x,innerWidth-width-6))+"px";
   panel.style.top=Math.max(6,Math.min(y,innerHeight-height-6))+"px";
+}
+
+function placeSelection(toolbar,rect) {
+  const range=window.getSelection().getRangeAt(0);
+  const node=range.commonAncestorContainer;
+  const grid=(node.nodeType===1?node:node.parentElement)?.closest(".reading-grid");
+  const table=grid?.getBoundingClientRect();
+  if (table && rect.bottom+toolbar.offsetHeight+8<innerHeight) {
+    // Keep the column headings readable when the selected row is just below them.
+    const bottom=table.bottom-rect.bottom<32 && table.bottom+toolbar.offsetHeight+8<innerHeight?table.bottom:rect.bottom;
+    place(toolbar,{left:rect.left,right:rect.right,top:rect.top,bottom},false);
+  } else if (table && table.top>toolbar.offsetHeight+8 && rect.top-table.top<toolbar.offsetHeight+8) {
+    place(toolbar,table,true);
+  } else place(toolbar,rect,true);
 }
 
 function menuFor(button,menu) {
@@ -96,7 +111,7 @@ function editor() {
     const payload={title:title.value.trim(),body:body.value.trim(),doc_id:clip.doc};
     const fingerprint=JSON.stringify(payload);
     if (fingerprint!==request?.fingerprint) request={fingerprint,op:operation("create",{
-      origins:[clip.origin || {doc:clip.doc}]
+      origins:[clip.origin || {doc:clip.doc}],anchors:bindExcerpt(clip,payload.body)
     })};
     payload.operation=request.op;
     title.readOnly=body.readOnly=true;
@@ -176,19 +191,6 @@ function bookmarks() {
   };
 }
 
-function readableAnswer(row,text) {
-  const proof=turnProofs.get(row);
-  if (!proof?.currentTurn()) return text;
-  // Only rewrite ranges bound by the answer parser. Keep code and literal labels.
-  for (const {from,to,raw,link} of [...proof.inline].reverse()) {
-    const source=link?.source, info=source?.info;
-    if (!source?.key || !info || text.slice(from,to)!==raw) continue;
-    const title=source.title || info.doc_id;
-    text=text.slice(0,from)+"〔《"+title+"》第 "+info.page+" 页〕"+text.slice(to);
-  }
-  return text;
-}
-
 function bindAnswers(edit) {
   const favorite=bookmarks();
   state.answerActions=(row,round,answer,turn)=>{
@@ -197,9 +199,10 @@ function bindAnswers(edit) {
     const question=round?.question || "";
     const valid=()=>user===state.currentUser && sid===state.currentSessionId && doc===state.selectedBook && thread.contains(row);
     const origin={doc,label:heading(question || answer),session:sid || "",turn:turn || "",edition:state.reading?.doc===doc ? state.reading.version || "" : ""};
-    const clip={question,doc,valid,origin,get answer(){return readableAnswer(row,answer)}};
+    const clip={question,doc,valid,origin,get answer(){return this.excerpt.text},
+      get excerpt(){return answerExcerpt(turnProofs.get(row),answer)}};
+    noteContent.set(row,clip);
     if (turn) row.dataset.noteTurn=turn;
-    registerClip(row,clip);
     const actions=row.querySelector(".turn-tools") || document.createElement("div");
     if (actions.querySelector(".clip-note")) return;
     actions.className="turn-tools";
@@ -277,7 +280,7 @@ function bindPick(edit) {
       edit({doc,source:label,origin:{doc,page:source.info.page,edition:source.edition?.version || ""},answer:quote+"\n\n— "+label,valid});
     };
     toolbar.hidden=false;
-    place(toolbar,rect,true);
+    placeSelection(toolbar,rect);
   };
 }
 
@@ -285,4 +288,90 @@ export function bindClips() {
   const edit=editor();
   bindAnswers(edit);
   bindPick(edit);
+  bindReaderPick(edit);
+}
+
+function bindReaderPick(edit) {
+  const toolbar=get("reader-pick"), ask=get("ask-from-selection");
+  let picked, dragging=false, frame;
+  function hide() {
+    picked=null;
+    toolbar.hidden=true;
+    cancelAnimationFrame(frame);
+  }
+  function refresh() {
+    if (dragging || toolbar.contains(document.activeElement) && !toolbar.hidden) return;
+    const selection=window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return hide();
+    const range=selection.getRangeAt(0), root=range.commonAncestorContainer;
+    const article=(root.nodeType===1?root:root.parentElement)?.closest("#reader-body,article[data-reading-book]");
+    const text=range.toString().trim(), main=article===readerBody;
+    const doc=main?state.selectedBook:article?.dataset.readingBook;
+    if (!doc || !text || !article?.offsetWidth || article.classList.contains("empty")) return hide();
+    const edition=main?state.reading?.version:article.dataset.edition;
+    const owner=state.currentUser;
+    const valid=()=>owner===state.currentUser && article.isConnected &&
+      (main?doc===state.selectedBook && state.reading?.version===edition:article.dataset.edition===edition);
+    const rect=range.getBoundingClientRect();
+    if (!rect.height || rect.bottom<=0 || rect.top>=innerHeight) return hide();
+    picked={doc,edition,text,owner,valid};
+    ask.disabled=false;
+    toolbar.hidden=false;
+    placeSelection(toolbar,rect);
+  }
+  toolbar.onmousedown=e=>e.preventDefault();
+  get("reader-copy").onclick=()=>{
+    if (picked?.valid()) copy(get("reader-copy"),picked.text);
+  };
+  get("reader-note").onclick=()=>{
+    if (!picked?.valid()) return hide();
+    const {doc,text,edition,valid}=picked;
+    hide();
+    edit({doc,source:doc,answer:text,origin:{doc,edition:edition || ""},valid});
+  };
+  ask.addEventListener("click",async e=>{
+    if (!picked) return;
+    const {doc,edition,text,valid,owner}=picked;
+    if (!valid()) {e.stopImmediatePropagation();return hide();}
+    hide();
+    if (state.selectedBook===doc) {state.liveSelection=text;return;}
+    e.stopImmediatePropagation();
+    const switching=setSelectedBook(doc);
+    const token=state.bookSwitchToken;
+    await switching;
+    if (token!==state.bookSwitchToken || owner!==state.currentUser || doc!==state.selectedBook) return;
+    await state.readerReady;
+    if (token!==state.bookSwitchToken || owner!==state.currentUser || doc!==state.selectedBook) return;
+    if (!edition || state.reading?.version!==edition || state.reading.doc!==doc) {
+      showToast("原书已变化，请重新选取原文。","err");
+      return;
+    }
+    state.liveSelection=text;
+    ask.disabled=false;
+    ask.click();
+  },true);
+  const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(refresh);};
+  document.addEventListener("pointerdown",e=>{
+    if (!toolbar.contains(e.target)) {dragging=true;hide();}
+  },true);
+  for (const type of ["pointerup","pointercancel"]) document.addEventListener(type,()=>{
+    if (!dragging) return;
+    dragging=false;
+    schedule();
+  },true);
+  document.addEventListener("selectionchange",schedule);
+  document.addEventListener("scroll",e=>{
+    if (e.target===readerBody || e.target?.dataset?.readingBook) hide();
+  },true);
+  window.addEventListener("resize",hide);
+  document.addEventListener("keydown",e=>{
+    if (toolbar.hidden) return;
+    if (e.key==="Escape") {
+      e.preventDefault();hide();window.getSelection()?.removeAllRanges();
+    } else if (e.key==="Tab" && !toolbar.contains(e.target) && !e.shiftKey) {
+      e.preventDefault();get("reader-copy").focus({preventScroll:true});
+    }
+  },true);
+  toolbar.addEventListener("focusout",e=>{if (!toolbar.contains(e.relatedTarget)) hide();});
+  for (const evt of ["book-changed","reader-loading","account-clearing","reading-leave"]) document.addEventListener(evt,hide);
 }

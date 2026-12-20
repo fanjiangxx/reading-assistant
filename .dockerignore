@@ -127,6 +127,10 @@
 !static/js/journal.js
 !static/js/notebook.js
 !static/js/collect.js
+!static/js/note-links.js
+!static/js/note-context.js
+!static/js/note-navigation.js
+!static/js/select-turns.js
 !static/css/notebook.css
 !static/js/page-preview.js
 !static/js/position.js
@@ -142,6 +146,7 @@
 !static/js/state.js
 !static/js/upload.js
 !static/js/workbench.js
+!static/js/split-layout.js
 !static/tokens.css
 !store.py
 !stream_lifecycle.py

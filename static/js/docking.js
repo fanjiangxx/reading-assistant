@@ -48,11 +48,16 @@ export function bindDocking(root,identify,locate) {
   preview.setAttribute("aria-hidden","true");
   const label=document.createElement("span");
   preview.append(label);
+  const card=document.createElement("div");
+  card.className="reading-card";
+  card.setAttribute("aria-hidden","true");
   function cancel() {
     if (!drag) return;
     const {id,started}=drag;
     drag=null;
     preview.remove();
+    card.remove();
+    card.replaceChildren();
     if (started) blocked=id;
     if (root.hasPointerCapture(id)) root.releasePointerCapture(id);
   }
@@ -69,12 +74,27 @@ export function bindDocking(root,identify,locate) {
       if (Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6) return;
       drag.started=true;
       root.setPointerCapture(e.pointerId);
+      const entry=drag.item.card;
+      if (entry) {
+        card.dataset.kind=entry.kind;
+        card.innerHTML=icon(entry.kind==="note"?"page":"book");
+        const title=document.createElement("span");
+        title.textContent=entry.title;
+        card.append(title);
+        document.body.append(card);
+      }
+    }
+    if (card.isConnected) {
+      const x=e.clientX+card.offsetWidth+22>innerWidth?e.clientX-card.offsetWidth-14:e.clientX+14;
+      const y=e.clientY+card.offsetHeight+22>innerHeight?e.clientY-card.offsetHeight-14:e.clientY+14;
+      card.style.transform="translate("+Math.max(6,x)+"px,"+Math.max(6,y)+"px) rotate(var(--tilt,0deg))";
     }
     const target=locate(drag.item,e.clientX,e.clientY);
     if (!target) return preview.remove();
     const {left,top,width,height}=target;
     Object.assign(preview.style,{left:left+"px",top:top+"px",width:width+"px",height:height+"px"});
     label.textContent=target.label;
+    preview.classList.toggle("pane-drop",!!drag.item.card);
     if (!preview.isConnected) document.body.append(preview);
   });
   document.addEventListener("pointerup",e=>{

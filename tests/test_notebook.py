@@ -84,3 +84,35 @@ def test_concurrent_appends_paging_and_metadata(shelves):
     assert workspace.browse(91)["total"] == 54
     with pytest.raises(KeyError):
         workspace.detail(91, "../other", "", False)
+
+
+def test_inline_sources_unicode_append_revise_restore(lab, shelves):
+    a = lab.a
+    label = "〔《甲》第 1 页〕"
+    pointer = dict(at=2, label=label, doc="甲.pdf", page=1, chunk="a1", digest="c"*64, edition="b"*64)
+    data = change(body="🚢 " + label, anchors=[pointer], doc_id="乙")
+    created = a.post("/notes", json=data).json()["note"]
+    url = "/notes/" + created["id"]
+    def latest():
+        return a.get("/notebook", params=dict(reader=91, note_id=created["id"])).json()["note"]
+
+    assert latest()["anchors"] == [pointer]
+    for book in ("甲.pdf", "乙"):
+        assert a.get("/notebook", params=dict(reader=91, book=book)).json()["total"] == 1
+    invalid = change("append", body="不匹配", anchors=[pointer], base=created["version"])
+    assert a.post(url, json=invalid).status_code == 400
+    extra = change("append", body="🚢 " + label, anchors=[pointer], base=created["version"])
+    combined = a.post(url, json=extra).json()["note"]
+    assert a.post(url, json=extra).json()["note"] == combined
+    assert [p["at"] for p in latest()["anchors"]] == [2, 6+len(label)]
+    edited = change("edit", base=combined["version"], body="序。" + latest()["body"])
+    row = a.post(url, json=edited).json()["note"]
+    row = latest()
+    assert [p["at"] for p in row["anchors"]] == [4, 8+len(label)]
+    edit = change("edit", base=row["version"], body=row["body"].replace("甲", "乙", 1))
+    assert a.post(url, json=edit).status_code == 200
+    new = latest()
+    assert new["anchors"] == row["anchors"][1:]
+    restored = change("restore", base=new["version"], target=created["version"])
+    assert a.post(url, json=restored).status_code == 200
+    assert latest()["anchors"] == [pointer]

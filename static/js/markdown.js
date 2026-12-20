@@ -133,6 +133,17 @@ function citationSlots(text, items) {
   return escaped + escapeHtml(text.slice(start));
 }
 
+// Render saved labels through the same escaped Markdown slots as live answers.
+export function paintBoundText(el,text,items,render) {
+  el.classList.add("md-body");
+  el.innerHTML=renderMarkdownSubset(citationSlots(text,items));
+  el.querySelectorAll("[data-cite-slot]").forEach(slot=>{
+    const item=items[Number(slot.dataset.citeSlot)];
+    if (slot.closest("code,pre,a")) slot.textContent=item.raw;
+    else slot.replaceWith(render(item));
+  });
+}
+
 function renderCitation(slot, item, opts) {
   const { hit, raw, id, page, tag } = item;
   const rejected = opts.warning?.cites?.some(cite => cite === tag || cite.startsWith(tag + "（实际 p."));

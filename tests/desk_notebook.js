@@ -8,7 +8,7 @@ const python=process.platform==="win32"?".venv/Scripts/python.exe":".venv/bin/py
 const channel=spawn(fs.existsSync(python)?python:"python",["-X","utf8","-B","-m","tests.notebook_channel"],
   {stdio:["pipe","pipe","inherit"],env:{...process.env,PYTHON_DOTENV_DISABLED:"1",FINRAG_DB:"off"}});
 const pending=[];
-let lose=0;
+let lose=0, stale=false;
 readline.createInterface({input:channel.stdout}).on("line",line=>{
   const [status,data]=JSON.parse(line);
   pending.shift()(status,data);
@@ -17,6 +17,12 @@ exports.dispose=()=>channel.stdin.end();
 exports.label="Interactive notebook";
 exports.fixture=(url,req,res)=>{
   const path=url.pathname;
+  if(path==="/book/locate" && stale) {
+    res.writeHead(409,{"Content-Type":"application/json"});
+    res.end("{}");
+    return true;
+  }
+  if(path==="/book/page"){res.writeHead(404);res.end();return true;}
   if(path==="/practice"){
     res.writeHead(200,{"Content-Type":"application/json"});
     res.end(JSON.stringify({ok:true,items:[]}));
@@ -51,7 +57,7 @@ exports.check=async({js,click,load,size,until,settle,shot})=>{
   const more=".assistant-turn:nth-child(8) ";
   async function batch() {
     await click(more+".answer-more");await click(more+".collect-answers");
-    await show(".collect");
+    await show(".selection-bar");
   }
   const saved=async()=>{
     await until("!document.querySelector('.collect[open]')");
@@ -61,22 +67,62 @@ exports.check=async({js,click,load,size,until,settle,shot})=>{
   await load("notebook",1440,900);
   await show(more+".clip-note");
   await batch();
-  await click('.collect-list [data-index="0"]');
+  await click(".pick-cancel");
+  await batch();
+  assert.equal(await js(q(".selection-bar output")+".textContent"),"已选 1 条");
+  await click('.pick-turn[data-index="0"]');
+  await has(".selection-bar output","已选 2 条");
+  await shot("journal-select");
+  await click(".pick-save");
+  await click('.collect-list [aria-label="下移第 1 条"]');
+  await click('.collect header button');
+  await click('.pick-turn[data-index="4"]');
+  await click(".pick-save");
+  assert.equal(await js(q(".collect-list label")+".dataset.index"),"3");
+  await click('.collect header button');
+  await click('.pick-turn[data-index="4"]');
+  await click(".pick-save");
   await click('.collect-list [aria-label="上移第 1 条"]');
   await fill("#collect-name","渡口 · 九月手记");
   await shot("journal-batch");
   await click("#collect-save");
   await saved();
+  await click("[data-shelf=notes]");
   await click("#open-journal");
   await has("#note-sheet-title","九月手记");
   const notes="#note-sheet-body";
   const value=await js(q(notes)+".textContent");
   assert(value.indexOf("六点五十")>=0 && value.indexOf("六点五十")<value.indexOf("二十七人"));
   await shot("journal-read");
+  assert.equal(await js("document.querySelectorAll('#note-sheet-body .note-cite').length"),2);
+  await click(".note-cite");
+  await has(".note-source section","二十七位");
+  await show(".note-source table");
+  await js("history.back()");
+  await until("!document.querySelector('.note-source')");
+  await until("document.activeElement.matches('.note-cite')");
+  await js("history.forward()");
+  await has(".note-source section","二十七位");
+  await click(".note-source button");
+  await until("!document.querySelector('.note-source')");
+  await settle();
+  await js("history.back()");
+  await until("!document.querySelector('#note-sheet.open')");
+  await js("history.forward()");
+  await has("#note-sheet-title","九月手记");
+  await show(".note-cite");
+  stale=true;
+  await click(".note-cite");
+  await has(".note-source section","版本已变化");
+  assert(!await js("document.querySelector('.note-source img,.note-source table')"));
+  await click(".note-source button");
+  await until("!document.querySelector('.note-source')");
+  stale=false;
   await click(".journal-origins button");
   await until("document.activeElement.matches('.assistant-turn:nth-child(2) .clip-note')");
   await new Promise(resolve=>setTimeout(resolve,800));
   assert(await js("document.activeElement.matches('.assistant-turn:nth-child(2) .clip-note')"));
+  await click("[data-shelf=notes]");
   await click("#open-journal");
   await has("#note-sheet-title","九月手记");
   await click('#journal-actions [aria-label="编辑"]');
@@ -90,12 +136,19 @@ exports.check=async({js,click,load,size,until,settle,shot})=>{
   await fill("#journal-tag","出行");
   await fill("#journal-search","航程");
   await has("#journal-rows","九月手记");
+  await show('#journal-actions [aria-label="版本历史"]');
   await click('#journal-actions [aria-label="版本历史"]');
   await show("#note-sheet-body .journal-row:nth-child(2)");
   await shot("journal-history");
   await click("#note-sheet-body .journal-row:nth-child(2)");
   await show('#journal-actions [aria-label="恢复此版"]');
   await click('#journal-actions [aria-label="恢复此版"]');
+  await has("#journal-rows","没有匹配");
+  assert(!await js("document.querySelector('#journal-actions [aria-label=移到回收站]')"));
+  await fill("#journal-tag","");
+  await fill("#journal-search","");
+  await show("#journal-rows .journal-row");
+  await click("#journal-rows .journal-row");
   await show('#journal-actions [aria-label="移到回收站"]');
   await has(notes,"二十七人");
   await click('#journal-actions [aria-label="移到回收站"]');
@@ -104,7 +157,8 @@ exports.check=async({js,click,load,size,until,settle,shot})=>{
   await has(".journal-notice","已撤销");
   await close();
   await batch();
-  await click('.collect-list [data-index="4"]');
+  await click('.pick-turn[data-index="4"]');
+  await click(".pick-save");
   await fill("#collect-mode","separate");
   await click("#collect-pairs");
   lose=2;
@@ -112,14 +166,34 @@ exports.check=async({js,click,load,size,until,settle,shot})=>{
   await has("#collect-save","重试剩余 1");
   await click("#collect-save");
   await saved();
+  await click("[data-shelf=notes]");
   await click("#open-journal");
   await has("#journal-count","3");
   await show(".journal-row");
   await shot("journal-library");
+  await show('#journal-actions [aria-label="编辑"]');
+  const other="九月手记";
+  await click('#journal-actions [aria-label="编辑"]');
+  await fill("#journal-text","未保存的段落");
+  await fill("#journal-search",other);
+  await has("#journal-count","1");
+  await js("document.querySelector('#journal-rows .journal-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:96,clientY:290}))");
+  await show(".note-context [data-action=trash]");
+  await click(".note-context [data-action=trash]");
+  await has("#journal-count","0");
+  await click(".journal-notice button");
+  await has("#journal-count","1");
+  assert.equal(await js(q("#journal-text")+".value"),"未保存的段落");
+  await click('#journal-actions [aria-label="取消"]');
+  await click('#journal-actions [aria-label="放弃修改"]');
+  assert(!await js("document.querySelector('#journal-actions [aria-label=移到回收站]')"));
+  await fill("#journal-search","");
+  await has("#journal-count","3");
   await click("#journal-new");
   await fill("#journal-title","阅读小记");
   await fill("#journal-text","写到一半，先回书里。");
   await close();
+  await click("[data-shelf=notes]");
   await click("#open-journal");
   await click("#journal-draft");
   await show("#journal-text");
@@ -128,7 +202,7 @@ exports.check=async({js,click,load,size,until,settle,shot})=>{
   await has("#journal-count","4");
   await has(notes,"写到一半");
   await close();
-  await batch();await fill("#collect-mode","append");
+  await batch();await click(".pick-save");await fill("#collect-mode","append");
   await until("document.querySelectorAll('#collect-target option').length===5");
   const item=await js("Array.from(document.querySelectorAll('#collect-target option')).find(o=>o.textContent.includes('阅读小记')).value");
   await fill("#collect-target select",item);
@@ -136,7 +210,7 @@ exports.check=async({js,click,load,size,until,settle,shot})=>{
   await size(375,760);
   await click(".mobile-tabs [data-go=library]");
   await click("[data-shelf=notes]");
-  await click("#manage-journal");
+  await click("#open-journal");
   await has("#journal-count","4");
   await shot("journal-mobile");
   await click(".journal-row");

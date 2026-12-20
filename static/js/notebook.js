@@ -1,8 +1,10 @@
 import { button, byId as $, describe, downloadNote, draftSlot, notifyUndo, operation, readJournal, shortTitle, writeJournal } from "./journal.js";
 import { icon } from "./illustrations.js";
-import { setSelectedBook, showToast } from "./library.js";
+import { bindNoteHistory, focusAfterNotes, originButton, readTogether } from "./note-navigation.js";
+import { createRowActions, listEntry, dismissMenu } from "./note-context.js";
 import { paintRich } from "./markdown.js";
-import { closeNoteSheet, refreshNotes } from "./notes.js";
+import { paintNote } from "./note-links.js";
+import { cancelNoteRead, closeNoteSheet, refreshNotes } from "./notes.js";
 import { state } from "./state.js";
 
 const sheet=$("note-sheet"), page=$("journal-page"), pane=$("journal-list");
@@ -17,7 +19,7 @@ const node=(tag,cls,text="")=>{
   el.textContent=text;
   return el;
 };
-let current, writing, ticket=0, sequence=0, loading, draft, busy=false, previous, timer;
+let rowAction, current, writing, ticket=0, sequence=0, loading, draft, busy=false, previous, timer;
 const filter={q:"",book:"",tag:"",sort:"updated",trash:false,offset:0};
 
 function date(value) {
@@ -62,10 +64,18 @@ async function list(auto=false) {
       filter.offset=0;
       return list(auto);
     }
+    if (!writing && current && !loading && data.notes.some(n=>n.id===current.id) && !$("journal-actions").childElementCount) display(current);
     choices("journal-book","所有书籍",data.books);
     choices("journal-tag","全部标签",data.tags);
     $("journal-count").textContent=data.total;
-    const rows=data.notes.map(n=>row(n,()=>load(n.id)));
+    if (!writing && current && !data.notes.some(n=>n.id===current.id)) {
+      current=null;
+      ++ticket;
+      emptyPage();
+      sheet.classList.remove("show-page");
+    }
+    dismissMenu();
+    const rows=data.notes.map(n=>listEntry(n,row(n,()=>load(n.id)),rowAction));
     const pager=node("div","journal-pager");
     for (const step of [-50,50]) {
       if (filter.offset+step<0 || filter.offset+step>=data.total) continue;
@@ -75,9 +85,10 @@ async function list(auto=false) {
     root.replaceChildren(...rows.length ? rows : [node("p","journal-empty",empty)],pager);
     if (focused) (root.querySelector('[aria-current="true"]') || $("journal-search")).focus();
     if (data.skipped) root.prepend(node("p","problem",data.skipped+" 份笔记暂时无法读取"));
-    if (auto && !writing && !current && rows.length && !narrow()) load(data.notes[0].id,false);
+    if (auto && !loading && !writing && !current && rows.length && !narrow()) load(data.notes[0].id,false);
     else if (!current && !writing && !loading) emptyPage();
   } catch (error) {
+    if (key===sequence && !writing) {current=null;emptyPage();}
     if (key===sequence) root.replaceChildren(node("p","problem",describe(error)),button("","重试",()=>list(auto)));
   } finally {
     if (key===sequence) root.removeAttribute("aria-busy");
@@ -104,13 +115,6 @@ function emptyPage() {
   focusRow();
 }
 
-function originButton(o,i) {
-  const name=o.turn && o.label?o.label:o.doc+(o.page?" · 第 "+o.page+" 页":o.turn?" · 回答 "+(i+1):"");
-  const el=button(o.turn?"chat":"book",name,()=>jump(o),true);
-  el.title=o.turn && o.label?o.doc+" · 回到回答":name;
-  return el;
-}
-
 function tools(note) {
   const entries=[];
   if (!note.trashed) {
@@ -118,6 +122,7 @@ function tools(note) {
     edit.className="journal-primary";
     entries.push(edit,button("pin",note.pinned?"取消置顶":"置顶",()=>savePin(note)));
     entries[1].setAttribute("aria-pressed",String(note.pinned));
+    entries.splice(1,0,button("split","在研读台打开",()=>readTogether(note,()=>!busy && current===note && !writing,status)));
   } else {
     entries.push(button("restore","恢复",()=>mutate(note,"recover"),true));
   }
@@ -128,8 +133,22 @@ function tools(note) {
   actions(...entries);
 }
 
-function display(note) {
-  current=note;
+function listed(id) {
+  return [...$("journal-rows").querySelectorAll(".journal-row")].some(el=>el.dataset.id===id);
+}
+
+function filtered() {
+  return !!(filter.q || filter.tag || filter.book || filter.offset);
+}
+
+function display(note,owner=note) {
+  if (!writing && (filter.trash!==!!owner.trashed || filtered() && !listed(owner.id))) {
+    current=null;
+    emptyPage();
+    sheet.classList.remove("show-page");
+    return;
+  }
+  current=owner;
   paper.classList.remove("editing");
   source.replaceChildren();
   const meta=node("div","journal-properties",date(note.updated || note.created));
@@ -138,11 +157,11 @@ function display(note) {
   const links=note.origins?.length ? note.origins : note.doc_id ? [{doc:note.doc_id}] : [];
   if (links.length) {
     const targets=node("div","journal-origins");
-    links.forEach((o,i)=>targets.append(originButton(o,i)));
+    links.forEach((o,i)=>targets.append(originButton(o,i,status)));
     source.append(targets);
   }
   title.textContent=note.title;
-  paintRich(body,note.body,{hits:[]});
+  paintNote(body,note);
   scroll.scrollTop=0;
   status("");
   tools(note);
@@ -210,7 +229,7 @@ function exportNote(note) {
 
 function draftButton() {
   const has=!!draft?.read();
-  $("journal-draft").hidden=!has;
+  $("journal-draft").hidden=!has || filter.trash;
 }
 
 function cache() {
@@ -296,7 +315,7 @@ function start(note=null,recovered=null) {
 }
 async function recoverDraft() {
   const held=draft.read();
-  if (!held || busy) return;
+  if (!held || busy || filter.trash) return;
   leaveEditor();
   const key=++ticket;
   try {
@@ -330,6 +349,7 @@ function savePin(note) {
 
 async function mutate(note,action,payload=operation(action,{base:note.version})) {
   if (busy) return;
+  if (note && !writing && (filtered() && !listed(note.id) || current?.id!==note.id)) return;
   const key=++ticket, owner=state.currentUser;
   busy=true;
   const saving=writing;
@@ -394,10 +414,11 @@ async function history(note,offset=0) {
         try {
           const past=await readJournal({note_id:note.id,version:h.version});
           if (previewKey!==ticket) return;
-          display(past.note);
-          current=note;
+          display(past.note,note);
+          if (current!==note) return;
           actions(button("","返回历史",()=>history(note,offset)),
             button("restore","恢复此版",()=>mutate(note,"restore",operation("restore",{base:note.version,target:h.version})),true));
+          $("journal-actions").firstElementChild.focus();
           status("正在预览历史版本");
         } catch (e) { if (previewKey===ticket) status(describe(e),true); }
       });
@@ -413,57 +434,6 @@ async function history(note,offset=0) {
   } catch (e) { if (key===ticket) status(describe(e),true); }
 }
 
-async function jump(origin) {
-  if (![...document.querySelectorAll(".book-select")].some(el=>el.dataset.name===origin.doc)) {
-    return status("原书已不在书库中。",true);
-  }
-  const owner=state.currentUser;
-  closeNoteSheet();
-  if (state.selectedBook!==origin.doc) await setSelectedBook(origin.doc);
-  else document.dispatchEvent(new Event("show-current-book"));
-  const token=state.bookSwitchToken;
-  const valid=()=>state.currentUser===owner && state.selectedBook===origin.doc && state.bookSwitchToken===token && !visible();
-  const go=detail=>document.dispatchEvent(new CustomEvent("desk-go",{detail}));
-  if (!valid()) return;
-  go("reader");
-  const wait=async check=>{
-    for (let i=0;i<60 && valid();i++) {
-      const found=check();
-      if (found) return found;
-      await new Promise(resolve=>setTimeout(resolve,80));
-    }
-  };
-  if (origin.edition || origin.page) {
-    await wait(()=>state.reading?.doc===origin.doc && state.reading?.version);
-    if (!valid()) return;
-    if (origin.edition && origin.edition!==state.reading?.version) {
-      return showToast("原书版本已变化，已打开当前版本。","err");
-    }
-  }
-  if (origin.page) {
-    const btn=await wait(()=>!$("view-original").disabled && state.bookPageTotal>=origin.page && $("view-original"));
-    if (!valid()) return;
-    if (!btn) return showToast("原页暂时不可用。","err");
-    state.bookPageCurrent=origin.page;
-    return btn.click();
-  }
-  if (!origin.session || !origin.turn) return;
-  const link=await wait(()=>[...document.querySelectorAll(".session-item")].find(el=>el.dataset.session===origin.session));
-  if (!link || !valid()) {
-    if (valid()) showToast("原会话不可用，已打开书籍。","err");
-    return;
-  }
-  if (state.currentSessionId!==origin.session) link.querySelector(".session-main").click();
-  const answer=await wait(()=>state.currentSessionId===origin.session &&
-    [...document.querySelectorAll(".assistant-turn")].find(el=>el.dataset.noteTurn===origin.turn));
-  if (!valid() || state.currentSessionId!==origin.session) return;
-  go("chat");
-  if (!answer) return showToast("未找到原回答。","err");
-  state.stickToBottom=false;
-  answer.scrollIntoView({block:"center"});
-  answer.querySelector(".clip-note")?.focus({preventScroll:true});
-}
-
 function switchList(trash) {
   if (busy) return;
   leaveEditor();
@@ -472,14 +442,23 @@ function switchList(trash) {
   Object.assign(filter,{trash,q:"",offset:0,tag:"",book:""});
   $("journal-search").value="";
   $("journal-trash").setAttribute("aria-pressed",String(trash));
-  $("journal-trash").textContent=trash?"返回笔记":"回收站";
-  $("journal-heading").textContent=trash?"回收站":"我的笔记";
+  sheet.classList.toggle("in-trash",trash);
+  $("journal-new").hidden=trash;
+  draftButton();
+  $("journal-heading").innerHTML=trash?icon("trash")+"回收站":"我的笔记";
+  $("journal-search").placeholder=trash?"在回收站中搜索":"搜索标题、正文、标签";
+  $("journal-trash").innerHTML=trash?icon("left")+"返回笔记":icon("trash")+"回收站";
   sheet.classList.remove("show-page");
   emptyPage();
   list(true);
 }
 
 function initList() {
+  rowAction=createRowActions({
+    context:()=>({busy,ticket,current,writing}), visible, sheet,
+    lock:value=>{busy=pane.inert=value;}, clear:()=>{current=null;emptyPage();},
+    status, list, load, start, leaveEditor, display, history, exportNote
+  });
   pane.innerHTML='<header><h2 id="journal-heading">我的笔记</h2><span id="journal-count"></span></header>'+
     '<label class="journal-query">'+icon("search")+'<input id="journal-search" type="search" placeholder="搜索标题、正文、标签" aria-label="搜索笔记"></label>'+
     '<div class="journal-filters"><select id="journal-book" name="book" aria-label="按书籍筛选"></select>'+
@@ -494,7 +473,15 @@ function initList() {
   $("journal-draft").onclick=recoverDraft;
   $("journal-trash").onclick=()=>switchList(!filter.trash);
   $("journal-exit").onclick=closeNoteSheet;
+  function changingFilter() {
+    dismissMenu();
+    if (writing) return;
+    ++ticket;
+    loading=null;
+    actions();
+  }
   $("journal-search").oninput=e=>{
+    changingFilter();
     filter.q=e.target.value;
     filter.offset=0;
     clearTimeout(timer);
@@ -502,6 +489,7 @@ function initList() {
     timer=setTimeout(()=>list(),140);
   };
   for (const el of pane.querySelectorAll("select")) el.onchange=()=>{
+    changingFilter();
     filter[el.name]=el.value;
     filter.offset=0;
     list();
@@ -511,8 +499,28 @@ function initList() {
 export function bindNotebook() {
   toolbar();
   initList();
+  const navigation=bindNoteHistory({
+    snapshot:()=>({id:current?.id,trash:filter.trash,position:scroll.scrollTop,
+      page:sheet.classList.contains("show-page"),listPosition:$("journal-rows").scrollTop,query:{...filter}}),
+    async restore(route) {
+      if (busy) return;
+      if (!visible()) open();
+      if (route.trash!==filter.trash) switchList(!!route.trash);
+      Object.assign(filter,route.query);
+      $("journal-search").value=filter.q;
+      $("journal-sort").value=filter.sort;
+      await list(false);
+      if (!visible() || route.owner!==state.currentUser) return;
+      if (route.id && listed(route.id)) await load(route.id,route.page);
+      sheet.classList.toggle("show-page",!!route.page && !!current);
+      scroll.scrollTop=route.position || 0;
+      $("journal-rows").scrollTop=route.listPosition || 0;
+    }
+  });
   const open=(note=null)=>{
     if (!state.currentUser || busy) return;
+    if (!note) cancelNoteRead();
+    navigation.enter();
     draft=draftSlot("notebook");
     previous=document.activeElement;
     sheet.classList.add("open");
@@ -522,7 +530,10 @@ export function bindNotebook() {
     current=note;
     Object.assign(filter,{trash:false,q:"",book:"",tag:"",offset:0});
     $("journal-search").value="";
-    $("journal-trash").textContent="回收站";
+    sheet.classList.remove("in-trash");
+    $("journal-new").hidden=false;
+    $("journal-search").placeholder="搜索标题、正文、标签";
+    $("journal-trash").innerHTML=icon("trash")+"回收站";
     $("journal-heading").textContent="我的笔记";
     $("journal-trash").setAttribute("aria-pressed","false");
     draftButton();
@@ -533,6 +544,8 @@ export function bindNotebook() {
   };
   state.journalOpen=open;
   state.journalClose=()=>{
+    navigation.leave();
+    dismissMenu();
     clearTimeout(timer);
     ++ticket; ++sequence;
     writing=current=loading=null;
@@ -542,19 +555,26 @@ export function bindNotebook() {
     actions();
     status("");
     sheet.classList.remove("show-page");
-    if (previous?.isConnected) previous.focus({preventScroll:true});
+    if (previous) focusAfterNotes(previous);
     previous=null;
   };
   launcher.onclick=()=>{if (!visible()) open();};
-  $("manage-journal").onclick=()=>open();
+  $("quick-note").onclick=()=>{if (!visible() && !busy) {open();start();}};
+  document.addEventListener("edit-reading-note",async e=>{
+    if (visible() || busy || !state.currentUser) return;
+    open();
+    await load(e.detail);
+    if (visible() && !loading && !writing && current?.id===e.detail && !current.trashed) start(current);
+  });
   for (const item of app.querySelectorAll(".primary [data-go]")) {
     item.addEventListener("click",()=>{if (visible()) closeNoteSheet();},true);
   }
   document.addEventListener("keydown",event=>{
     if (!visible() || $("settings").open || document.querySelector("dialog[open]")) return;
+    if (event.key==="Escape" && dismissMenu()) {event.preventDefault();return;}
     if (event.key==="Escape") {
       event.preventDefault();
-      if (writing) {leaveEditor();scroll.focus();}
+      if (writing) {leaveEditor();(current?scroll:$("journal-search")).focus();}
       else if (narrow() && sheet.classList.contains("show-page")) backToList();
       else closeNoteSheet();
     }

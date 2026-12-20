@@ -44,8 +44,8 @@ exports.check=async({load,click,js,settle,until,asks})=>{
   await status("1 份笔记未能读取");
   assert.equal(await count("[data-note-id]"),2);
   mode="slow";
-  await click("[data-note-id=a]");
-  await click("[data-note-id=b]");
+  await click("[data-note-id=a] ~ .manage-entry");
+  await click("[data-note-id=b] ~ .manage-entry");
   await text("#note-sheet-body","右岸正文");
   assert.ok(pending);
   pending();

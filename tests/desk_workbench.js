@@ -119,11 +119,12 @@ exports.check=async({js,click,load,drag,shot,press,settle,size,until,text,send,t
     const preview=await box(".drop-preview");
     const body=await box("#reader-body");
     assert(preview.width>0 && preview.left>body.left && preview.right<=body.right+1);
-    assert.match(await read(".drop-preview","textContent"),/北岸/);
+    assert.match(await read(".drop-preview","textContent"),/右侧并读/);
+    assert.match(await read(".reading-card","textContent"),/北岸/);
     await shot("landing");
     await press("Escape");
   });
-  assert.equal(await num(".drop-preview"),0);
+  assert.equal(await num(".drop-preview,.reading-card"),0);
   assert.equal(visits.length,before);
   assert.equal(await read("#scope-name","title"),south);
   await move(source,"#reader-body",.84,async()=>{await view(1500)});
@@ -196,7 +197,7 @@ exports.check=async({js,click,load,drag,shot,press,settle,size,until,text,send,t
   await wait("#evidence-hit","textContent==='三月渡口开通。'");
   assert(await read("#sync-to-mid","disabled"));
   const proofRow=await row();
-  await move("#reader .bar h2","#assistant .bar",.5,()=>press("Escape"));
+  await move("#reader .bar .move-column","#assistant .bar",.5,()=>press("Escape"));
   assert.equal(await row(),proofRow);
   assert(await read("#evidence-hit","offsetHeight"),"cancel keeps evidence open");
   await click("#close-proof");
@@ -204,7 +205,7 @@ exports.check=async({js,click,load,drag,shot,press,settle,size,until,text,send,t
   assert.equal(await num(pane),2);
   assert.equal(count("/book/text"),2);
   await click("[data-shelf=notes]");
-  await move("[data-note-id]","#reading-stage",.5);
+  await move("[data-note-id]","#reader-body",.5);
   await wait(".companion[data-kind=note] .book-stream","textContent.includes('港口笔记')");
   assert.equal(await num(pane),1);
   assert.equal(count("/notes/itinerary"),1);

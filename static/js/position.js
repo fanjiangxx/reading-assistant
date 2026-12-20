@@ -117,7 +117,11 @@ export function trackPosition(body,slider,output,model,paint) {
     alignedTop=0;
     update();
   }
-  function ready(kind,id) {
+  function checkpoint() {
+    flush();
+    return loaded?{progress,anchor,text:model.bookFullText}:null;
+  }
+  function ready(kind,id,previous) {
     let initial=0, point=null;
     loaded=true;
     key="";
@@ -127,6 +131,10 @@ export function trackPosition(body,slider,output,model,paint) {
       point=JSON.parse(localStorage.getItem(key+":point"));
     } catch {}
     if (!model.bookIsLarge) paint(0);
+    if (kind==="note" && previous?.text && model.bookFullText.startsWith(previous.text)) {
+      initial=previous.progress;
+      point={progress:initial,...previous.anchor};
+    }
     seek(initial,point);
   }
   const observer=new ResizeObserver(align);
@@ -151,7 +159,7 @@ export function trackPosition(body,slider,output,model,paint) {
     observer.disconnect();
     slider.oninput=null;
   }
-  return {unload,ready,measure,dispose};
+  return {unload,ready,measure,dispose,checkpoint};
 }
 
 function bindEvidencePosition(body) {

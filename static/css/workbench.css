@@ -31,11 +31,26 @@
   #assistant .bar .move-column {margin-right:-8px}
 }
 #reading-stage {
-  display:flex;flex:1;min-height:0;min-width:0;
+  position:relative;flex:1;min-height:0;min-width:0;
   font-size:var(--reading-size);overflow:hidden
 }
-.reading-view {display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
-#reading-stage.parallel .reading-view {flex:none;width:calc(100% - var(--first))}
+.reading-view {display:flex;position:absolute;flex-direction:column;min-width:0;min-height:0}
+.pane-divider {
+  position:absolute;z-index:3;cursor:col-resize;touch-action:none;user-select:none;
+  display:grid;place-items:center;outline:none;color:var(--line)
+}
+#split-books {z-index:5}
+#split-books-1 {z-index:4}
+.pane-divider::before,.pane-divider::after {
+  content:"";grid-area:1/1;width:1px;height:100%;background:currentColor
+}
+.pane-divider::after {width:4px;height:32px;border-radius:4px;background:color-mix(in srgb,var(--muted) 46%,var(--card))}
+.pane-divider[aria-orientation=horizontal] {cursor:row-resize}
+.pane-divider[aria-orientation=horizontal]::before {width:100%;height:1px}
+.pane-divider[aria-orientation=horizontal]::after {width:32px;height:4px}
+.pane-divider:is(:hover,:active,:focus-visible) {color:var(--mark)}
+.pane-divider:is(:hover,:active,:focus-visible)::after {background:currentColor}
+.parallel .reading-view[data-active] .pane-name {color:var(--mark);border-bottom-color:var(--mark)}
 .pane-name {display:none}
 .parallel .pane-name {
   display:block;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -44,8 +59,6 @@
 }
 .parallel .reading-view article.book-stream {padding-top:16px}
 .view-tab:focus-visible {outline-offset:-2px}
-#reading-stage.parallel .reading-view[data-first] {width:var(--first)}
-#split-books {order:1;width:12px;flex:none;margin-inline:-6px}
 #reader[data-reference] :is(#view-original,#ask-from-selection) {display:none}
 #reading-stage.parallel #reader-body {padding:16px 18px 42px;scrollbar-gutter:auto}
 .companion article {flex:1;min-height:0;overflow:auto}
@@ -65,16 +78,24 @@
 .view-error {text-align:center}
 .view-error button {display:flex;margin:12px auto}
 .view-strip,.view-tabs,.tab-group {display:flex;align-items:center}
-.view-strip {
-  flex:none;min-width:0;gap:6px;background:var(--sidebar);padding:4px 8px 0;
-  box-shadow:inset 0 -1px var(--line)
-}
+#reader .bar:has(.view-strip:not([hidden])) {padding-inline:9px;gap:6px}
+#reader .bar:has(.view-strip:not([hidden])) > :is(.glyph,i,h2) {display:none}
+#reader .bar .view-strip {min-width:0;gap:4px;flex:1;order:-1}
+#reader .bar .move-column {order:-2}
+#reader .bar .view-tab {flex:1;min-width:0;padding-inline:7px 2px}
+#reader .bar .view-strip .glyph {display:block;flex:none;width:15px}
+#reader .bar .arrange-views {margin:0}
+#reader .bar .tab-group {border-radius:7px}
+#reader .bar .tab-group:has([data-visible]) {background:var(--mark-soft)}
+#reader .bar .tab-group:has([aria-pressed=true]) {box-shadow:inset 0 -2px var(--mark)}
+#reader .bar:has(.view-strip:not([hidden])) #view-original {font-size:0;gap:0;min-width:30px}
+#reader .bar:has(.view-strip:not([hidden])) #view-original .glyph {display:block}
 .view-tabs {overflow-x:auto;min-width:0;gap:3px;flex:1;overscroll-behavior:contain}
 .tab-group {flex:none;max-width:min(88%,15em);border-radius:7px 7px 0 0;color:var(--muted)}
 .tab-group:has([data-visible]) {background:var(--paper);color:var(--ink)}
 .tab-group:has([aria-pressed=true]) {box-shadow:inset 0 2px var(--mark);color:var(--mark)}
 .view-tab {height:36px;min-width:0;cursor:grab;font-size:13px;padding-inline:9px 2px;touch-action:pan-x}
-.view-tab span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.view-tab span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .view-tab .glyph {width:15px;flex:none}
 .view-tab[data-owner] .glyph {color:var(--mark);fill:var(--mark-soft)}
 .arrange-views {min-width:32px;margin-bottom:4px}
@@ -94,6 +115,7 @@
   background:color-mix(in srgb,var(--mark) 12%,transparent);border:2px solid var(--mark);
   color:var(--mark);border-radius:9px
 }
+.drop-preview.pane-drop {align-items:start;padding-top:12px}
 .drop-preview span {
   padding:9px 15px;background:var(--card);border-radius:9px;box-shadow:var(--soft-shadow);
   max-width:90%;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
@@ -103,3 +125,35 @@
   .view-tab {height:42px}
   [data-panel=library] .book-format {padding-right:64px}
 }
+
+.view-choices [data-open=top] .glyph,.view-choices [data-open=bottom] .glyph {transform:rotate(90deg)}
+.reading-card {
+  position:fixed;top:0;left:0;pointer-events:none;z-index:55;border-radius:5px 9px 9px 5px;
+  background:var(--paper);color:var(--ink);font:600 13px/1.4 var(--sans);max-width:min(192px,52vw);
+  box-shadow:0 7px 22px #0003,inset 0 0 0 1px var(--line);padding:10px 12px 10px 14px;
+  display:flex;align-items:center;gap:9px;border-left:5px solid var(--mark)
+}
+.reading-card span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.reading-card .glyph {color:var(--mark);flex:none;width:20px}
+.reading-card[data-kind=note] {border-left-width:2px;border-radius:4px}
+@media (prefers-reduced-motion:no-preference) {
+  .drop-preview {transition:width .1s,height .1s,top .1s,left .1s}
+  .reading-card {--tilt:-4deg}
+}
+.companion .edit-reading-note {color:var(--mark);font-weight:600;flex:none;padding:5px}
+.companion .view-meta {min-width:0;max-width:35%}
+.companion .progress-bar input {min-width:32px}
+
+#reader:has(.view-strip:not([hidden])) ~ #assistant #scope-name:not(:empty) {
+  position:static;clip-path:none;width:auto;min-width:0;height:auto;flex:1 1 0;
+  font-size:12px;color:var(--mark);text-overflow:ellipsis
+}
+#reader:has(.view-strip:not([hidden])) ~ #assistant #scope-name:not(:empty)::before {content:"问 · "}
+
+@media (max-width:370px) {
+  #reader:has(.view-strip:not([hidden])) ~ #assistant .mode-row {gap:2px}
+  #reader:has(.view-strip:not([hidden])) ~ #assistant #deep-ask {padding-inline:5px;font-size:12px}
+  #reader:has(.view-strip:not([hidden])) ~ #assistant #deep-ask .glyph {display:none}
+  #reader:has(.view-strip:not([hidden])) ~ #assistant #scope-name:not(:empty)::before {content:"问 "}
+}
+#reader:has(.view-strip:not([hidden])) ~ #assistant .ask-block:has(#scope-name[title=""]) {display:none}
