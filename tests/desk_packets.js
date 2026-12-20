@@ -117,7 +117,8 @@ exports.check=async({load,until,js,click,text,shot,size})=>{
     sid=first.sid;
     history=[];
     await open();
-    await click("#problem");await text("核对两册");await click(route==="ask"?"#go":"#deep-ask");
+    await click("#problem");await text("核对两册");if (await js("document.querySelector('#deep-ask').getAttribute('aria-pressed')==='true'")!==(route!=="ask")) await click("#deep-ask");
+    await click("#go");
     await inspect(first,false,route);
     assert.equal(requests.at(-1).route,"/"+route);
     history=messages(saved);

@@ -7,7 +7,7 @@ const oldPiece=sample?.ask.passage??"原选段 🌊é";
 const original=sample?.reads[0]??{doc:a,text:oldPiece+" · 其他位置",version:rev};
 const revised=sample?.reads.at(-1)??{doc:a,text:"新选段 🌊é · 其他位置",version:newer};
 const peer=sample?.reads[1]??{doc:b,text:"配套读物",version:rev};
-const question=sample?.ask.problem??"保留问题与首稿";
+const question=sample?.ask.problem??"保留问题与首稿#《"+b+"》";
 const book=({doc,text,version})=>reply(200,{ok:true,doc_id:doc,text},"",
   version?{"X-Document-Version":version}:{});
 async function jump(d,source,packet=book(source)){
@@ -28,7 +28,7 @@ function pick(d,quote){
 }
 async function send(d,deep=false){
   const ev=new Event("submit",{cancelable:true});
-  if(deep)ev.submitter=d.get("deep-ask");
+  d.state.deepMode=deep;
   d.get("ask-form").dispatchEvent(ev);
   await idle();
 }

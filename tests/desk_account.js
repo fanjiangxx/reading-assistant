@@ -86,7 +86,7 @@ exports.fixture=(url,req,res,messages)=>{
     return true;
   }
   if(path==="/book/page") {
-    res.writeHead(200,{"Content-Type":"image/svg+xml"});
+    res.writeHead(200,{"Content-Type":"image/svg+xml","X-Document-Version":"a".repeat(64)});
     res.end('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="3"/>');
     return true;
   }
@@ -185,7 +185,7 @@ exports.check=async ctx=>{
     const switchUser=await secondTab(ctx);
     await compose();
     if (when==="history") {
-      await js("getSelection().selectAllChildren(document.querySelector('#reader-body'))");
+      await js("getSelection().selectAllChildren(document.querySelector('#reader-body .opening'))");
       await until("!document.querySelector('#ask-from-selection').disabled");
       await click("#ask-from-selection");
       assert(await js("!!document.querySelector('#passage-chip.on')"));
@@ -193,7 +193,8 @@ exports.check=async ctx=>{
     if (when==="save") await editor();
     if (when==="save" || when==="ask" || when==="tutor") {
       waitFor=when==="save"?"/auth/me":"/sessions/messages";
-      await click(when==="save"?"#model-save":when==="tutor"?"#deep-ask":"#go");
+      if(when==="tutor") await click("#deep-ask");
+      await click(when==="save"?"#model-save":"#go");
       await eventually(()=>!!release,"old response was not held");
       await switchUser();
       release();
@@ -255,6 +256,7 @@ exports.check=async ctx=>{
   }
   async function streams() {
     await launch();
+    await until("!document.querySelector('#view-original').hidden");
     await click("#view-original");
     await until("document.querySelector('#page-sheet-img').naturalWidth===3");
     await press("Escape");
@@ -278,7 +280,7 @@ exports.check=async ctx=>{
     const stopped=count(stopPath)[0];
     assert(first.rid && first.sid && first.rid===stopped.rid && first.sid===stopped.sid);
     assert.equal(count("/tutor").length,0);
-    await click("#deep-ask");
+    await click("#deep-ask");await click("#go");
     await until(live);
     assert.equal(count("/ask").length,1);
     assert.equal(count("/tutor").length,1);

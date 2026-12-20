@@ -7,7 +7,6 @@ import {
   MAX_CACHED_RUNS,
   button,
   clearEvidence,
-  deepAsk,
   input,
   jumpBottomBtn,
   runs,
@@ -61,7 +60,7 @@ export function pruneRuns() {
 export function syncComposer() {
   const run = runs.get(state.currentSessionId);
   button.disabled = !!state.starting || !state.sessionReady || isRunActive(run);
-  deepAsk.disabled = button.disabled;
+  state.syncMode();
   const tip = !state.sessionReady ? "请先确认会话" :
     isRunActive(run) ? "这一轮还在回答，等它结束或点停止" : "";
   button.title = tip;

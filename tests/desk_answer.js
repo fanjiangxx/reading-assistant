@@ -281,7 +281,7 @@ async function backfill({load,click,text,until,js,count}){
     history.length=0;
     answer={content,hits:real?found:[],record:real?record:null};
     await load("answer",1280,880);
-    await click("#problem");await text("核金额");await click("#deep-ask");
+    await click("#problem");await text("核金额");await click("#deep-ask");await click("#go");
     await until("document.querySelector('.answer') && !document.querySelector('#go').disabled");
     const inspect=async stage=>{
       if(real)await until("!!document.querySelector('.cite')");

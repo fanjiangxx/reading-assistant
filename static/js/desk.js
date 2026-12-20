@@ -5,7 +5,7 @@ import { bindPosition } from "./position.js";
 import { bindModelSettings } from "./model-settings.js";
 import { bindCredentials } from "./credentials.js";
 import { startNewSession } from "./sessions.js";
-import { renderScopeChips, shortBookName } from "./scope.js";
+import { shortBookName } from "./scope.js";
 import { input, readerBody, state } from "./state.js";
 
 const $ = selector => document.querySelector(selector);
@@ -120,6 +120,7 @@ function bookChanged() {
   $("#resume strong").textContent = name.replace(/\.[^.]+$/, "");
   $("#scope-name").textContent = name ? shortBookName(name) : "尚未选书";
   $("#scope-name").title = name;
+  input.placeholder=name ? "向《"+shortBookName(name)+"》提问…" : "向这本书提问…";
   for (const id of ["go","add-book","new-session","problem"]) $("#"+id).disabled = !name;
   all("nav [data-go]:not([data-go=library])").forEach(btn=>btn.disabled=!name);
   search();
@@ -158,7 +159,6 @@ function bindShelf() {
   });
   const thread=$("#thread");
   bindComparison(thread);
-  document.addEventListener("draft-changed",renderScopeChips);
   $("#new-session").onclick = () => { navigate("chat"); startNewSession(); };
   const hits = () => {
     $("#hit-count").textContent = $(".hit") ? all("#sources-list .hit").length : "";
@@ -176,6 +176,7 @@ function bindShelf() {
       b.insertAdjacentHTML("beforeend",icon("arrow"));
       b.onclick = () => {
         input.setRangeText(prompt,input.selectionStart,input.selectionEnd,"end");
+        input.dispatchEvent(new Event("input"));
         input.focus();
       };
       empty.append(b);

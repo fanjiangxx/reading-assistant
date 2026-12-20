@@ -39,7 +39,8 @@ exports.check = async ({load, js, until, click, text}) => {
     const question = "请核对数字 " + parts[0];
     await click("#problem");
     await text(question);
-    await click(tutor?"#deep-ask":"#go");
+    if (await js("document.querySelector('#deep-ask').getAttribute('aria-pressed')==='true'")!==!!tutor) await click("#deep-ask");
+    await click("#go");
     await until("currentRun()?.phase==='answering'");
     const {res, url, messages} = pending;
     assert.equal(url.pathname, tutor ? "/tutor" : "/ask");
@@ -62,7 +63,8 @@ exports.check = async ({load, js, until, click, text}) => {
     }
     const original = tutor ? replace : parts.join("");
     assert.equal(original, expected);
-    messages.push({role:"user", content:question}, {role:"assistant", content:original});
+    const meta={question_id:"q-"+messages.length};
+    messages.push({role:"user", content:question, meta}, {role:"assistant", content:original, meta});
     res.end(frame("done", "ok"));
     await until("currentRun().phase==='done'");
     const completed = await checkAnswer("done", expected, true);

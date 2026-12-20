@@ -6,9 +6,7 @@
   content:""; flex:none; width:10px; height:15px; background:var(--mark);
   clip-path:polygon(0 0,100% 0,100% 100%,50% 75%,0 100%)
 }
-#deep-ask {padding:6px 5px;color:var(--mark);font-weight:550;font-size:13px;min-height:34px}
-#deep-ask small {color:var(--muted);font-size:12px;font-weight:400}
-#deep-ask:hover:not(:disabled) {background:var(--mark-soft)}
+
 .proof-tools [data-practice=start],.turn-tools [data-practice=turn] {
   background:var(--mark-soft); border-color:transparent; font-weight:600
 }

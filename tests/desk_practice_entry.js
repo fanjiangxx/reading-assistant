@@ -55,7 +55,7 @@ exports.check=async({origin,send,navigate,js,until,click,requests,shown,load,don
   console.log("Visitor, read-only session and offline reading have no practice traffic; reconnect works");
   await load();
   assert(!await js("!!document.querySelector('#tutor-mode,#feynman-mode,#ask-form input[type=checkbox]')"));
-  assert.match(await js("document.querySelector('#deep-ask').innerText"),/深入查证.*多次检索/s);
+  assert.match(await js("document.querySelector('#deep-ask').innerText"),/^深入查证$/);
   await shot("entry");
   const count=requests.length;
   await js("document.querySelector('[data-practice=turn]').focus()");
@@ -78,8 +78,9 @@ exports.check=async({origin,send,navigate,js,until,click,requests,shown,load,don
   ].entries()){
     await click("#problem");
     await send("Input.insertText",{text});
+    if (await js("document.querySelector('#deep-ask').getAttribute('aria-pressed')==='true'")!==(path==="/tutor")) await click("#deep-ask");
     if(index===1)await press("Enter",13);
-    else await click(path==="/ask"?"#go":"#deep-ask");
+    else await click("#go");
     await until("document.querySelector('#thread').innerText.includes('已读完第"+(index+1)+"问') && !document.querySelector('#go').disabled");
     assert.deepEqual(asks[index],{path,problem:text,mode:task});
   }

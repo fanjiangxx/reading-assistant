@@ -57,6 +57,7 @@ exports.fixture=(url,req,res)=>{
   if(path==="/book/text")return json({ok:true,doc_id:doc,text:chunk,char_count:Array.from(chunk).length});
   if(path==="/book/locate" && reason==="unavailable")return json({ok:false});
   if(path==="/book/locate")return json({ok:true,doc_id:doc,page:3,chunk_id:url.searchParams.get("chunk_id"),
+    span_sha256:require("node:crypto").createHash("sha256").update(chunk).digest("hex"),
     start:0,end:Array.from(chunk).length,char_count:Array.from(chunk).length});
   if(path==="/ask/evidence"){
     assert.equal(req.method,"POST");
@@ -180,7 +181,9 @@ exports.check=async ctx=>{
       history=[];
       await load("windows",1440,900);
       await until("!document.querySelector('#go').disabled");
-      await click("#problem");await text("两册对照");await click(selector);
+      await click("#problem");await text("两册对照");
+      if(selector==="#deep-ask") await click(selector);
+      await click("#go");
       await until("!!document.querySelector('.answer-citation')");
       await click(".answer-citation");
       await until("!!document.querySelector('#evidence-hit')");

@@ -105,6 +105,8 @@ export function setSelectedBook(name) {
   closePageSheet();
   input.value = "";
   state.scopeBooks = [];
+  state.bookOffsets = new Map();
+  state.deepMode = false;
   state.selectedBook = name || "";
   document.dispatchEvent(new CustomEvent("draft-changed",{detail:""}));
   setPendingPassage(""); // 框选是“这本书”的，换书不能带到下一本

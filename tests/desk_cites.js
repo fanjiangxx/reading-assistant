@@ -68,7 +68,8 @@ exports.check = async ({load,js,click,until,text,send,settle,size,tab}) => {
     await open();
     await click("#problem");
     await text(question);
-    await click(path==="/tutor"?"#deep-ask":"#go");
+    if (await js("document.querySelector('#deep-ask').getAttribute('aria-pressed')==='true'")!==(path==="/tutor")) await click("#deep-ask");
+    await click("#go");
     await until("document.querySelectorAll('#sources-list .hit').length===2 && !!document.querySelector('.answer')");
     assert.equal(route,path);
   }

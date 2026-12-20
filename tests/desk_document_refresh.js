@@ -115,6 +115,7 @@ async function desk() {
     }
   }
   const context=vm.createContext({
+    getComputedStyle:node=>node.style,
     document,fetch,location,Event,CustomEvent,TextEncoder,
     NodeFilter:{SHOW_TEXT:4},ResizeObserver:class{observe(){}},AbortSignal,AbortController,URL,Headers,Request,
     URLSearchParams,XMLHttpRequest:Xhr,FormData:class {append(k,f,name){this.name=name;}},

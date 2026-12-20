@@ -209,14 +209,16 @@ async function composer(ctx,failures) {
   await js(field+".setSelectionRange("+draft.length+","+draft.length+")");
   await click("#add-book");
   await click(".mention-item");
+  const withBook=await readDraft(js);
+  assert(withBook.startsWith(draft+"#《"));
   await click("#question-size");
-  await check("passage and scope",draft);
+  await check("passage and scope",withBook);
   await size(320,440);
-  await check("short with passage and scope",draft);
+  await check("short with passage and scope",withBook);
   await shot("context");
   await size(320,700);
   await click("#clear-passage");
-  await click(".scope-chip button");
+  await js("document.querySelector('.scope-chip button').focus()");await click(".scope-chip button");
   await check("cleared",draft);
   await click("#go");
   await until("document.querySelector('.answer')?.textContent==='开篇'");
@@ -233,7 +235,7 @@ async function composer(ctx,failures) {
   assert.equal(stop.length,1);
   assert.equal(stop[0].method,"POST");
   assert(stop[0].rid && stop[0].rid===sent[0].rid && stop[0].session_id===sent[0].session_id);
-  await click("#deep-ask");
+  await click("#deep-ask");await click("#go");
   await until("!!document.querySelector('.answer .cite')");
   assert.equal(asks.length,1);
   const [route,q]=asks[0];
@@ -294,7 +296,7 @@ async function preserveDraft(ctx,failures) {
     assert.equal(asks.length,n);
     assert.equal(await js("document.querySelector('#passage-preview').textContent"),passage);
     assert.equal(await js("document.querySelector('.scope-chip').title"),book);
-    if(opened!==draft || picked!==draft || range[0]!==range[1]) {
+    if(opened!==draft || picked!==draft.slice(0,range[1])+"#《"+book+"》"+draft.slice(range[1]) || range[0]!==range[1]) {
       failures.push("lost draft or selected text "+w+"x"+h);
       continue;
     }
@@ -305,7 +307,7 @@ async function preserveDraft(ctx,failures) {
     assert.equal(asks.length,n+1);
     const [route,sent]=asks[n];
     assert.equal(route,"/ask");
-    assert.equal(sent.problem,draft);
+    assert.equal(sent.problem,picked);
     assert.equal(sent.passage,passage);
     assert.equal(sent.doc_ids,current+","+book);
     assert.equal(sent.doc_id,current);
@@ -343,27 +345,30 @@ async function pickerEdits(ctx) {
   assert.equal(await readDraft(js),literal);
   await click("#add-book");
   await click(".mention-item");
-  assert.equal(await readDraft(js),literal);
-  await click(".scope-chip button");
+  assert.equal(await readDraft(js),literal+"#《河道与聚落.pdf》");
+  await js("document.querySelector('.scope-chip button').focus()");await click(".scope-chip button");
   await click("#problem");
   await key("a","KeyA","selectAll");
   assert.equal(await js(question+".selectionEnd-"+question+".selectionStart"),literal.length);
   await click("#add-book");
   await click(".mention-item");
-  assert.equal(await readDraft(js),literal);
+  assert.equal(await readDraft(js),literal+"#《河道与聚落.pdf》");
   await key("z","KeyZ","undo");
-  assert.equal(await readDraft(js),"");
-  await click(".scope-chip button");
+  assert.equal(await readDraft(js),literal);
+  assert(await js("document.querySelector('#scope-chips').hidden"));
+  await key("a","KeyA","selectAll");
+  await sendDelete(ctx);
   await click("#add-book");
   await click(".mention-item");
+  assert.equal(await readDraft(js),"#《河道与聚落.pdf》");
+  await sendDelete(ctx);
   assert.equal(await readDraft(js),"");
-  await click(".scope-chip button");
   await choosePassage(ctx,1280);
   assert.equal(await readDraft(js),"请解释我选中的这段话");
   await click("#add-book");
   await click(".mention-item");
-  assert.equal(await readDraft(js),"请解释我选中的这段话");
-  await click(".scope-chip button");
+  assert.equal(await readDraft(js),"请解释我选中的这段话#《河道与聚落.pdf》");
+  await js("document.querySelector('.scope-chip button').focus()");await click(".scope-chip button");
   await click("#problem");
   await key("a","KeyA","selectAll");
   await text("对比水道");
@@ -374,7 +379,7 @@ async function pickerEdits(ctx) {
   await text("河道");
   assert.equal(await js("document.querySelectorAll('.mention-item').length"),1);
   await key("Enter","Enter");
-  assert.equal(await readDraft(js),"对比水道。");
+  assert.equal(await readDraft(js),"对比水道。#《河道与聚落.pdf》");
   assert.equal(await js("document.querySelector('.scope-chip').title"),"河道与聚落.pdf");
   assert.equal(asks.length,n);
   note("picker controls",{cancel:true,undo:true,empty:true,manual:true,sends:0});

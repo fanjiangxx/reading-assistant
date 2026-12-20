@@ -8,7 +8,7 @@ import {waitForRun} from "./round_fixture.mjs";
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
 const prelude = read("test_frontend_stop.py").split('BROWSER = r"""')[1].split("const actual =")[0];
 const surface = read("session_receipts.mjs").split("const invalid=")[0]
-  .replace("null,button);", "null,deep ? common.deepAsk : button);")
+  .replace("if (question) input.value", "state.deepMode=!!deep; if (question) input.value")
   .replace("async(question)=>", "async(question,deep)=>")
   .replace("const document = {", "const document = {dispatchEvent:none,")
   .replace("window,document,crypto,fetch,", "window,document,crypto,fetch,CustomEvent,");

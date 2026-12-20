@@ -80,6 +80,11 @@ function followIntent(proof,selections) {
 }
 
 export function bindComposer() {
+  deepAsk.addEventListener("click", () => {
+    if (deepAsk.disabled || state.following || state.starting || !state.sessionReady) return;
+    state.deepMode = !state.deepMode;
+    state.syncMode();
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const follow=event.detail?.proof;
@@ -88,7 +93,6 @@ export function bindComposer() {
     const ready=follow && followIntent(follow,event.detail.selections);
     if (follow && !ready()) return;
     if (!problem) {
-      showToast("先写一个问题再发", "err");
       input.focus();
       return;
     }
@@ -115,7 +119,9 @@ export function bindComposer() {
       return;
     }
 
-    const useTutor = !follow && event.submitter === deepAsk;
+    if (!follow && state.prepareScope && !state.prepareScope(problem)) return;
+    const useTutor = !follow && state.deepMode && !state.pendingPassage && !state.passageRef;
+    const snapshot = {book:state.selectedBook, text:input.value, extra:[...state.scopeBooks], bookOffsets:new Map(state.bookOffsets), deepMode:state.deepMode};
     const label = follow ? "助手 · 追问" : useTutor ? "助手 · 深入查证" : "助手";
     const {passageRef,pendingPassage,bookLoadToken}=state;
     const passageVersion=passageRef?.origin?.version;
@@ -170,7 +176,8 @@ export function bindComposer() {
           showToast("原回答或资料已变化，请重新打开会话。","err");
           return;
         }
-      } else if (state.following || input.value.trim() !== problem) return;
+      } else if (state.following || input.value !== snapshot.text || snapshot.book !== state.selectedBook ||
+                 state.deepMode !== snapshot.deepMode || JSON.stringify(state.scopeBooks)!==JSON.stringify(snapshot.extra)) return;
       if (!unchangedPassage()) return;
       const passageToSend=!useTutor && !follow && pendingPassage ? pendingPassage.slice(0,800).replace(/[\uD800-\uDBFF]$/,"") : "";
       const run = {
@@ -178,7 +185,7 @@ export function bindComposer() {
         rid: newRequestId(),
         docId: state.selectedBook,
         question: problem,
-        draft:follow?null:{text:input.value,extra:[...state.scopeBooks],passage:pendingPassage,passageRef},
+        draft:follow?null:{...snapshot,passage:pendingPassage,passageRef},
         parent:follow?.turn,
         base,
         think: "",
@@ -246,7 +253,7 @@ export function bindComposer() {
       // 显式加入的书只参与本轮检索。
       const docIdList = [];
       if (state.selectedBook) docIdList.push(state.selectedBook);
-      state.scopeBooks.forEach((name) => {
+      snapshot.extra.forEach((name) => {
         if (name && !docIdList.includes(name)) docIdList.push(name);
       });
       if (docIdList.length > 1) {
@@ -255,6 +262,7 @@ export function bindComposer() {
       url += "&rid=" + encodeURIComponent(run.rid);
       bindRun(run, url);
       state.scopeBooks = [];
+      state.bookOffsets = new Map();
       renderScopeChips();
     } finally {
       if (state.starting===attempt) {
@@ -358,8 +366,9 @@ export function bindFollowups() {
       }
     }
     form.setAttribute("data-follow",String(!!proof));
+    renderScopeChips();
     label.hidden=get("send-followup").hidden=!proof;
-    input.placeholder=proof?"继续追问…":placeholder;
+    input.placeholder=proof?"继续追问…":state.selectedBook ? "向《"+shortBookName(state.selectedBook)+"》提问…" : placeholder;
     input.setAttribute("aria-label",proof?"追问原回答":"问题");
     if (proof && label.firstElementChild) {
       const count=followDraft(proof).selections.length;

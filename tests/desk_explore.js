@@ -45,7 +45,8 @@ exports.fixture=(url,req,res)=>{
     located.push([doc,id]);
     if(!h)return json({ok:false});
     const start=body.indexOf(h.text);
-    return json({ok:true,doc_id:doc,chunk_id:id,page:h.page,start,end:start+h.text.length});
+    return json({ok:true,doc_id:doc,chunk_id:id,page:h.page,start,end:start+h.text.length,
+      char_count:body.length,span_sha256:require("node:crypto").createHash("sha256").update(h.text).digest("hex")});
   }
   if(path==="/ask"||path==="/tutor"){
     stream=res;
@@ -84,7 +85,7 @@ exports.check=async ctx=>{
       "return [r.querySelector('.role').textContent,getComputedStyle(r).textAlign,getComputedStyle(b).backgroundColor]})");
     console.log(stage, JSON.stringify(rows));
     for(const [label,align,bg] of rows) {
-      const user=label==="你";
+      const user=label==="你" || /^你 · 第 \d+ 问$/.test(label);
       if ((align==="right")!==user || (bg==="rgba(0, 0, 0, 0)")===user) issues.push(stage+" "+label);
     }
   };
@@ -105,7 +106,7 @@ exports.check=async ctx=>{
   await shot("roles");
   await ask("再查一次。");
   stream.end(frame("done","error"));
-  await until("document.querySelector('.answer')?.textContent.includes('出错')");
+  await until("Array.from(document.querySelectorAll('.assistant-turn')).at(-1)?.textContent.includes('出错')");
   await roles("error+prior");
   await shot("errors");
   await load("explore",1280,800);
@@ -117,7 +118,8 @@ exports.check=async ctx=>{
   await click("#problem");await text(draft);
   await text("#沿岸");await press("Enter");
   assert(await js("document.querySelector('#scope-chips').textContent.includes('沿岸年鉴')"));
-  await click("#scope-chips .scope-chip button");
+  await js("document.querySelector('.scope-chip button').focus()");
+  await click(".scope-chip button");
   assert.equal(await js("document.querySelector('#problem').value"),draft);
   assert(await js("document.querySelector('#scope-chips').hidden"));
   const h=()=>js("document.querySelector('#problem').offsetHeight");
@@ -246,9 +248,11 @@ exports.check=async ctx=>{
   history.push({role:"assistant",content:"旧答 [s0 p.7]",hits:{},meta:{evidence_v1:{version:1}}},
     {role:"assistant",content:"没有足够的资料。"});
   await load("explore",1280,800);
-  assert.equal(await js("document.querySelector('.assistant-turn:last-child')?.textContent"),"助手没有足够的资料。");
-  assert(await js("!!document.querySelector('.assistant-turn:nth-last-child(2) .cite-invalid')"));
-  assert(!await js("!!document.querySelector('.assistant-turn:nth-last-child(-n+2) button')"));
+  assert.equal(await js("document.querySelector('.assistant-turn:last-child .role')?.textContent"),"助手");
+  assert.equal(await js("document.querySelector('.assistant-turn:last-child .body')?.textContent"),"没有足够的资料。");
+  assert.equal(await js("document.querySelector('.assistant-turn:nth-last-child(2) .role').textContent"),"助手 · 归属待核");
+  assert.equal(await js("document.querySelector('.assistant-turn:nth-last-child(2) .body').textContent"),"旧答 [s0 p.7]");
+  assert(!await js("!!document.querySelector('.assistant-turn:nth-last-child(-n+2) button:not(.trace-copy)')"));
   history.splice(-2);
   console.log("Verified #, touch close, missing evidence and old records");
   const raw=hits[0], extra="补记：水面稳定。";

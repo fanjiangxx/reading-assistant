@@ -24,7 +24,9 @@ exports.phrases=async({load,click,js,text,until,shot},{setup,amount,prop,unavail
     await load("windows",1440,900);
     if (stream) {
       await until("!document.querySelector('#go').disabled");
-      await click("#problem");await text("请核对金额");await click(stream);
+      await click("#problem");await text("请核对金额");
+      if(stream==="#deep-ask") await click(stream);
+      await click("#go");
     }
     await until("!!document.querySelector('.answer-citation')");
     await click(".answer-citation");

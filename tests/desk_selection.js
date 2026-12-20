@@ -184,7 +184,7 @@ exports.check=async({js,click,load,send,settle,until,press,shot,asks})=>{
   assert.equal(asks.length,0,"preflight cannot outlive selection A-B-A");
   const expired=record();
   fault={route:history,status:404};
-  await click("#deep-ask");await stop();await attempt();
+  await click("#deep-ask");await click("#go");await stop();await attempt();
   assert.equal(await draft(),"复读里的问题");
   assert.deepEqual(trace(expired,"preflight failure"),[history+"#1"]);
   menu=[0,2];await retry();await stop();
@@ -192,6 +192,8 @@ exports.check=async({js,click,load,send,settle,until,press,shot,asks})=>{
   menu=[0,1,2];await retry();await active(1);
   assert.equal(await draft(),"复读里的问题");
   const sent=record();
+  assert.equal(await js(q("#deep-ask")+".getAttribute('aria-pressed')"),"true");
+  await click("#deep-ask");
   await click("#go");
   await until("!!"+q(".answer .cite")+" && !"+q("#go")+".disabled");
   assert.deepEqual(trace(sent,"explicit send").slice(0,2),[history+"#1","/ask#1"]);

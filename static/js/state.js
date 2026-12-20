@@ -282,6 +282,12 @@ export const state = {
       source.doc===this.selectedBook && source.load===this.bookLoadToken &&
       this.bookFullText.includes(ref.quote);
   },
+  syncMode() {
+    const passage=!!(this.pendingPassage || this.passageRef);
+    deepAsk.disabled=button.disabled || passage;
+    deepAsk.setAttribute?.("aria-pressed",String(this.deepMode && !passage));
+    deepAsk.title=passage ? "选段提问使用普通问答" : "多次查阅所选资料，交叉核对答案";
+  },
   refreshPassage() {
     const ref=this.passageRef;
     const ok=this.passageReady();
@@ -294,6 +300,7 @@ export const state = {
     const heading=passageChip.querySelector?.("strong");
     if (heading) heading.textContent=ok ? "选中段落" : "选文待核，请重选或清除";
     passageChip.classList.toggle("on",!!(ref || this.pendingPassage));
+    this.syncMode();
   },
   liveSelection: "",
   bookLoadToken: 0,
@@ -318,6 +325,8 @@ export const state = {
   confirmBusy: false,
   pendingDeleteName: "",
   scopeBooks: [],
+  bookOffsets: new Map(),
+  deepMode: false,
   mentionPicker: null,
   mentionButtons: [],
   mentionIndex: 0,
@@ -370,6 +379,8 @@ export function clearAccountState() {
   state.lastQuestionText = state.lastAnswerText = "";
   state.bookFullText = state.pendingPassage = state.liveSelection = state.openNotePath = "";
   state.scopeBooks = [];
+  state.bookOffsets = new Map();
+  state.deepMode = false;
   state.queue = [];
   state.pageStructBlocks = [];
   input.value = bookFile.value = authPass.value = authUser.value = "";
@@ -409,7 +420,7 @@ export function returnQuestion(run,rejection=null) {
   const suggested=rejection && ref?.suggestion && ref.suggestion===current.text &&
     !current.extra.length && ref.origin?.user===state.currentUser && ref.origin.doc===run.docId;
   if (!suggested && (current?.text || current?.extra.length || current?.passage || ref)) return;
-  const restored={...run.draft,book:run.docId,user:state.currentUser};
+  const restored={...run.draft,book:run.docId,user:state.currentUser,deepMode:current?.deepMode ?? run.draft.deepMode};
   if (suggested) {
     delete ref.suggestion;
     restored.passageRef=ref;
@@ -419,6 +430,7 @@ export function returnQuestion(run,rejection=null) {
   else {
     input.value=restored.text;
     state.scopeBooks=restored.extra;
+    state.bookOffsets=restored.bookOffsets || new Map();
     restorePassage(restored);
   }
 }
@@ -430,8 +442,8 @@ export function keepDraft() {
   const text = input.value;
   const extra = [...state.scopeBooks];
   const {pendingPassage:passage,passageRef}=state;
-  if (text || extra.length || passage || passageRef) {
-    drafts.set(draftKey(),{text,extra,passage,passageRef,book:state.selectedBook,user:state.currentUser});
+  if (text || extra.length || passage || passageRef || state.deepMode) {
+    drafts.set(draftKey(),{text,extra,passage,passageRef,bookOffsets:new Map(state.bookOffsets),deepMode:state.deepMode,book:state.selectedBook,user:state.currentUser});
   }
   else if (draftKey()!==draftKey("")) drafts.delete(draftKey());
 }
@@ -452,6 +464,8 @@ function loadDraft(key) {
   drafts.delete(key);
   input.value=draft?.text || "";
   state.scopeBooks=draft?.extra || [];
+  state.bookOffsets=draft?.bookOffsets || new Map();
+  state.deepMode=!!draft?.deepMode;
   restorePassage(draft);
 }
 
@@ -463,7 +477,7 @@ export function offerFirstDraft(choice,onBusy) {
   hideRecovery();
   const key=draftKey("");
   const saved=drafts.get(key);
-  if (!choice.sid || !saved || saved.user!==choice.user) return;
+  if (!choice.sid || !saved || saved.user!==choice.user || !(saved.text || saved.extra.length || saved.passageRef || saved.passage)) return;
   const take=document.createElement("button");
   take.type="button";
   take.id="recover-first-draft";

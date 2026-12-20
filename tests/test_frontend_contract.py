@@ -91,7 +91,8 @@ def test_hash_input_opens_the_book_picker():
     query = _function_tokens("scope.js", "mentionQueryAtCursor")
     assert r"/#([^\s#]{0,30})$/" in query
     assert "selectionStart" in query
-    assert "paintMentionPicker" in _function_tokens("scope.js", "bindScopePicker")
+    assert "paintMentionPicker" in _function_tokens("scope.js", "update")
+    assert "update" in _function_tokens("scope.js", "bindScopePicker")
     picker = _function_tokens("scope.js", "pickMention")
     assert "scopeBooks" in picker
     assert "push" in picker

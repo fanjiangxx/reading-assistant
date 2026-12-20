@@ -84,19 +84,27 @@
                 <button type="button" id="clear-passage">清除</button>
               </div>
               <div class="scope-row">
-                <span class="scope-label">当前</span><span id="scope-name">当前书籍</span>
+                <span id="scope-name" class="assistive" aria-live="polite"></span>
                 <button id="jump-bottom" class="jump-bottom" type="button" aria-label="最新消息" title="最新消息"><i data-icon="down"></i></button>
-                <button id="add-book" title="输入 # 也可以加书"><i data-icon="plus"></i>添加资料</button>
               </div>
-              <div class="scope-chips" id="scope-chips" hidden></div>
             </div>
             <form id="ask-form">
               <div id="question-edge" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="上下拖动或按方向键调整问题框高度" aria-controls="problem"></div>
               <div id="follow-label" hidden><span></span><button type="button" id="cancel-follow">取消追问</button></div>
-              <textarea id="problem" name="problem" rows="3" aria-label="问题" placeholder="向这本书提问，输入 # 添加其他书…" autocomplete="off"></textarea>
+              <div class="question-editor">
+                <div id="book-marks" aria-hidden="true"></div>
+                <textarea id="problem" name="problem" rows="3" aria-label="问题" aria-describedby="scope-name" aria-autocomplete="list" placeholder="向这本书提问…" autocomplete="off"></textarea>
+                <div class="scope-chips" id="scope-chips" hidden></div>
+              </div>
+              <div id="scope-check" hidden>
+                <span></span>
+                <button id="choose-more" type="button">选书</button>
+                <button id="use-current" type="button">仅问本书</button>
+              </div>
               <button class="btn" id="send-followup" type="submit" hidden>发送</button>
               <div class="mode-row">
-                <button id="deep-ask" type="submit" title="只对本题多次检索，也可写「考考我」或「让我讲一遍」">深入查证 <small>多次检索</small></button>
+                <button id="add-book" type="button" aria-label="添加资料" title="添加资料（#）" aria-haspopup="listbox"><i data-icon="plus"></i></button>
+                <button id="deep-ask" type="button" aria-pressed="false" title="多次查阅所选资料，交叉核对答案"><i data-icon="research"></i>深入查证</button>
                 <button type="button" id="question-size" aria-controls="problem" aria-expanded="false">展开</button>
                 <button class="btn" id="go" type="submit" aria-label="发送问题" title="发送问题（Enter）"><i data-icon="send"></i></button>
               </div>

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const {start} = require("./desk_chrome");
 const http = require("node:http");
 const assert = require("node:assert/strict");
-const scenario=["reflow","model","account","replay","stream","cites","explore","position","theme","layout","layout_return","workbench","restore","selection","receipts","answer","packets","windows"].find(name=>process.argv.includes("--"+name));
+const scenario=["composer","reflow","model","account","replay","stream","cites","explore","position","theme","layout","layout_return","workbench","restore","selection","receipts","answer","packets","windows"].find(name=>process.argv.includes("--"+name));
 const suite=scenario && require("./desk_"+scenario);
 const books = ["河道与聚落.pdf","月光下的田野笔记.epub","城市街巷形态研究.pdf","北岸建筑图谱与测绘方法第二版.docx","木构与石作.md","风与水的地理学.epub","山川之间.pdf"];
 const title = books.at(-1);
@@ -20,6 +20,13 @@ const history = [
   {role:"assistant",content:"文中从两个角度描写了河流与村落的关系。\n\n- **空间布局**　房屋沿着水岸依次展开，埠头成为每户连接河流的入口。[shore-02 p.3]\n- **日常往来**　渡口和石桥把分散的住处连成一个共同生活的区域。[shore-01 p.8]\n\n河流既塑造了村落的形态，也影响了人与人相遇的方式。",
     hits:[hit,{...hit,id:"shore-02",page:3,text:line}]}
 ];
+const packet=require("./desk_record");
+function evidence(message,id) {
+  const raw=message.content;
+  const refs=message.hits.map(hit=>packet.source(hit));
+  return packet.record(id,raw,refs,[[raw,refs.map(ref=>ref.text)]]);
+}
+history[1].meta={evidence_v1:evidence(history[1],"desk-history")};
 let mode="home", asks=[], messages=history.slice(), errors=[];
 const server = http.createServer((req,res)=>{
   const url=new URL(req.url,"http://127.0.0.1");
@@ -34,17 +41,24 @@ const server = http.createServer((req,res)=>{
     return res.end(fs.readFileSync(f));
   }
   if(route==="/auth/me") return mode==="login"?json({},401):json({user:{username:"林川"}});
-  if(route==="/library") return mode==="failure"?json({},503):json({books:mode==="empty"?[]:books.map((name,i)=>({name,size:590700*(i+1),suffix:"."+name.split(".").pop()}))});
+  if(route==="/library") return mode==="failure"?json({},503):json({ok:true,publication_protocol:1,books:mode==="empty"?[]:books.map((name,i)=>({name,version:"a".repeat(64),size:590700*(i+1),suffix:"."+name.split(".").pop()}))});
   if(route==="/book/text") {
     const text=doc===title?story:doc+"\n\n"+(line+"\n\n").repeat(50);
-    return json({ok:true,text,char_count:text.length});
+    res.setHeader("X-Document-Version","a".repeat(64));
+    return json({ok:true,doc_id:doc,text,char_count:text.length});
   }
   if(route==="/book/locate"){
     const first=url.searchParams.get("chunk_id")===hit.id;
-    const start=(doc===title?story:doc+"\n\n"+line).indexOf(first?selected:line);
-    return json({ok:true,start,end:start+(first?selected:line).length,page:first?8:3,chunk_id:url.searchParams.get("chunk_id")});
+    const book=doc===title?story:doc+"\n\n"+(line+"\n\n").repeat(50);
+    const span=first?selected:line;
+    const start=book.indexOf(span);
+    return json({ok:true,doc_id:doc,start,end:start+span.length,page:first?8:3,chunk_id:url.searchParams.get("chunk_id"),
+      char_count:book.length,span_sha256:require("node:crypto").createHash("sha256").update(span).digest("hex")});
   }
-  if(route==="/book/pages") return json({ok:true,pages:doc.endsWith(".pdf")?38:0});
+  if(route==="/book/pages") {
+    res.setHeader("X-Document-Version","a".repeat(64));
+    return json({ok:true,pages:doc.endsWith(".pdf")?38:0});
+  }
   if(route==="/sessions") return json({sessions:doc===title && mode!=="new"?[
     {session_id:"one",title:"河流与村落的形成",messages:2},{session_id:"two",title:"渡口的历史作用",messages:1}]:[]});
   if(route==="/sessions/new") return json({session_id:"new"});
@@ -55,9 +69,12 @@ const server = http.createServer((req,res)=>{
     asks.push([route,Object.fromEntries(url.searchParams)]);
     const source={id:"cross-01",doc_id:books[0],page:3,text:line};
     const text="见原文 [cross-01 p.3]";
-    messages.push({role:"user",content:url.searchParams.get("problem")},{role:"assistant",content:text,hits:[source]});
+    const answer={role:"assistant",content:text,hits:[source]};
+    const data=evidence(answer,"desk-"+messages.length);
+    answer.meta={evidence_v1:data};
+    messages.push({role:"user",content:url.searchParams.get("problem")},answer);
     res.writeHead(200,{"Content-Type":"text/event-stream"});
-    return res.end("event: sources\ndata: "+JSON.stringify([source])+"\n\nevent: token\ndata: "+text+"\n\nevent: done\ndata: ok\n\n");
+    return res.end("event: sources\ndata: "+JSON.stringify([source])+"\n\nevent: token\ndata: "+text+"\n\nevent: evidence\ndata: "+JSON.stringify(data)+"\n\nevent: done\ndata: ok\n\n");
   }
   if(route==="/favicon.ico") return res.writeHead(204).end();
   errors.push(route);
@@ -280,7 +297,7 @@ async function checkDesk(){
     await click("#add-book");
     await click(".mention-item");
     assert(await js("(()=>{const b=document.querySelector('#go'),r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+10,r.y+10)) && !b.disabled})()"));
-    await click("#deep-ask");
+    await click("#deep-ask");await click("#go");
     await until("!!document.querySelector('.answer .cite')");
     assert.equal(asks.length,1);
     assert.equal(asks[0][0],"/tutor");

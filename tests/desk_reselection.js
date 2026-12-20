@@ -100,7 +100,7 @@ if(sample){
       const box=d.get("problem");
       if(edit==="typed")box.value="另写的问题";
       if(edit==="same-as-suggestion"||edit==="typed")box.dispatchEvent(new Event("input"));
-      if(edit==="new-scope")d.state.scopeBooks=[b];
+      if(edit==="new-scope"){d.state.scopeBooks=[b];box.value+="#《"+b+"》";}
       if(edit==="twice")pick(d,newQuote);
       const prior=box.value;
       if(edit==="saved")await jump(d,peer);

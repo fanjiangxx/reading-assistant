@@ -14,14 +14,15 @@ const {comparison, nextVisit} = await import("./static/js/practice-view.js");
 """
 
 
-def test_reading_desk_has_one_shot_research_and_account_bound_practice():
+def test_reading_desk_has_independent_research_toggle_and_account_bound_practice():
     page = _Page()
     assert "feynman-mode" not in page.elements
     assert "tutor-mode" not in page.elements
     for name in ("deep-ask", "go"):
         tag, attrs = page.elements[name]
         assert tag == "button"
-        assert attrs["type"] == "submit"
+        assert attrs["type"] == ("submit" if name == "go" else "button")
+    assert page.elements["deep-ask"][1]["aria-pressed"] == "false"
     static = Path(__file__).resolve().parents[1] / "static"
     app = (static / "js/app.js").read_text(encoding="utf-8")
     assert "practice.js" in app

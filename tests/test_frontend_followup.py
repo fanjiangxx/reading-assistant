@@ -52,7 +52,10 @@ const stubs = {
   "./sessions.js":["createSessionForBook","fetchMessages","rememberSession"]
 };
 await chat.link(id=>id==="./state.js" ? stateModule : new vm.SyntheticModule(stubs[id],function(){
-  if (id==="./scope.js") this.setExport("shortBookName",name=>name);
+  if (id==="./scope.js") {
+    this.setExport("shortBookName",name=>name);
+    this.setExport("renderScopeChips",()=>{});
+  }
 },{context}));
 await chat.evaluate();
 const {state,followDraft,clearAccountState} = stateModule.namespace;

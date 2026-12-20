@@ -19,14 +19,6 @@ def program(packets=None):
         'load("reader").namespace.setPendingPassage("旧正文");': """
           const reader=load("reader").namespace;
           reader.bindSelectionActions();
-          const desktop=fs.readFileSync("static/js/desk.js","utf8");
-          const event=desktop.slice(desktop.indexOf('document.addEventListener("draft-changed"'),
-            desktop.indexOf('$("#new-session").onclick'));
-          vm.runInContext(`(()=>{
-            const {setPendingPassage}=readerModule;
-            const {renderScopeChips}=scopeModule;
-            ${event}
-          })()`,Object.assign(context,{readerModule:reader,scopeModule:scope}));
           const chat=load("chat");
           await chat.link(k=>load(k.slice(2,-3)));
           await chat.evaluate();

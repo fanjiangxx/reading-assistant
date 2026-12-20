@@ -136,7 +136,8 @@ async function setup(history = null) {
     state.currentSessionId = sid;
     input.value=question;
     const before=streams.length;
-    await form.emit("submit",null,tutor ? document.querySelector("#deep-ask") : button);
+    state.deepMode=!!tutor;
+    await form.emit("submit",null,button);
     if (streams.length>before) assert.equal(parse(streams.at(-1).url).pathname,tutor?"/tutor":"/ask");
   }
   function confirm(mode) {
