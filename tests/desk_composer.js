@@ -30,11 +30,15 @@ exports.check=async({send,js,load,text,click,press,settle,until,shot,tab,asks})=
       assert.equal(await js(mode),String(n%2===0));
     }
     assert.equal(await value(),draft);
+    assert.equal(await js("document.activeElement.id"),"problem");
     assert.equal(requests.length,initial);
     assert(!await js("document.body.innerText.includes('先写一个问题')"));
     if (!draft) await click("#go");
   }
-  await click("#deep-ask");
+  await js("document.getElementById('deep-ask').focus()");
+  await key(" ","Space",32);
+  assert.equal(await js("document.activeElement.id"),"deep-ask");
+  assert.equal(await js(mode),"true");
   await click("#go");await settle();
   assert.equal(requests.length,initial);
   assert(await js("!document.querySelector('#scope-check').hidden"));

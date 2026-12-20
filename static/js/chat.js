@@ -80,10 +80,12 @@ function followIntent(proof,selections) {
 }
 
 export function bindComposer() {
-  deepAsk.addEventListener("click", () => {
+  deepAsk.addEventListener("click", event => {
     if (deepAsk.disabled || state.following || state.starting || !state.sessionReady) return;
     state.deepMode = !state.deepMode;
     state.syncMode();
+    // Pointer users can continue typing. Keyboard activation keeps focus on the toggle.
+    if (event.detail>0 && !input.disabled) input.focus({preventScroll:true});
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
