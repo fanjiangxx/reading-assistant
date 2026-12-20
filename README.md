@@ -187,16 +187,24 @@ pip install -e .
 
 ## 测试
 
-单测只覆盖“纯逻辑 + 文件保护 + 入库门禁”，不调模型、不连数据库，**10 秒内跑完**：
+开发环境可用 `python -m pytest -q` 运行测试。GitHub Actions 运行 Ruff 和最小依赖回归，覆盖引用、上传、权限、会话和启动边界。完整的 Docker 恢复演练需要单独运行。
 
-```text
-python -m pytest -q          # 本机 venv
-docker compose exec api pytest -q   # 容器里（镜像已装 pytest）
+### 在空卷中验证恢复与回退
+
+先按[首次部署与启动](#首次部署与启动)准备本机 Docker Linux 引擎、知页镜像、MySQL 8.4、Redis 镜像和检索模型。使用 Python 3.13+，从项目根目录运行下面的命令。若使用自定义模型目录，在当前终端设置 `ZHIYE_BGE_DIR`。
+
+```powershell
+python tools/rehearse_restore.py
 ```
 
-覆盖：引用校验（精确/唯一后缀/歧义/假引用/**页码不符**）、RRF 排序与去重、表格窄路由（按 `doc_id` 收窄、规模题不抢答、年报缺失不路由）、切块缓存签名（环境变量必须改变签名）、同名文件备份/还原、坏 DOCX/PPTX 与未知后缀的拒绝、**库外闸门**（远距离+弱 BM25 拒、强 BM25 放行）、**提示拼装**（证据必须声明为「不可信数据」、允许出处清单、history/选段块与超长截断）。
+演练只用随机命名的临时项目和合成资料。它不读取项目 `.env`，不发布端口，不连接在用书库，也不会调用生成模型。源端与恢复端使用相同的本地镜像和只读检索模型。
 
-CI：GitHub Actions（`.github/workflows/tests.yml`）只装**被 import 的最小集** `pytest + pymupdf + ebooklib + beautifulsoup4 + pymysql`，不拉 torch，push/PR 即跑；目前 **61 个用例**，失败时把 pytest 日志写进 job summary（公开可读）。本地想复核"最小依赖"能不能跑：`docker compose exec api python tests/_ci_min_deps_check.py tests/test_generate_prompt.py`（挡掉 torch/openai/langsmith 再跑）。
+1. 建立测试账号，提交两页 PDF，等后台索引完成。保存一组固定问答及来源、一份笔记。
+2. 让 MySQL 完整关闭，核对各服务退出码，冷备数据库、数据库凭据、两端身份、书库和笔记六个卷。缓存和进程通信目录在目标端重新创建。
+3. 验证错误摘要会中止恢复。校验正确的备份后写入空卷，逐文件对照，再验证拒绝覆盖已有数据。
+4. 在恢复端使用原测试凭据重新登录，核对版本、向量命中、原页图像、来源与原句、问答编号和笔记。停掉恢复端，重新启动原测试端并复查。
+
+成功时最后显示 `Rehearsal complete`。脚本退出时清理自身的临时项目、卷和备份。此操作不会生成可用于恢复个人资料的备份。跨主机迁移、跨版本升级、在线热备与浏览器交互需另验。
 
 ## Configuration
 
