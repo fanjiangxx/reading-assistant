@@ -333,8 +333,7 @@ export function bindFollowups() {
     const issue=draft && reviewHint(active(),draft.selections);
     if (!draft) hint.textContent="";
     else if (warning || issue) hint.textContent=warning || issue;
-    else if (compact) hint.textContent=review ? "" : "仅用选段与原回答";
-    else hint.textContent=count ? "仅用所选 "+count+" 段与原回答" : "选取高亮文字，或直接追问原回答";
+    else hint.textContent="";
   }
   function updateSummary(review) {
     const proof=active();
@@ -385,6 +384,9 @@ export function bindFollowups() {
     edit(null);
     paint();
   }
+  followup.addEventListener("focusin",()=>requestAnimationFrame(()=>{
+    if (followup.matches(":focus-within")) followup.scrollIntoView({block:"nearest",inline:"nearest"});
+  }));
   get("cancel-follow").onclick=()=>{cancel();ask.focus();};
   for (const name of ["proof-closed","proof-reset","account-clearing"]) document.addEventListener(name,cancel);
   function warn(message) {
@@ -433,24 +435,26 @@ export function bindFollowups() {
       chosen.append(remove);
     }
     const source=sourceIssue(proof,proof.current) ? null : proof.current;
-    const parts=source?.located ? windowPieces(source.info) : [];
+    const parts=source?.located ? windowPieces(source.readingInfo || source.info) : [];
     whole.disabled=!parts.length;
-    whole.textContent=parts.length>1 ? "分段加入" : "加整段";
+    whole.textContent=parts.length>1 ? "分段引用" : "引用整段";
     whole.title=parts.length>1 ? "分别加入 "+parts.length+" 段" :
       source?.located && !sourceWindow(source.info) ? "原文分段有误，请重新提问。" :
       source?.located && !parts.length ? "无法核对整段，请手选原文" : "";
     excerpt.disabled=!source?.located || !selected.trim();
   }
   function resetSelection() {
+    state.selectionTools?.("");
     selected="";
     paint();
   }
   for (const event of ["proof-change","proof-clear","proof-located"]) document.addEventListener(event,resetSelection);
   document.addEventListener("selectionchange",()=>{
     const mark=get("evidence-hit"), source=active()?.current;
-    const range=source?.located && !sourceIssue(active(),source) && mark && selectedRange(mark,source.info);
+    const range=source?.located && !sourceIssue(active(),source) && mark && selectedRange(mark,source.readingInfo || source.info);
     selected=range?.quote || "";
     excerpt.disabled=!selected.trim();
+    state.selectionTools?.(selected,source,active());
     if (range?.error) warn(range.error);
     else if (selected && warning) {
       warning="";
@@ -462,10 +466,10 @@ export function bindFollowups() {
     const proof=active();
     const source=proof?.current;
     if (!source?.located || sourceIssue(proof,source)) return;
-    const info=source.info;
+    const info=source.readingInfo || source.info;
     const quotes=all ? windowPieces(info) : [selectedRange(get("evidence-hit"),info)?.quote];
     if (!quotes.length || !quotes.every(quote=>eligibleQuote(info,quote))) {
-      warn(whole.disabled ? "请重选一段不重复的文字。" : "这段文字无法唯一定位，请加整段。");
+      warn(whole.disabled ? "请重选一段不重复的文字。" : "这段文字无法唯一定位，请引用整段。");
       return;
     }
     const draft=followDraft(proof);
@@ -486,13 +490,23 @@ export function bindFollowups() {
     }
     draft.selections=next;
     paint();
+    return true;
   }
   whole.onclick=()=>add(true);
-  excerpt.onclick=()=>add(false);
+  excerpt.onclick=()=>{
+    if (add(false) && state.selectionTools) {
+      document.getSelection()?.removeAllRanges();
+      if (!followDraft(active()).expanded) expand(false);
+      else question.focus();
+    }
+  };
   function expand(challenge) {
     const draft=followDraft(active());
     draft.expanded=challenge || !draft.expanded;
-    if (challenge && !draft.text.trim()) draft.text="这些依据是否足以支持原回答？请指出反例，并说明应保留还是修正原结论。";
+    if (challenge && !draft.text.trim()) {
+      draft.text="这些依据是否足以支持原回答？请指出反例，并说明应保留还是修正原结论。";
+      if (state.following===active()) question.value=draft.text;
+    }
     paint();
     if (draft.expanded) question.focus();
   }

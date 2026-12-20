@@ -19,6 +19,7 @@ for (const [id,names] of [
   ["./scope.js", ["shortBookName"]]
 ]) modules.set(id, new vm.SyntheticModule(names, function(){}, {context}));
 modules.set("./relations.js",load("relations"));
+modules.set("./reading-layout.js",load("reading-layout"));
 const evidence = load("evidence");
 await evidence.link(id => modules.get(id));
 await evidence.evaluate();

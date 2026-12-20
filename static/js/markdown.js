@@ -1,3 +1,4 @@
+import { splitRow } from "./reading-layout.js";
 import { selectTurnHits } from "./chat-render.js";
 import { citeChipLabel, hitLocator, openEvidence, resolveCitations } from "./evidence.js";
 import { closeNoteSheet } from "./notes.js";
@@ -43,12 +44,6 @@ function renderMarkdownSubset(escaped) {
     );
     listItems = [];
   }
-  function splitRow(line) {
-    let s = line.trim();
-    if (s.startsWith("|")) s = s.slice(1);
-    if (s.endsWith("|")) s = s.slice(0, -1);
-    return s.split("|").map((c) => c.trim());
-  }
   function isSeparator(line) {
     return /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$/.test(line.trim());
   }
@@ -77,7 +72,7 @@ function renderMarkdownSubset(escaped) {
         i += 1;
       }
       i -= 1;
-      let html = "<table><thead><tr>";
+      let html = '<div class="reading-grid" role="region" aria-label="表格" tabindex="0"><table><thead><tr>';
       head.forEach((c) => {
         html += "<th>" + inlineMarkdown(c) + "</th>";
       });
@@ -89,7 +84,7 @@ function renderMarkdownSubset(escaped) {
         });
         html += "</tr>";
       });
-      html += "</tbody></table>";
+      html += "</tbody></table></div>";
       parts.push(html);
       continue;
     }

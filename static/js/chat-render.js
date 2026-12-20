@@ -129,6 +129,9 @@ export function historyTurn(m,entry) {
   const meta = m.meta || {};
   const warn = document.createElement("div");
   const raw=m.content || "";
+  if (raw && !meta.interrupted && !meta.stopped) {
+    state.answerActions?.(row,entry?.round,stripCiteNote(raw),meta.evidence_v1?.turn_id);
+  }
   if (needsProjection(raw,meta.evidence_v1,hits) || meta.interrupted || meta.stopped) {
     row.appendChild(warn);
     project(row,body,{warn,raw,hits,meta,record:meta.evidence_v1,status:"history",message:m,round:entry?.round});
@@ -313,6 +316,9 @@ export function paintRun(run, scroll) {
       const report=paintRich(ui.answer,raw,{hits:run.hits,warning:run.citeWarning,streaming:!run.done || phase!=="done"});
       paintCitationWarning(ui.warning, run.done ? report : null, {}, run.citeWarning);
     }
+    if (run.done && phase==="done" && run.answer && !run.sessionIssue) {
+      state.answerActions?.(ui.turn,run.round,stripCiteNote(run.answer),run.evidence?.turn_id);
+    }
     ui.painted = run.done;
   }
   if (scroll) {
@@ -465,7 +471,7 @@ function project(row,body,source) {
 }
 
 function attachProof(row,hits,proof) {
-  const actions=document.createElement("div");
+  const actions=row.querySelector?.(".turn-tools") || document.createElement("div");
   actions.className="turn-tools";
   if (proof.sources.some(s=>s.info)) {
     const explore=document.createElement("button");
@@ -482,7 +488,7 @@ function attachProof(row,hits,proof) {
       if (source) openEvidence(source.hit,first?.claim ? first : undefined);
       else document.dispatchEvent(new CustomEvent("desk-go",{detail:"sources"}));
     };
-    actions.append(explore);
+    actions.prepend(explore);
   }
   if (proof.parent && proof.origin) {
     const parent=document.createElement("button");

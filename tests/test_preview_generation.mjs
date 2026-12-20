@@ -40,8 +40,10 @@ async function reader() {
   const context=vm.createContext({document,URLSearchParams,AbortController,fetch,
     URL:{createObjectURL:value=>"blob:"+value,revokeObjectURL:s=>revoked.push(s)}});
   const module=new vm.SourceTextModule(source,{context});
-  const names=source.split("{")[1].split("}")[0].split(",").map(s=>s.trim()).filter(Boolean);
-  await module.link(()=>new vm.SyntheticModule(names,function(){
+  const names=source.match(/import\s*\{([^{}]+)\}\s*from "\.\/state\.js"/)[1].split(",").map(s=>s.trim()).filter(Boolean);
+  await module.link(path=>path==="./reading-layout.js" ? new vm.SyntheticModule(["paintPageBlocks"],function(){
+    this.setExport("paintPageBlocks",(el,blocks)=>{el.textContent=blocks.join("\n\n")});
+  },{context}) : new vm.SyntheticModule(names,function(){
     for(const k of names)this.setExport(k,k==="state"?state:get(k));
   },{context}));
   await module.evaluate();

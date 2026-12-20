@@ -449,7 +449,8 @@ function bindWorkspace() {
     if (comparison && !comparison.pinned && e.target.matches(".bar,h2")) closeProof(false);
   });
   document.addEventListener("keydown",e=>{
-    if (e.key!=="Escape" || e.defaultPrevented || $(".app").inert || $("#settings").open || !$("#cite-preview").hidden) return;
+    if (e.key!=="Escape" || e.defaultPrevented || $(".app").inert || !$("#cite-preview").hidden ||
+        $("dialog[open],.reader-menu:popover-open")) return;
     if (comparison) {
       if (comparison.pinned) return;
       closeProof();

@@ -1,3 +1,4 @@
+import { layoutText, readingTables } from "./reading-layout.js";
 import { refreshPageInfo } from "./page-preview.js";
 import {
   BOOK_WINDOW_RADIUS,
@@ -51,7 +52,16 @@ function windowBounds(fullLen, center, radius) {
   return { start: start, end: end };
 }
 
-export function paintBookWindow(el, full, opts) {
+export function paintBookWindow(el,full,opts={}) {
+  const mark=paintTextWindow(el,full,opts);
+  const doc=opts.doc;
+  const tables=doc && full && bookTextCache.get(doc)===full ? bookTextCache.tables?.get(doc) || [] : [];
+  const flow=!!doc && /\.(?:pdf|docx|pptx)$/i.test(doc);
+  if (full && (tables.length || flow)) layoutText(el,full,opts.windowStart || 0,tables,flow);
+  return mark;
+}
+
+function paintTextWindow(el, full, opts) {
   opts = opts || {};
   el.className = "book-stream";
   el.textContent = "";
@@ -87,6 +97,7 @@ export function paintBookWindow(el, full, opts) {
   }
   const bounds = windowBounds(text.length, center, BOOK_WINDOW_RADIUS);
 
+  opts.windowStart=bounds.start;
   if (bounds.start > 0) {
     const tip = document.createElement("p");
     tip.className = "empty";
@@ -133,6 +144,7 @@ export function paintReadingView(body,model,center,highlight) {
     highlight: highlight || null,
     forceWindow: model.bookIsLarge,
     markId: "mid-hit",
+    doc:model.readingDoc ?? model.selectedBook,
   });
   if (model.bookIsLarge) {
     model.midWindowCenter=highlight ? Math.floor((highlight.start+highlight.end)/2) : center ?? model.midWindowCenter;
@@ -213,7 +225,7 @@ export async function loadBook(docId) {
     state.bookFullText = data.text || "";
     const version=res.headers?.get("X-Document-Version");
     state.openReading(docId,data.doc_id===docId ? version : null);
-    bookTextCache.set(docId, state.bookFullText);
+    bookTextCache.set(docId,state.bookFullText,readingTables(state.bookFullText,data.tables));
     if (!state.evidenceDoc) {
       state.evidenceDoc = docId;
       state.evidenceText = state.bookFullText;

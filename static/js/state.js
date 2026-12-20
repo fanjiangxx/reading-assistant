@@ -28,7 +28,6 @@ export const notesList = document.querySelector("#notes-list");
 
 export const notesStatus = document.querySelector("#notes-status");
 
-export const saveNoteBtn = document.querySelector("#save-note-btn");
 
 export const noteSheet = document.querySelector("#note-sheet");
 
@@ -101,7 +100,21 @@ export const MAX_ACTIVE_RUNS = 3;
 
 export const MAX_CACHED_RUNS = 20;
 
-export const bookTextCache = new Map();
+export const bookTextCache = new class extends Map {
+  tables=new Map();
+  set(doc,text,tables) {
+    if (tables || this.get(doc)!==text) this.tables.set(doc,tables || []);
+    return super.set(doc,text);
+  }
+  delete(doc) {
+    this.tables.delete(doc);
+    return super.delete(doc);
+  }
+  clear() {
+    this.tables.clear();
+    super.clear();
+  }
+}();
 
 export const SESSION_MAP_KEY = "finrag_sessions_by_book";
 

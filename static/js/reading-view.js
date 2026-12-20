@@ -1,3 +1,4 @@
+import { readingTables } from "./reading-layout.js";
 import { bookTextCache, LARGE_BOOK_CHARS, state } from "./state.js";
 import { paintReadingView, extendReadingWindow } from "./reader.js";
 import { paintRich } from "./markdown.js";
@@ -26,7 +27,7 @@ export function createCompanion(item,initialText) {
   const meta=el.querySelector(".view-meta");
   const output=el.querySelector("output");
   slider.setAttribute("aria-label",title+" 阅读进度");
-  const model={bookFullText:"",bookIsLarge:false,midWindowCenter:0};
+  const model={readingDoc:id,bookFullText:"",bookIsLarge:false,midWindowCenter:0};
   const position=trackPosition(body,slider,output,model,center=>{
     if (book) paintReadingView(body,model,center,null);
     else {
@@ -49,10 +50,10 @@ export function createCompanion(item,initialText) {
     choose.onclick=()=>setSelectedBook(id);
     meta.replaceWith(choose);
   }
-  function render(text,doc) {
+  function render(text,doc,tables) {
     model.bookFullText=text;
     model.bookIsLarge=book && text.length>LARGE_BOOK_CHARS;
-    if (book) bookTextCache.set(id,text);
+    if (book) bookTextCache.set(id,text,tables);
     else {
       const source=doc || item.doc;
       meta.textContent=source ? "摘自《"+source+"》" : "未标明关联书";
@@ -73,7 +74,7 @@ export function createCompanion(item,initialText) {
       const text=book?entry?.text:entry?.body;
       if (!res.ok || !data?.ok || typeof text!=="string" ||
           (identity!=null && String(identity)!==id)) throw new Error();
-      render(text,entry.doc_id);
+      render(text,entry.doc_id,book?readingTables(text,entry.tables):undefined);
     } catch {
       if (signal.aborted || user!==state.currentUser) return;
       body.className="empty view-error";

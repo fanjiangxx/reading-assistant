@@ -71,7 +71,7 @@
           <button data-go="sources"><i data-icon="quote"></i>来源 <span id="hit-count"></span></button>
           <button id="new-session" class="icon-btn" title="新建会话"><i data-icon="new"></i></button>
           <button id="maximize-chat" class="icon-btn" title="最大化问答" aria-pressed="false"><i data-icon="expand"></i></button>
-          <button id="save-note-btn" class="icon-btn" title="将回答存为笔记"><i data-icon="save"></i></button>
+          <button id="saved-turns" class="icon-btn" title="本次会话的收藏" hidden><i data-icon="star"></i></button>
         </header>
         <section id="chat-panel" aria-label="问答">
           <div class="thread-wrap">
@@ -128,9 +128,11 @@
           <div class="book-stream empty" id="evidence-body" tabindex="0">选择来源</div>
           <section id="evidence-actions" aria-label="围绕原回答追问" hidden>
             <div class="proof-tools">
-              <button id="add-excerpt" type="button">加选文</button>
-              <button id="add-paragraph" type="button">加整段</button>
-              <button id="challenge" type="button">质疑</button>
+              <button id="proof-more" type="button" title="更多来源操作" popovertarget="proof-extras"><i data-icon="more"></i></button>
+              <div id="proof-extras" popover class="reader-menu">
+                <button id="add-paragraph" type="button">引用整段</button>
+                <button id="challenge" type="button">核对结论</button>
+              </div>
               <button id="ask-proof" type="button" aria-expanded="false">追问</button>
             </div>
             <div id="chosen-evidence"></div>
@@ -150,6 +152,11 @@
   </div>
   <dialog id="settings" aria-labelledby="settings-title"></dialog>
 
+  <div id="pick-tools" class="pick-tools" role="group" aria-label="选文操作" hidden>
+    <button id="pick-copy" type="button" title="复制选文"><i data-icon="copy"></i></button>
+    <button id="add-excerpt" type="button" title="用选文追问"><i data-icon="chat"></i>追问</button>
+    <button id="pick-note" type="button" title="选文存为笔记"><i data-icon="save"></i></button>
+  </div>
   <div class="note-sheet-backdrop" id="note-sheet-backdrop" hidden></div>
   <section class="note-sheet" id="note-sheet" aria-label="笔记阅读" aria-hidden="true">
     <div class="note-sheet-head">
@@ -177,7 +184,7 @@
     </div>
     <div class="page-sheet-body" id="page-sheet-body">
       <img id="page-sheet-img" alt="原件页" />
-      <pre class="page-structure" id="page-structure" hidden></pre>
+      <div class="page-structure" id="page-structure" hidden></div>
     </div>
     <div class="note-sheet-foot">
       <button type="button" class="btn secondary" id="page-structure-btn" disabled>结构</button>

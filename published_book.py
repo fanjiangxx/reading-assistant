@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import book_view
 from job_state import Pending
+from source_identity import digest
+from table_layout import Grid, layouts
 
 
 class LegacyLibrary(Pending):
@@ -69,6 +71,7 @@ class _Matches(_Stamp):
 
 
 class _Location(_Record):
+    indexed_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     span_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     chunk_id: str
     page: int
@@ -104,6 +107,7 @@ class _Toc(_Record):
 
 
 class _Text(_Record):
+    tables: list[Grid] = Field(default_factory=list, max_length=100)
     text: str
     char_count: int
 
@@ -167,6 +171,21 @@ def checked(selection, result):
         raise Pending
     if isinstance(data, _Pages) and (data.pages == 0) != (data.kind == "none"):
         raise Pending
+    if isinstance(data, _Text):
+        last = 0
+        for table in data.tables:
+            if not last <= table.start < table.end <= data.char_count:
+                raise Pending
+            last = table.start
+            for row in table.rows:
+                if not 1 <= len(row) <= 64:
+                    raise Pending
+                for cell in row:
+                    if not last <= cell.end <= table.end:
+                        raise Pending
+                    last = cell.end
+            if last != table.end:
+                raise Pending
     return obj.model_dump()
 
 
@@ -280,10 +299,17 @@ def _project(doc, selection):
         raise Pending
     if part == "text":
         text = book_view._SECTION_SEP.join(text for _, text in units)
-        return dict(text=text, char_count=len(text))
+        tables = layouts(doc.source, suffix, units, text, book_view._SECTION_SEP)
+        return dict(text=text, char_count=len(text), **({"tables": tables} if tables else {}))
     if part == "locate":
         chunks = _office_locations(doc, suffix, selection) if suffix in {".docx", ".pptx"} else doc.chunks
-        return book_view.published_location(name, units, chunks, selection.chunk_id)
+        result = book_view.published_location(name, units, chunks, selection.chunk_id)
+        if suffix in {".docx", ".pptx"}:
+            indexed = next(c["text"] for c in doc.chunks if c["id"] == selection.chunk_id)
+            if len(indexed) > result["end"] - result["start"]:
+                result["indexed_sha256"] = digest(indexed)
+                result["span_sha256"] = digest(indexed[:result["end"] - result["start"]])
+        return result
     if part == "toc":
         return book_view.book_toc(name, units=units)
     return book_view.book_section(name, selection.section_id, units=units)

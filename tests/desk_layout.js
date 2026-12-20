@@ -34,7 +34,8 @@ exports.fixture=(url,req,res)=>{
   if(route==="/book/locate"){
     assert.equal(url.searchParams.get("chunk_id"),hits[i].id);
     visits.push(i);
-    return json({ok:true,doc_id:doc,chunk_id:hits[i].id,page:7,start:context.length,end:context.length+quotes[i].length});
+    return json({ok:true,doc_id:doc,chunk_id:hits[i].id,page:7,start:context.length,end:context.length+quotes[i].length,
+      char_count:context.length*2+2+quotes[i].length,span_sha256:require("node:crypto").createHash("sha256").update(quotes[i]).digest("hex")});
   }
   return false;
 };
@@ -216,7 +217,7 @@ exports.check=async ({js,click,load,size,drag,shot,press,until,settle,text,tab,s
   await samePoint(start,"open");
   await click("#reader-body");
   await click("#evidence-hit");
-  await click("#add-paragraph");
+  await click("#proof-more");await click("#add-paragraph");
   assert(await visible());
   await open(1);
   assert.equal(await js("document.querySelectorAll('#chosen-evidence button').length"),1);

@@ -1,3 +1,4 @@
+import { paintPageBlocks } from "./reading-layout.js";
 import {
   pageNextBtn,
   pagePos,
@@ -102,7 +103,7 @@ async function loadPageStructure(doc, page, request) {
     const data = await res.json();
     if (!request.current() || !request.accepts(res) || !data?.ok || !Array.isArray(data.blocks)) return;
     state.pageStructBlocks = data.blocks;
-    if (pageStructureEl) pageStructureEl.textContent = data.blocks.join("\n\n");
+    if (pageStructureEl) paintPageBlocks(pageStructureEl,data.blocks);
     if (pageStructureBtn) pageStructureBtn.disabled = !data.blocks.length;
   } catch {
     if (request.current()) clearStructure();

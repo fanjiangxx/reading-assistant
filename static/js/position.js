@@ -171,6 +171,13 @@ function bindEvidencePosition(body) {
       else body.scrollTop=manual.fraction*(extent-height);
     } else {
       const box=body.getBoundingClientRect(), rect=target.getBoundingClientRect();
+      const grid=target.closest?.(".reading-grid");
+      if (grid) {
+        const viewport=grid.getBoundingClientRect();
+        if (rect.left<viewport.left || rect.right>viewport.right) {
+          grid.scrollLeft+=rect.left-viewport.left+Math.min(0,(rect.width-grid.clientWidth)/2);
+        }
+      }
       const top=rect.top-box.top;
       body.scrollTop+=rect.height>=height ? top : top+(rect.height-height)/2;
     }

@@ -133,7 +133,8 @@ exports.check=async({load,until,js,click,text,shot,size})=>{
       await click("#add-excerpt");
     }
     outgoing=review;
-    await click("#ask-proof");await text("请对照两段");await click("#send-followup");
+    if (!await js("document.querySelector('#send-followup').offsetWidth")) await click("#ask-proof");
+    await text("请对照两段");await click("#send-followup");
     await until("!!document.querySelector('.answer[data-typeset=ready]')");
     assert.equal(requests.at(-1).route,"/ask/evidence");
     assert.deepEqual(requests.at(-1).params.selections,review.record.selections);

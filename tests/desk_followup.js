@@ -23,7 +23,7 @@ function measure() {
   const clear = [0,1,2].every(i => body.contains(
     document.elementFromPoint(rect.left + rect.width / 2, top + (i + 0.5) * line)));
   const mark = body.querySelector("#evidence-hit mark")?.getBoundingClientRect();
-  const controls = ["selection-summary","ask-proof","challenge","add-paragraph","problem","send-followup"];
+  const controls = ["selection-summary","ask-proof","proof-more","problem","send-followup"];
   const blocked = controls.filter(id => {
     const el = get(id);
     if (!el || el.disabled) return true;
@@ -75,10 +75,10 @@ exports.check = async (ctx,{open,cite,next,turn,hits,posted,located}) => {
     await tab("chat");
     const start=located.length;
     await open(cite,"流域观察");
-    await click("#add-paragraph");
+    await click("#proof-more");await click("#add-paragraph");
     await open(next,"沿岸年鉴");
-    await click("#add-paragraph");
-    await click("#challenge");
+    await click("#proof-more");await click("#add-paragraph");
+    await click("#proof-more");await click("#challenge");
     opened.push(await review("cold"));
     await shot("pair"+width);
     assert(await js("document.querySelector('#chosen-evidence').hidden"));
@@ -110,11 +110,11 @@ exports.check = async (ctx,{open,cite,next,turn,hits,posted,located}) => {
     await click("#chosen-evidence button:last-child");
     assert(await js("document.querySelector('#selection-summary').hidden && document.querySelector('#chosen-evidence').innerText.includes('流域观察')"));
     assert(await js("document.activeElement===document.querySelector('#chosen-evidence button')"));
-    await click("#add-paragraph");
+    await click("#proof-more");await click("#add-paragraph");
     await touch(summary);
     await until("!document.querySelector('#chosen-evidence').hidden");
     await click(summary);
-    await click("#add-paragraph");
+    await click("#proof-more");await click("#add-paragraph");
     assert(await js("document.querySelector('#proof-hint').innerText.includes('已经添加')"));
     await review("duplicate");
     await js("document.querySelector('#evidence-body').scrollTop=41");

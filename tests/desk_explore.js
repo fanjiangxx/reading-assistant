@@ -195,12 +195,12 @@ exports.check=async ctx=>{
   assert.equal(await js("getSelection().toString()"),claims[0].refs[0].quote);
   await click("#add-excerpt");
   await open(next,"沿岸年鉴");
-  await click("#add-paragraph");
+  await click("#proof-more");await click("#add-paragraph");
   assert.equal(await js("document.querySelectorAll('#chosen-evidence button').length"),2);
   assert(await js("document.querySelector('#chosen-evidence').textContent.includes('流域观察') && document.querySelector('#chosen-evidence').textContent.includes('沿岸年鉴')"));
   await click("#chosen-evidence button:last-child");
-  await click("#add-paragraph");
-  await click("#challenge");await shot("selected");
+  await click("#proof-more");await click("#add-paragraph");
+  await click("#proof-more");await click("#challenge");await shot("selected");
   await click("#send-followup");
   await until("document.querySelector('.answer')?.textContent.includes('保留原判断')");
   const post=posted[0];
@@ -231,10 +231,10 @@ exports.check=async ctx=>{
     await open(cite,"流域观察");
     await shot("phone"+w);
     assert(await js("['#thread','#sources','#assistant','.bar'].every(k=>{const n=document.querySelector(k);return n.scrollWidth<=n.clientWidth+1})"));
-    await click("#add-paragraph");
+    await click("#proof-more");await click("#add-paragraph");
     await open(next,"沿岸年鉴");
-    await click("#add-paragraph");
-    await click("#challenge");
+    await click("#proof-more");await click("#add-paragraph");
+    await click("#proof-more");await click("#challenge");
     assert(await js("(()=>{const b=document.querySelector('#send-followup'),r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+10,r.y+10)) && !b.disabled})()"),"mobile follow-up");
     await send("Emulation.setTouchEmulationEnabled",{enabled:true});
     const target=await js("(()=>{const r=document.querySelector('#close-proof').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
@@ -252,7 +252,8 @@ exports.check=async ctx=>{
   assert.equal(await js("document.querySelector('.assistant-turn:last-child .body')?.textContent"),"没有足够的资料。");
   assert.equal(await js("document.querySelector('.assistant-turn:nth-last-child(2) .role').textContent"),"助手 · 归属待核");
   assert.equal(await js("document.querySelector('.assistant-turn:nth-last-child(2) .body').textContent"),"旧答 [s0 p.7]");
-  assert(!await js("!!document.querySelector('.assistant-turn:nth-last-child(-n+2) button:not(.trace-copy)')"));
+  assert(!await js("!!document.querySelector('.assistant-turn:nth-last-child(2) button, .assistant-turn:last-child .explore-turn')"));
+  assert(await js("!!document.querySelector('.assistant-turn:last-child .clip-note')"));
   history.splice(-2);
   console.log("Verified #, touch close, missing evidence and old records");
   const raw=hits[0], extra="补记：水面稳定。";
@@ -269,7 +270,7 @@ exports.check=async ctx=>{
   await open(cite,"流域观察");
   assert.equal(await js("document.querySelector('#evidence-hit mark')?.textContent"),extra);
   assert(!await js("document.querySelector('#add-paragraph').disabled"));
-  await click("#add-paragraph");
+  await click("#proof-more");await click("#add-paragraph");
   await open(next,"流域观察");
   await until("document.querySelector('#evidence-hit')?.textContent==='水位回升。水位回升。'");
   assert(!await js("!!document.querySelector('#evidence-hit mark')"));
@@ -277,7 +278,7 @@ exports.check=async ctx=>{
   await until("!document.querySelector('#add-excerpt').disabled");
   await click("#add-excerpt");
   assert.match(await js("document.querySelector('#proof-hint').textContent"),/整段/);
-  await click("#add-paragraph");
+  await click("#proof-more");await click("#add-paragraph");
   assert.equal(await js("document.querySelectorAll('#chosen-evidence button').length"),2);
   const fragments=[packet.selected(sources[0],"样点设在北岸。","part1"),
     packet.selected(sources[0],"春季记录了 36 次通行。","part2")];
@@ -301,7 +302,7 @@ exports.check=async ctx=>{
     for(let i=0;i<count;i++) {
       await click("#sources-list .hit:nth-child("+(i+1)+") button");
       await until("document.querySelector('#evidence-hit')?.textContent.endsWith('"+i+"')");
-      await click("#add-paragraph");
+      await click("#proof-more");await click("#add-paragraph");
     }
     assert.match(await js("document.querySelector('#proof-hint').textContent"),/24000/);
     assert.equal(await js("document.querySelectorAll('#chosen-evidence button').length"),count-1);
@@ -322,14 +323,14 @@ exports.check=async ctx=>{
   await load("explore",1280,800);
   failure=409;
   await open(cite,"流域观察");
-  await click("#challenge");await click("#send-followup");
+  await click("#proof-more");await click("#challenge");await click("#send-followup");
   await until("document.querySelector('.answer')?.textContent.includes('重新')");
   assert.equal(posted.at(-1).item.selections.length,0);
   assert(!await js("document.body.textContent.includes('unsafe-upstream')"));
   await load("explore",1280,800);
   failure=401;
   await open(cite,"流域观察");
-  await click("#add-paragraph");await click("#challenge");await click("#send-followup");
+  await click("#proof-more");await click("#add-paragraph");await click("#proof-more");await click("#challenge");await click("#send-followup");
   await until("!!document.querySelector('#auth-gate.open')");
   assert(await js("!document.querySelector('#thread').textContent && !document.querySelector('#chosen-evidence').textContent && !document.querySelector('#problem').value"));
   console.log("Verified three turns, evidence, graph, selections, account isolation and widths");

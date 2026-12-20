@@ -94,6 +94,7 @@
 !static/answer/part-MBUL5SJA.js
 !static/app.css
 !static/css/answer.css
+!static/css/clips.css
 !static/css/desk.css
 !static/css/dialogs.css
 !static/css/practice.css
@@ -110,6 +111,7 @@
 !static/js/chat-render.js
 !static/js/chat-stream.js
 !static/js/chat.js
+!static/js/clips.js
 !static/js/desk.js
 !static/js/credentials.js
 !static/js/docking.js
@@ -126,6 +128,7 @@
 !static/js/practice-view.js
 !static/js/practice.js
 !static/js/reader.js
+!static/js/reading-layout.js
 !static/js/reading-view.js
 !static/js/relations.js
 !static/js/rounds.js
@@ -138,6 +141,7 @@
 !store.py
 !stream_lifecycle.py
 !table_calc.py
+!table_layout.py
 !thinking_mode.py
 !tools/locked_deps.py
 !tutor_agent.py

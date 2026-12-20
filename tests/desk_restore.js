@@ -28,8 +28,8 @@ exports.fixture=(url,req,res)=>{
   if(kind==="/practice")return json({active:null,due:null});
   if(kind==="/notes"){
     const list=user===users[0] && catalog!=="absent"?[note]:[];
-    if(catalog==="hold"){paused=()=>json({notes:list});return true}
-    return catalog==="503"?json({},503):json({notes:list});
+    if(catalog==="hold"){paused=()=>json({ok:true,notes:list,complete:true,skipped:0});return true}
+    return catalog==="503"?json({},503):json({ok:true,notes:list,complete:true,skipped:0});
   }
   if(kind==="/notes/"+note.id)return json({ok:true,note});
   if(kind==="/sessions"){
@@ -142,9 +142,12 @@ exports.check=async({js,send,settle,until,load,size,click,shot,asks})=>{
     const noCrypto=await send("Page.addScriptToEvaluateOnNewDocument",{
       source:"Object.defineProperty(window.crypto,'subtle',{value:undefined})"
     });
-    ready="[data-answer-status=unverified]";
+    ready=".assistant-turn";
     await start();assert(await active(0));await select(2);await privateFree();
-    assert(await js("!document.querySelector('.cite,.explore-turn') && document.querySelectorAll('.hit').length===2"));
+    // A missing digest prevents binding the pair at all. Preserve the answer, never attach another turn's sources.
+    await has(".assistant-turn .role","textContent.includes('归属待核')");
+    await has(".assistant-turn","textContent.includes('两岸的记录')");
+    assert(!await js("!!document.querySelector('.cite,.explore-turn,.hit')"));
     ready=".cite";
     await send("Page.removeScriptToEvaluateOnNewDocument",noCrypto);
     await start();assert(await active(1),"temporary fallback cannot overwrite account choice");

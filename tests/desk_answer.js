@@ -208,7 +208,7 @@ exports.check=async({load,until,js,click,text,press,size,shot,settle,send})=>{
   await click("td:nth-child(3) .cite");
   await until("document.querySelector('#evidence-hit mark')?.textContent==='西岸乙'");
   assert.deepEqual(locates,[[docs[1],hits[1].id]]);
-  await click("#add-paragraph");await click("#ask-proof");
+  await click("#proof-more");await click("#add-paragraph");await click("#ask-proof");
   await text("复核");
   const before=reads;
   revoked=true;

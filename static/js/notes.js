@@ -11,8 +11,6 @@ import {
   noteReference,
   notesList,
   notesStatus,
-  runs,
-  saveNoteBtn,
   state
 } from "./state.js";
 
@@ -53,9 +51,7 @@ function openNoteSheet(note) {
   if (!noteSheet || !note) return;
   state.openNotePath = note.path || "";
   noteSheetTitle.textContent = note.title || note.id || "笔记";
-  noteSheetPath.textContent = state.openNotePath
-    ? "文件：" + state.openNotePath + "（可用 Obsidian 打开 data/notes）"
-    : "";
+  noteSheetPath.textContent = note.doc_id || "";
   paintRich(noteSheetBody, note.body || "", { closeNoteOnCite: true });
   noteSheet.classList.add("open");
   noteSheet.setAttribute("aria-hidden", "false");
@@ -132,7 +128,7 @@ function noteRow(note) {
   btn.textContent = note.title || note.id;
   const meta = document.createElement("span");
   meta.className = "note-meta";
-  meta.textContent = [note.source && "标注：" + note.source, String(note.created || "").slice(0, 19)]
+  meta.textContent = [note.doc_id || "", String(note.created || "").slice(0, 19)]
     .filter(Boolean).join(" · ");
   btn.append(meta);
   btn.title = note.preview || "";
@@ -160,7 +156,7 @@ function showCatalog(items, complete, skipped, message) {
 function catalogMessage({notes, complete, skipped}) {
   if (complete === undefined && skipped === undefined) return "旧版目录，读取范围未知。";
   if (typeof complete !== "boolean" || !Number.isSafeInteger(skipped) || skipped < 0) throw new Error();
-  if (complete && skipped === 0 && !notes.length) return "还没有笔记。回答后可将它存为笔记。";
+  if (complete && skipped === 0 && !notes.length) return "还没有笔记。";
   const warnings = [];
   if (skipped) warnings.push("已发现 " + skipped + " 份笔记未能读取，原件保留。");
   if (!complete) warnings.push("目录未扫完，仅显示本次读到的笔记。");
@@ -200,60 +196,45 @@ function saveProblem(response, data) {
   return "保存未确认，请先查看笔记列表，避免重复保存。";
 }
 
-async function saveCurrentAnswerAsNote() {
-  if (saving) return;
-  const question = state.lastQuestionText || "", answer = (state.lastAnswerText || "").trim();
-  if (!answer) {
-    setNotesStatus("还没有可保存的回答。先提问一次。", "err");
-    return;
-  }
-  const title = question.trim().slice(0, 40) ||
-    (state.selectedBook ? state.selectedBook + " · 要点" : "学习笔记");
-  const body = (question ? "## 问题\n\n" + question + "\n\n" : "") + "## 回答\n\n" + answer;
+export async function saveNote({title,body,doc_id},submit,valid,report=setNotesStatus) {
+  if (saving || !valid()) return;
   const ticket = selection, matches = context();
-  const action = saving = {};
-  const run = runs.get(state.currentSessionId);
-  const read = state.sessionChoice?.read;
-  const sameAnswer = () => saving === action && matches() && runs.get(state.currentSessionId) === run &&
-    state.sessionChoice?.read === read && (state.lastQuestionText || "") === question &&
-    (state.lastAnswerText || "").trim() === answer;
+  const action = saving = {submit};
+  const sameAnswer = () => saving===action && matches() && valid();
   const current = () => ticket === selection && sameAnswer();
-  saveNoteBtn.disabled = true;
-  setNotesStatus("正在保存…");
+  submit.disabled = true;
+  report("正在保存…");
   try {
     const response = await fetch("/notes", {
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({title, body, doc_id:state.selectedBook || "", source:"user"})
+      body:JSON.stringify({title, body, doc_id, source:"user"})
     });
     const data = await response.json();
     if (!current()) return;
     const id = data?.note?.id;
     if (!response.ok || data?.ok !== true || typeof id !== "string" || !id) {
-      setNotesStatus(saveProblem(response, data), "err");
+      report(saveProblem(response, data), "err");
       return;
     }
-    setNotesStatus("笔记已保存。", "ok");
-    if (await refreshNotes({valid:current}) && current()) await openNoteById(id, sameAnswer);
+    report("笔记已保存。", "ok");
+    if (await refreshNotes({valid:current}) && current() && report===setNotesStatus) await openNoteById(id, sameAnswer);
+    return id;
   } catch {
-    if (current()) setNotesStatus(saveProblem(), "err");
+    if (current()) report(saveProblem(), "err");
   } finally {
     if (saving === action) {
-      if (ticket === selection && !current()) setNotesStatus("");
+      if (ticket === selection && !current()) report("");
       saving = null;
-      saveNoteBtn.disabled = false;
+      submit.disabled = false;
     }
   }
 }
 
-export function bindNoteSave() {
-  if (saveNoteBtn) saveNoteBtn.addEventListener("click", saveCurrentAnswerAsNote);
-}
-
 function resetSheet() {
   closeNoteSheet();
+  if (saving) saving.submit.disabled=false;
   saving = null;
-  if (saveNoteBtn) saveNoteBtn.disabled = false;
 }
 
 export function bindNoteSheet() {

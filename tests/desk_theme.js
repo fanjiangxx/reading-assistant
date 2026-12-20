@@ -116,7 +116,7 @@ exports.check=async({load,js,click,until,settle,press,shot,size,send,text,tab})=
   await until("!!document.querySelector('#notes-list .empty')");
   const empty=await js("document.querySelector('#notes-list').textContent");
   assert.doesNotMatch(empty,/Tutor|勾选/);
-  assert(empty.includes(await js("document.querySelector('#save-note-btn').title")));
+  assert(!await js("document.querySelector('#save-note-btn')"));
   await click("[data-shelf=books]");
   await open();
   assert(await js("getComputedStyle(document.querySelector('#reader-body')).backgroundImage!=='none'"));
@@ -249,7 +249,7 @@ exports.check=async({load,js,click,until,settle,press,shot,size,send,text,tab})=
     assert(await js("document.querySelector('#assistant').classList.contains('full-chat')"));
     await checkColors(theme+" max "+w);
     await shot("compare"+w);
-    await click("[data-practice=start]");
+    await click("#proof-more");await click("[data-practice=start]");
     await until("!!document.querySelector('#practice-answer')");
     await checkColors(theme+" practice "+w);
     assert(await js("Array.from(document.querySelectorAll('dialog.practice,dialog.practice *')).every(n=>!n.clientWidth||n.scrollWidth<=n.clientWidth+1)"));

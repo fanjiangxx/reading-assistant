@@ -15,7 +15,7 @@ import {mock} from "node:test";
 const html=fs.readFileSync("static/index.html","utf8");
 const bodyTag=html.match(/<div[^>]*id="evidence-body"[^>]*>/)[0];
 const actions=html.split('id="evidence-actions"')[1].split("</section>")[0];
-const tools=Array.from(actions.matchAll(/<button [^>]*id="([^"]+)"/g),m=>m[1]);
+const tools=Array.from(actions.replace(/<div id="proof-extras"[^>]*>[\s\S]*?<\/div>/,"").matchAll(/<button [^>]*id="([^"]+)"/g),m=>m[1]);
 
 async function setup(pair,width) {
   const {locate:d,text:{text}}=pair.exact;
@@ -203,7 +203,7 @@ def test_restore_after_final_paint_only(focus_rows, case):
     assert row["events"].count("restore") == 1
     assert "scroll" not in row["events"]
     assert not row["hidden"]
-    assert row["tabs"][:2] == ["challenge", "ask-proof"]
+    assert row["tabs"][:2] == ["proof-more", "ask-proof"]
 
 
 @pytest.mark.parametrize("case", WIDTH_STATUS)

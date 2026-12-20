@@ -41,7 +41,7 @@ function deferred() {
 }
 
 const drain = () => new Promise(resolve => setImmediate(resolve));
-const actual = ["rounds","chat", "chat-stream", "chat-render", "sessions", "state", "evidence", "answer", "relations",
+const actual = ["reading-layout","rounds","chat", "chat-stream", "chat-render", "sessions", "state", "evidence", "answer", "relations",
                 "illustrations"];
 const sources = new Map(actual.map(name =>
   ["./"+name+".js", fs.readFileSync("static/js/"+name+".js", "utf8")]));

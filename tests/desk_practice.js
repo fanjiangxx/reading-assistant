@@ -78,9 +78,10 @@ async function check(origin) {
     await settle();
   }
   const element=key=>"document.querySelector('[data-practice="+key+"]')";
-  const shown=key=>until(element(key)+"?.getClientRects().length");
+  const shown=key=>until(element(key)+(["start","turn"].includes(key) ? "?.hidden===false" : "?.getClientRects().length"));
   const done=()=>until("!document.querySelector('dialog.practice[open]')");
   async function click(key) {
+    if(key==="start" && !await js("document.querySelector('#proof-extras')?.matches(':popover-open')")) await click("#proof-more");
     const query=/^[.#]/.test(key)? "document.querySelector('"+key+"')":element(key);
     await until(query+"?.getClientRects().length && !"+query+".disabled");
     const at=await js("(()=>{const e="+query+";e.scrollIntoView({block:'nearest'});const b=e.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()");
@@ -162,7 +163,7 @@ async function check(origin) {
     const saved={...card,version:2,draft:answer};
     expect("draft",saved);
     await press("Escape",27);await done();
-    assert.equal(await js("document.activeElement.dataset.practice"),"start");
+    assert.equal(await js("document.activeElement.id"),"proof-more");
     assert.equal(await js(element("start")+".textContent"),"试着讲一遍");
     assert.equal(await js("document.querySelector('#reader-body').scrollTop"),scroll);
     assert.equal(requests.at(-1).body.draft,answer);

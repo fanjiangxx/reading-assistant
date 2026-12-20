@@ -56,7 +56,7 @@ export function bindPractice() {
   const {box, page, footer, notice} = panel;
   const start = button("start","试着讲一遍"), resume = button("resume","", "resume");
   start.hidden = resume.hidden = true;
-  document.querySelector(".proof-tools").append(start);
+  (document.querySelector("#proof-extras") || document.querySelector(".proof-tools")).append(start);
   document.querySelector("#books-pane").before(resume);
   let account, open, summaryRequest, selected = "", overview = {};
   const skipped = new Set(), drafts = new Map();
@@ -104,6 +104,9 @@ export function bindPractice() {
 
   function openPanel(opener, row = null) {
     summaryRequest?.abort();
+    const menu=opener?.closest?.(".reader-menu");
+    if (menu) opener=menu.id==="proof-extras" ? document.getElementById("proof-more")
+      : menu.closest(".turn-tools")?.querySelector(".answer-more") || opener;
     open = {opener, row, owner:account, book:state.selectedBook, scroll:readerBody.scrollTop,
       draft:"", card:null, timer:null, pending:null, rating:null};
     page.replaceChildren();
@@ -458,7 +461,7 @@ export function bindPractice() {
       }
       page.querySelector("button").focus();
     };
-    tools.append(launch);
+    (tools.querySelector(".reader-menu") || tools).append(launch);
   }
   document.addEventListener("proof-ready",event=>attachTurn(event.detail));
   function syncEntries() {

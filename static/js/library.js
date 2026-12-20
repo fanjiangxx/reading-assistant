@@ -143,6 +143,8 @@ export function setSelectedBook(name) {
 
 export function showToast(text, kind) {
   if (!toastStack || !text) return;
+  const previous=toastStack.lastElementChild;
+  if (previous?.textContent===text && previous.classList.contains("show")) return previous;
   const el = document.createElement("div");
   el.className = "toast" + (kind ? " " + kind : "");
   el.textContent = text;

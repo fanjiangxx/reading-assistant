@@ -58,6 +58,7 @@ exports.check=async({origin,send,navigate,js,until,click,requests,shown,load,don
   assert.match(await js("document.querySelector('#deep-ask').innerText"),/^深入查证$/);
   await shot("entry");
   const count=requests.length;
+  await click(".assistant-turn .answer-more");
   await js("document.querySelector('[data-practice=turn]').focus()");
   await press("Enter",13);
   await shown("resend");
@@ -70,7 +71,7 @@ exports.check=async({origin,send,navigate,js,until,click,requests,shown,load,don
   assert.deepEqual(Object.keys(body).sort(),["event_id","sid","source_id","timezone","turn_id"]);
   await press("Escape",27);
   await done();
-  assert.equal(await js("document.activeElement.dataset.practice"),"turn");
+  assert(await js("document.activeElement.matches('.answer-more')"));
   for(const [index,[text,path,task]] of [
     ["核对春季依据","/tutor",null], ["后续问题","/ask",null], ["考考我","/ask",null],
     ["请考考我这段内容","/tutor","quiz"], ["请帮我出题","/tutor","quiz"],
@@ -98,6 +99,7 @@ exports.check=async({origin,send,navigate,js,until,click,requests,shown,load,don
   await click(".mobile-tabs [data-go=chat]");
   await until("document.querySelector('#deep-ask').getBoundingClientRect().bottom<=innerHeight");
   await shot("smallEntry");
+  await click(".assistant-turn:last-child .answer-more");
   await click(".assistant-turn:last-child [data-practice=turn]");
   await shown("source");
   const names=await js("Array.from(document.querySelectorAll('[data-practice=source]'),b=>b.textContent)");
@@ -116,7 +118,7 @@ exports.check=async({origin,send,navigate,js,until,click,requests,shown,load,don
   await click("back");await done();
   await click(".assistant-turn:last-child .cite:nth-of-type(2)");
   await shown("start");
-  await click("#add-paragraph");await click("#challenge");
+  await click("#proof-more");await click("#add-paragraph");await click("#proof-more");await click("#challenge");
   await until("document.querySelector('#chosen-evidence').innerText.includes('沿岸年鉴')");
   assert(await js("(()=>{const b=document.querySelector('#send-followup'),r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+10,r.y+10))&&!b.disabled})()"));
   await shot("sideBySide");

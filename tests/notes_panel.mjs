@@ -104,7 +104,7 @@ async function app() {
   const modules=new Map();
   function module(key){
     const name=key.slice(2);
-    assert.ok(Object.hasOwn(stubs,name)||["state.js","notes.js","workbench.js","reading-view.js"].includes(name));
+    assert.ok(Object.hasOwn(stubs,name)||["state.js","notes.js","workbench.js","reading-view.js","reading-layout.js"].includes(name));
     if(!modules.has(key)) modules.set(key,new vm.SourceTextModule(stubs[name]??readFileSync("static/js/"+name,"utf8"),{context,identifier:key}));
     return modules.get(key);
   }
@@ -125,11 +125,12 @@ async function app() {
   state.lastQuestionText="原题";
   state.lastAnswerText="原稿";
   notes.bindNoteSheet();
-  notes.bindNoteSave();
   bench.bindWorkbench(()=>{});
   event("view-catalog",{kind:"book",items:[{name:"原册"},{name:"乙册"}]});
   event("book-changed");
-  const list=$("#notes-list"),reader=$("#reader"),save=$("#save-note-btn");
+  const list=$("#notes-list"),reader=$("#reader"),save=document.createElement("button");
+  const captured={title:"原题",body:"## 问题\n\n原题\n\n## 回答\n\n原稿",doc_id:"原册"};
+  save.addEventListener("click",()=>notes.saveNote(captured,save,()=>true));
   const button=k=>list.querySelectorAll("[data-note-id]").find(el=>el.dataset.noteId===k);
   const send=(...args)=>queue.push(...args.map(x=>typeof x==="string"?data[x]:x));
   const load=r=>{send(r);return notes.refreshNotes()};

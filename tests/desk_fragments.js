@@ -90,7 +90,7 @@ exports.breaks=async({js,shot,click,settle},{open,pick,prop,count,amount,questio
       await js("document.querySelectorAll('.answer-citation')[1].click()");
       await settle();
       assert(!await prop("#add-paragraph","disabled"));
-      await click("#add-paragraph");
+      await click("#proof-more");await click("#add-paragraph");
       assert.equal(await count(),1);
     }
   }

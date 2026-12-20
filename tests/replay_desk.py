@@ -13,11 +13,11 @@ from urllib.parse import parse_qsl, urlsplit
 
 LABEL = "离线回放·预设回答"
 STATIC = Path(__file__).resolve().parents[1] / "static"
-STYLES = "desk dialogs preferences reading sidebar workspace workbench answer"
+STYLES = "clips desk dialogs preferences reading sidebar workspace workbench answer"
 SCRIPTS = (
     "account-stream app auth chat-render chat-stream chat desk evidence illustrations layout library "
     "markdown model-settings credentials notes page-preview position reader rounds scope sessions state upload "
-    "docking reading-view workbench answer relations evidence-model"
+    "docking reading-layout clips reading-view workbench answer relations evidence-model"
 )
 ANSWER_ASSETS = frozenset({
     "answer-NM6U7OPI.js", "evidence-model.js", "manifest.json",

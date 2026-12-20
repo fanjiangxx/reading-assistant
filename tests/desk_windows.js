@@ -125,7 +125,7 @@ exports.check=async ctx=>{
     if(valid)await click("#add-excerpt");
   };
   const question=async()=>{
-    await click("#ask-proof");
+    if (!await js("document.querySelector('#send-followup').offsetWidth")) await click("#ask-proof");
     await text("请复核所选");
   };
   async function send(parts) {
@@ -188,7 +188,7 @@ exports.check=async ctx=>{
       await click(".answer-citation");
       await until("!!document.querySelector('#evidence-hit')");
       await pick(14,26,false);
-      await click("#add-paragraph");
+      await click("#proof-more");await click("#add-paragraph");
       assert.equal(await count(),2);
       assert.equal(history.length,2);
       await load("windows",1440,900);
@@ -196,7 +196,7 @@ exports.check=async ctx=>{
       await click(".answer-citation");
       await until("!!document.querySelector('#evidence-hit')");
       await pick(14,26,false);
-      await click("#add-paragraph");
+      await click("#proof-more");await click("#add-paragraph");
       assert.equal(await count(),2);
       history[1].meta.evidence_v1.sources[0].window_breaks=[];
       await question();
@@ -265,7 +265,7 @@ exports.check=async ctx=>{
     await pick(0,9);await pick(20,26);
     await send([slice(amount,0,9),slice(amount,20)]);
     await open();
-    await click("#add-paragraph");await click("#add-paragraph");
+    await click("#proof-more");await click("#add-paragraph");await click("#proof-more");await click("#add-paragraph");
     assert.equal(await count(),2);
     await send([slice(amount,0,19),slice(amount,20)]);
     await open();
@@ -278,7 +278,7 @@ exports.check=async ctx=>{
     await open(multi,[6,7]);
     await pick(3,10,false);
     await pick(0,6);
-    await click("#add-paragraph");
+    await click("#proof-more");await click("#add-paragraph");
     await send([slice(multi,0,6),slice(multi,8)]);
     await open(amount,"legacy");
     assert(await prop("#add-paragraph","disabled"));
@@ -293,7 +293,7 @@ exports.check=async ctx=>{
     }
     const many=Array.from({length:13},(_,i)=>String.fromCharCode(65+i)+"段。").join("\n");
     await open(many,Array.from({length:12},(_,i)=>4*i+3));
-    await click("#add-paragraph");
+    await click("#proof-more");await click("#add-paragraph");
     assert.equal(await count(),0);
     assert.match(await prop("#proof-hint","textContent"),/12/);
     await open(amount,[19],slice(amount,14,26));

@@ -1,0 +1,79 @@
+/* Source text and saved extracts share the same column rhythm. */
+.reading-grid, .md-body .reading-grid {
+  display:block;max-width:100%;overflow:auto;margin:1em 0;border:1px solid var(--line);
+  border-radius:10px;text-align:start;background:var(--card);overscroll-behavior-inline:contain;
+}
+.reading-grid table,.companion .md-body table,.note-sheet .md-body table {
+  border-collapse:collapse;width:100%;font:normal max(.95rem,.88em)/1.6 var(--sans);color:var(--ink);
+}
+.reading-grid :is(td,th),:is(.companion,.note-sheet) .md-body :is(th,td) {
+  padding:.55em .8em;border:0;border-block-end:1px solid var(--line);
+  text-align:start;white-space:normal;min-width:6.7em;overflow-wrap:anywhere;
+}
+.reading-grid th,:is(.companion,.note-sheet) .md-body th {
+  font-weight:600;background:var(--mark-soft);color:var(--deep);
+}
+.reading-grid td.numeric {font-variant-numeric:tabular-nums;white-space:nowrap}
+.reading-grid tr:last-child td {border-block-end:none}
+.reading-grid tr:hover td {background:var(--paper)}
+.reading-wrap {white-space:normal;font-size:0;line-height:0}
+#evidence-hit,#mid-hit {background:transparent;color:inherit;border-radius:0}
+#evidence-hit:not(:has(mark)),#mid-hit {border-inline-start:3px solid var(--amber);padding-inline-start:4px}
+.compact .hit[data-usage=other] button {border-style:dashed;color:var(--muted)}
+.compact .hit.active[data-usage=other] button {color:var(--card)}
+.compact .hit[data-usage=other]::before {content:"其他";font-size:12px;margin:0 7px;color:var(--muted)}
+.compact .hit[data-usage=other] + .hit[data-usage=other]::before {display:none}
+.compact .hit[data-usage=other] {white-space:nowrap}
+#proof-hint:empty {display:none}
+.proof-tools {justify-content:flex-end;gap:8px}
+.proof-tools #proof-more {border:0;width:36px;height:34px;display:grid;place-items:center}
+#ask-proof {min-width:64px;height:34px;border-radius:18px;font-size:.92rem}
+.turn-tools {gap:3px;margin-top:10px}
+.turn-tools>button {min-width:34px;min-height:34px;display:inline-grid;place-items:center;background:transparent;
+  color:var(--muted);padding:6px;border-radius:8px}
+.turn-tools>button:hover,.turn-tools>button[aria-pressed=true] {color:var(--deep);background:var(--mark-soft)}
+.answer-star[aria-pressed=true] svg,#saved-turns svg {fill:var(--mark);color:var(--mark)}
+.reader-menu,.pick-tools {
+  position:fixed;inset:auto;margin:0;padding:5px;background:var(--card);color:var(--ink);
+  border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
+  max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px);overflow:auto;
+}
+.reader-menu:popover-open {display:grid;min-width:148px;max-width:min(320px,calc(100vw - 12px))}
+.reader-menu.reader-menu button,.pick-tools button {
+  padding:9px 12px;border:0;border-radius:7px;font:500 .94rem/1.45 var(--sans);color:var(--ink);
+  display:flex;align-items:center;gap:7px;background:transparent;text-align:start;overflow-wrap:anywhere;
+}
+.reader-menu.reader-menu button:hover,.pick-tools button:hover {background:var(--mark-soft);color:var(--deep)}
+.pick-tools:not([hidden]) {display:flex;align-items:center;z-index:40}
+.pick-tools #add-excerpt {background:var(--mark-soft);color:var(--deep)}
+.clip-editor {width:min(38rem,calc(100vw - 24px));max-height:94dvh;border:1px solid var(--line);padding:0;
+  background:var(--card);color:var(--ink);margin:auto;box-shadow:var(--shadow);border-radius:18px}
+.clip-editor::backdrop {background:rgb(10 22 20 / .36)}
+.clip-editor form {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:clamp(14px,3vw,24px)}
+.clip-editor header,.clip-editor footer {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.clip-editor h2 {font:600 .96rem var(--sans);color:var(--deep)}
+.clip-editor header button {padding:7px;display:grid;place-items:center;color:var(--muted)}
+.clip-editor :is(small,[role=status]) {font: .85rem/1.5 var(--sans);color:var(--muted);overflow-wrap:anywhere}
+.clip-editor :is(input,textarea) {display:block;width:100%;background:transparent;color:inherit;border:0;
+  border-radius:4px;padding:6px;min-width:0;font:1rem/1.7 var(--reading-font)}
+.clip-editor input {font-size:1.25rem;font-weight:650}
+.clip-editor textarea {height:clamp(9rem,36dvh,26rem);resize:vertical;border-top:1px solid var(--line)}
+.clip-editor button[type=submit] {background:var(--mark);color:var(--card);min-width:78px;border-radius:9px}
+:is(.clip-editor,.reader-menu,.turn-tools,.proof-tools,.pick-tools) :focus-visible,.reading-grid:focus-visible {
+  outline:2px solid var(--mark);outline-offset:-2px
+}
+#relations[hidden] ~ #relation-status {display:none}
+#evidence-meta:not(:has(details)) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#evidence-body .reading-grid :is(th,td) {padding:.55em .58em;min-width:5.4em;white-space:nowrap}
+#evidence-body .reading-grid :is(th,td).long {white-space:normal;min-width:10em}
+
+@media(max-width:739px) and (max-height:520px) {
+  #assistant.proof-open #chat-panel {display:none}
+  .app:has(#assistant.proof-open) .masthead {display:none}
+  #assistant.proof-open #sources #evidence-body {min-height:4.5em}
+  #assistant.proof-open #sources-list {min-height:38px;max-height:40px;padding-block:0}
+  #assistant.proof-open .evidence-toolbar {padding-block:1px}
+  #assistant.proof-open #evidence-actions {max-height:none;flex:none}
+  #assistant.proof-open #sources:has(#followup-form:focus-within) {scroll-padding-block:8px}
+  #assistant.proof-open #followup-form textarea {min-height:34px;padding-block:3px}
+}

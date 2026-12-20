@@ -1,3 +1,4 @@
+import { indexedExcerpt, markSource, originalExcerpt, readingTables } from "./reading-layout.js";
 import { bindRelations, selectRelation } from "./relations.js";
 import { showToast } from "./library.js";
 import { isEpubDoc, paintBookWindow, paintMidPane } from "./reader.js";
@@ -74,7 +75,7 @@ async function bookTextFor(doc,active) {
   const data = await res.json();
   if (!active() || user!==state.currentUser || !data?.ok || typeof data.text!=="string" ||
       (data.doc_id!=null && data.doc_id!==doc)) return {};
-  if (data.text) bookTextCache.set(doc,data.text);
+  if (data.text) bookTextCache.set(doc,data.text,readingTables(data.text,data.tables));
   return {text:data.text};
 }
 
@@ -189,6 +190,11 @@ async function matchesSpan(entry,data,chunk,pdf) {
   if (!globalThis.crypto?.subtle) return false;
   const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(chunk));
   const digest=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+  const excerpt=indexedExcerpt(info,data,chunk,digest);
+  if (excerpt) {
+    entry.readingInfo=excerpt;
+    return true;
+  }
   if (digest!==info.chunk_version || (pdf && digest!==data.span_sha256)) return false;
   // 同页摘录的坐标相对原回答窗口，不能拿来切当前检索块。
   if (!pdf || info.boundary==="page_window") return true;
@@ -196,37 +202,6 @@ async function matchesSpan(entry,data,chunk,pdf) {
       !Number.isSafeInteger(info.end) || info.start<0 || info.end<=info.start) return false;
   const chars=Array.from(chunk);
   return info.end<=chars.length && chars.slice(info.start,info.end).join("")===info.text;
-}
-
-function markSource(mark,info,quote) {
-  const text=mark.textContent;
-  const points=sourceWindow(info)?.points || [];
-  const exact=uniqueQuote(text,quote);
-  if (!exact && !points.length) return mark;
-  const chars=Array.from(text);
-  const anchor=exact ? Array.from(text.slice(0,text.indexOf(quote))).length : -1;
-  const parts=[];
-  let start=0, focus=mark;
-  for (const end of [...points,chars.length]) {
-    if (start<=anchor && anchor+Array.from(quote).length<=end) {
-      focus=document.createElement("mark");
-      focus.textContent=quote;
-      parts.push(chars.slice(start,anchor).join(""),focus);
-      start=anchor+Array.from(quote).length;
-    }
-    if (start<end) parts.push(chars.slice(start,end).join(""));
-    if (end<chars.length) {
-      const separator=document.createElement("span");
-      separator.className="window-break";
-      separator.textContent=chars[end];
-      separator.setAttribute("role","separator");
-      separator.setAttribute("aria-label","分段");
-      parts.push(separator);
-    }
-    start=end+1;
-  }
-  mark.replaceChildren(...parts);
-  return focus;
 }
 
 function jumpEvidenceToLocate(data,entry,link,check,active) {
@@ -240,7 +215,8 @@ function jumpEvidenceToLocate(data,entry,link,check,active) {
       page: data.page,
       doc_id: state.evidenceDoc || state.selectedBook,
     });
-  const info=entry?.info;
+  evidenceMeta.title=evidenceMeta.textContent;
+  const info=entry?.readingInfo || entry?.info;
   let text=state.evidenceText, range=data;
   const chunk=text.slice(data.start,data.end);
   if (info?.boundary==="chunk") {
@@ -268,10 +244,11 @@ function jumpEvidenceToLocate(data,entry,link,check,active) {
     highlight: range,
     forceWindow: text.length > LARGE_BOOK_CHARS,
     markId: "evidence-hit",
+    doc:state.evidenceDoc,
   });
   const quote=link?.quote;
   if (mark && info?.boundary==="page_window") mark.title="回答时的同页摘录";
-  const focus=mark && info && mark.textContent===info.text ? markSource(mark,info,quote) : mark;
+  const focus=mark && info && mark.textContent===info.text ? markSource(mark,quote,sourceWindow(info)?.points || [],uniqueQuote(info.text,quote)) : mark;
   if (entry) {
     entry.located=!!mark && !!entry.key && info?.provided===true && !!info.text && mark.textContent===info.text;
     state.proof.current=entry;
@@ -388,7 +365,7 @@ function showUnlocated(hit,entry,reason,active,deny) {
   const label=document.createElement("strong");
   label.textContent="回答时的摘录";
   const snapshot=document.createElement("div");
-  snapshot.textContent=info.text;
+  snapshot.textContent=/\.(docx|pptx)$/i.test(doc)?originalExcerpt(info.text):info.text;
   evidenceBody.append(label,snapshot);
 }
 
@@ -403,6 +380,7 @@ export async function openEvidence(hit,link) {
   if (proof) proof.current=null;
   if (entry) {
     entry.located=false;
+    entry.readingInfo=null;
     selectRelation(entry,link);
   }
   document.dispatchEvent?.(new Event("proof-located"));
@@ -549,7 +527,7 @@ export function renderHits(hits) {
     toggle.title = hit.doc_id || state.selectedBook;
     const preview = document.createElement("p");
     preview.className = "preview";
-    preview.textContent = hit.text || "";
+    preview.textContent = originalExcerpt(hit.text || "");
     box.addEventListener("click", () => {
       const selection=document.getSelection();
       if (state.proof!==proof || toggle.disabled || !box.isConnected) return;
@@ -562,7 +540,10 @@ export function renderHits(hits) {
       const title=entry?.title || hit.doc_id;
       toggle.title=(index+1)+" · "+title+" · "+hitLocator(hit)+" · "+sourceStatus(entry);
       toggle.setAttribute("aria-label",toggle.title);
-      if (proof.turn && entry?.info) toggle.textContent=String(index+1);
+      if (proof.turn && entry?.info) {
+        toggle.textContent=String(index+1);
+        box.dataset.usage=entry.links.length || entry.listed ? "cited" : "other";
+      }
     }
     const status=document.createElement("small");
     status.className="source-status";

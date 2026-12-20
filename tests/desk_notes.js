@@ -77,8 +77,9 @@ exports.check=async({load,click,js,settle,until,asks})=>{
   mode="mixed";
   await retry();
   await until("document.querySelector('[data-note-id=a]')");
-  await click("#save-note-btn");
-  await text("#notes-status","未确认");
+  await click(".clip-note");
+  await click(".clip-editor [type=submit]");
+  await text(".clip-editor [role=status]","未确认");
   await status("未能读取");
   assert.equal(writes,1);
   assert.equal(asks.length,0);
