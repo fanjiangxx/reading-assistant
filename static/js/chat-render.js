@@ -124,7 +124,8 @@ export function historyTurn(m,entry) {
     body.textContent = m.content || "";
     return row;
   }
-  row.appendChild(activityPanel(entry?.round));
+  const archive=archivePanel(entry?.round);
+  if (archive) row.insertBefore(archive,body);
   const meta = m.meta || {};
   const warn = document.createElement("div");
   const raw=m.content || "";
@@ -158,37 +159,88 @@ export function selectTurnHits(row, hits) {
   } else sourcesList.innerHTML = defaultSourcesHtml();
 }
 
-function activityPanel(round) {
-  const lines=round?.actions ?? ["操作未记录"];
+function progressPanel(className) {
   const panel=document.createElement("details");
-  panel.className="trace-block";
-  panel.open=false;
+  panel.className=className;
   const heading=document.createElement("summary");
-  heading.textContent=round?.actions ? "查证过程" : "查证过程 · 未记录";
   const list=document.createElement("div");
-  list.className="trace-list";
-  for (const text of lines) {
+  list.className=className==="trace-block" ? "trace-list" : "think-text";
+  panel.append(heading,list);
+  panel.addEventListener("click",ev=>ev.stopPropagation());
+  return {panel,heading,list};
+}
+
+function archivePanel(round) {
+  // Ordinary search also returns passages. Only explicit tool requests prove a tool ran.
+  const lines=round?.actions;
+  if (!lines?.some(line=>line.status==="requested")) return null;
+  const {panel,heading,list}=progressPanel("trace-block");
+  heading.textContent="查证";
+  panel.open=false;
+  for (let i=0;i<lines.length;) {
+    const {text}=lines[i];
+    const start=i++;
+    while (lines[i]?.text===text) i++;
     const line=document.createElement("div");
     line.className="trace-line";
-    line.textContent=text;
+    line.textContent=i-start>1 ? text+" × "+(i-start) : text;
     list.appendChild(line);
   }
-  const copy=document.createElement("button");
-  copy.type="button";
-  copy.className="trace-copy";
-  copy.textContent="复制查证过程";
-  copy.addEventListener("click",async()=>{
-    try {
-      await navigator.clipboard.writeText(lines.join("\n"));
-      copy.textContent="已复制";
-    } catch {
-      copy.textContent="复制失败";
-    }
-    setTimeout(()=>{ copy.textContent="复制查证过程"; },1600);
-  });
-  panel.append(heading,list,copy);
-  panel.addEventListener("click",ev=>ev.stopPropagation());
   return panel;
+}
+
+function paintProgress(run,ui) {
+  const items=run.progress;
+  if (!items?.length) {
+    if (ui.progress) {
+      ui.progress.panel.remove();
+      ui.progress=null;
+    }
+    return false;
+  }
+  if (!ui.progress) {
+    const block=ui.progress=progressPanel("think-block");
+    const reading=()=>{
+      if (!block.panel.open) return;
+      run.progressOpen=run.progressTouched=true;
+      state.stickToBottom=false;
+    };
+    block.list.addEventListener("focus",reading);
+    block.list.addEventListener("scroll",()=>{
+      if (block.list.scrollHeight-block.list.scrollTop-block.list.clientHeight>2) reading();
+    });
+    block.heading.addEventListener("focus",reading);
+    block.heading.addEventListener("click",()=>{
+      run.progressTouched=true;
+      run.progressOpen=!block.panel.open;
+    });
+    ui.body.insertBefore(block.panel,ui.answer);
+  }
+  const {panel,heading,list}=ui.progress;
+  const open=run.progressOpen ?? !run.done;
+  if (panel.open!==open) panel.open=open;
+  const last=items.at(-1);
+  const hasTool=items.some(item=>item.kind==="tool");
+  const hasReason=items.some(item=>item.kind==="reason");
+  const title=hasTool && hasReason ? "思考与查证" : hasTool ? "查证" : "思考";
+  const label=run.done || run.answer ? title : last.kind==="tool" ? "查证中" : "思考中";
+  if (heading.textContent!==label) heading.textContent=label;
+  const follow=list.scrollHeight-list.scrollTop-list.clientHeight<3 && document.activeElement!==list;
+  for (let i=Math.max(0,list.children.length-1);i<items.length;i++) {
+    const item=items[i];
+    let line=list.children[i];
+    if (!line) {
+      line=document.createElement("div");
+      line.className="progress-"+item.kind;
+      list.appendChild(line);
+    }
+    const text=item.count>1 ? item.text+" × "+item.count : item.text;
+    if (line.textContent!==text) line.textContent=text;
+  }
+  if (open && follow) list.scrollTop=list.scrollHeight;
+  if (open && list.scrollHeight>list.clientHeight) list.tabIndex=0;
+  if (open && (document.activeElement===list || !follow)) state.stickToBottom=false;
+  return true;
 }
 
 function buildAssistantTurn(run) {
@@ -242,12 +294,16 @@ export function paintRun(run, scroll) {
   ui.role.textContent=run.label;
   const busy=phase==="starting" || phase==="thinking";
   ui.label.textContent=phase==="error" ? (run.outcome==="aborted" ? "本轮已中断" : "本轮出错") :
-    phase==="starting" ? "正在检索" : "正在整理";
-  ui.label.hidden=!busy && phase!=="error";
-  if (run.done && !ui.painted) ui.turn.appendChild(activityPanel(run.round));
+    phase==="starting" ? "正在准备…" : "正在作答…";
+  const progress=paintProgress(run,ui);
+  ui.label.hidden=progress || (!busy && phase!=="error");
+  if (run.done && !ui.painted && !progress) {
+    const archive=archivePanel(run.round);
+    if (archive) ui.body.insertBefore(archive,ui.answer);
+  }
   ui.stop.style.display = run.done ? "none" : "";
   if (!ui.painted) {
-    const empty = run.done ? "（没有内容）" : phase === "starting" ? "正在检索书里相关内容…" : "";
+    const empty = run.done ? "（没有内容）" : "";
     const raw=run.answer || empty;
     if (run.done && run.answer && needsProjection(raw,run.evidence,run.hits)) {
       project(ui.turn,ui.answer,{warn:ui.warning,run,raw,hits:run.hits,record:run.evidence,warning:run.citeWarning,

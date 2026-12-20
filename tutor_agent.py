@@ -31,6 +31,8 @@ from retrieve import retrieve
 from routers.notes import NoteFeedback
 from source_identity import passage_hit as _passage_hit
 from store import load_chunks
+from thinking_mode import current as thinking_mode
+from thinking_mode import model_name
 from tutor_budget import CallLog, TutorBudget, TutorFailure, TutorNoteFailure
 from tutor_evidence import TutorEvidence, excerpt, search_sources
 from tutor_usage import TutorChatOpenAI as ChatOpenAI
@@ -108,6 +110,7 @@ def _llm(connection: RequestModel | None = None) -> ChatOpenAI:
     if connection:
         return ChatOpenAI(
             model=connection.name,
+            **thinking_mode(connection, tutor=True).options(),
             api_key=connection.client.api_key,
             base_url=str(connection.client.base_url),
             client=connection.client.chat.completions,
@@ -119,19 +122,12 @@ def _llm(connection: RequestModel | None = None) -> ChatOpenAI:
         )
     api_key = os.environ.get("DEEPSEEK_API_KEY")
     base_url = os.environ.get("DEEPSEEK_BASE_URL")
-    model = (
-        os.environ.get("FINRAG_TUTOR_MODEL")
-        or os.environ.get("FINRAG_MODEL")
-        or ""
-    ).strip()
+    model = model_name(tutor=True)
     if not api_key or not base_url or not model:
         raise ModelUnavailable("configuration")
     return ChatOpenAI(
-        model=model,
-        api_key=api_key,
-        base_url=base_url,
-        temperature=0.2,
-        http_client=project_http(),
+        model=model, api_key=api_key, base_url=base_url, temperature=0.2,
+        http_client=project_http(), **thinking_mode(tutor=True).options(),
     )
 
 
@@ -475,6 +471,9 @@ def stream_tutor(
             token, meta = item.get("data")
             if (meta or {}).get("langgraph_node") != "model":
                 continue
+            reason = getattr(token, "additional_kwargs", {}).get("reasoning_content")
+            if reason and thinking_mode(connection, tutor=True).public:
+                yield {"type": "reasoning_delta", "text": reason}
             content = _message_text(getattr(token, "content", ""))
             if not content:
                 continue

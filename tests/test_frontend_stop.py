@@ -360,3 +360,12 @@ def test_superseded_handlers_have_no_side_effects(browser_probes):
     for row in browser_probes["results"][:8]:
         assert row["warn"] == [None, None]
         assert row["sideEffects"] == []
+
+
+def test_round_activity():
+    proc = subprocess.run(
+        ["node", "--experimental-vm-modules", "tests/test_round_activity.mjs"],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, encoding="utf-8",
+        timeout=45, env={k: os.environ[k] for k in ("PATH", "SystemRoot") if k in os.environ},
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr

@@ -9,6 +9,8 @@ from time import monotonic
 
 from pydantic import SecretStr
 
+from thinking_mode import supported_scopes
+
 ALLOWED_BASE_URLS = (
     "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
@@ -51,7 +53,9 @@ class Connection:
         return bool(self.base_url and self.model and _KEY.fullmatch(self.key.get_secret_value()))
 
     def public(self) -> dict:
+        scopes = supported_scopes(self)
         return {
+            **({"thinking_scopes": scopes} if scopes else {}),
             "source": "custom" if self.custom else "default",
             "base_url": self.base_url,
             "model": self.model,

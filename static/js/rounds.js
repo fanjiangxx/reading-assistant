@@ -144,14 +144,33 @@ export async function finishedRound(run,messages) {
 }
 
 function sameActions(left,right) {
-  return left===right || left && right && left.length===right.length && left.every((line,i)=>line===right[i]);
+  return left===right || left && right && left.length===right.length && left.every(({action,status},i)=>
+    action===right[i].action && status===right[i].status);
 }
 
 const activities={
-  search:{requested:"请求检索资料",returned:"检索返回片段",empty:"未找到片段",unknown:"检索结果未确认"},
-  open:{requested:"请求打开原文",opened:"已打开原文",unavailable:"未打开原文",unknown:"打开结果未确认"},
+  search:{requested:"查阅资料",returned:"找到相关段落",empty:"未找到相关段落",unknown:"查阅结果待确认"},
+  open:{requested:"核对原文",opened:"已打开原文",unavailable:"原文暂不可用",unknown:"原文状态待确认"},
   review:{selected:"复核选文"}
 };
+
+// Only public, known operations belong in the reading view. Never render tool arguments.
+export function progressLabel(step) {
+  const call=step.type==="tool_call";
+  if (step.name==="search_book") {
+    if (call) return activities.search.requested;
+    if (step.label==="没有找到片段") return activities.search.empty;
+    return step.label==="检索返回片段" ? activities.search.returned : "";
+  }
+  if (step.name==="open_passage") {
+    if (call) return activities.open.requested;
+    return step.label==="已打开原文" ? activities.open.opened : step.label==="未打开原文" ? activities.open.unavailable : "";
+  }
+  if (step.name==="list_notes" && call) return "查看笔记";
+  if (step.name==="save_note" && call) return "保存笔记";
+  if (step.name==="quiz_or_feynman" && call) return "整理要点";
+  return "";
+}
 
 function actionLines(log) {
   const {items,truncated}=log ?? {};
@@ -162,8 +181,8 @@ function actionLines(log) {
     const {action,status}=item ?? {};
     if (typeof action!=="string" || !has(activities,action) ||
         typeof status!=="string" || !has(activities[action],status)) return null;
-    lines.push(activities[action][status]);
+    lines.push({action,status,text:activities[action][status]});
   }
-  if (truncated) lines.push("仅显示前 24 项，后续操作已省略");
+  if (truncated) lines.push({action:"notice",text:"仅显示前 24 项"});
   return lines;
 }

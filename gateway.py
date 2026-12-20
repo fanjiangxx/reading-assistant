@@ -15,6 +15,7 @@ from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from answer_contract import OutputLimitError
 from evidence_delivery import Completion
 from model_transport import ModelUnavailable, RequestModel, project_http
+from thinking_mode import current
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def chat_once(
                 {"role": "user", "content": user},
             ],
             stream=False,
-            extra_body=None if connection else {"thinking": {"type": "disabled"}},
+            **current(connection).options(rewrite=True),
         )
         call.observe(response)
         elapsed = time.perf_counter() - started
@@ -88,16 +89,14 @@ def chat(
     connection: RequestModel | None = None,
     history: list[ChatCompletionMessageParam] | None = None,
 ) -> Iterator[ChatCompletionChunk]:
-    """厂商特定参数仅沿用在项目默认连接上。"""
+    """根据当前连接和本轮偏好选择生成参数。"""
     model = connection.name if connection else os.environ.get("FINRAG_MODEL")
     if not model:
         raise ModelUnavailable("configuration")
     client = connection.client if connection else _get_client()
-    options = {} if connection else {
-        "stream_options": {"include_usage": True},
-        "reasoning_effort": "high",
-        "extra_body": {"thinking": {"type": "enabled"}},
-    }
+    options = current(connection).options()
+    if not connection:
+        options["stream_options"] = {"include_usage": True}
 
     def chunks() -> Iterator[ChatCompletionChunk]:
         logger.info("开始调用模型")

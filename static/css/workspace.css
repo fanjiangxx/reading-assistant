@@ -85,103 +85,32 @@
 .stop-btn {border:1px solid var(--line);font-size:13px;padding:7px 12px;color:var(--err)}
 .stop-btn::before {content:"";width:9px;height:9px;background:currentColor;border-radius:2px}
 @keyframes pulse {from {opacity:.3} to {opacity:1}}
-.think-block {
-  margin: 0 0 8px;
-  border-left: 2px solid var(--line);
-  padding-left: 10px;
-  font-family: var(--sans);
-}
-.think-block summary {
-  list-style: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
+.think-block, .trace-block {
+  margin: 0 0 10px;
+  font: 0.94rem/1.65 var(--sans);
   color: var(--muted);
+}
+:is(.think-block,.trace-block) summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--ink);
+  list-style-position: inside;
+  padding: 4px 6px 4px 0;
   user-select: none;
 }
-.think-block summary::-webkit-details-marker { display: none; }
-.think-block summary::before {
-  content: "▸";
-  font-size: 10px;
-  color: var(--muted);
-}
-.think-block[open] summary::before { content: "▾"; }
-.think-block[open] summary { margin-bottom: 6px; }
-.think-text {
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--muted);
+:is(.think-block,.trace-block) summary::marker {color: var(--mark)}
+:is(.think-block,.trace-block) summary:focus-visible {outline: 2px solid var(--mark);outline-offset: 2px}
+.think-text, .trace-list {
+  max-height: min(30vh, 13rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
-  max-height: 220px;
-  overflow: auto;
-}
-.think-dots { display: inline-flex; align-items: center; gap: 3px; }
-.think-dots i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--muted);
-  animation: think-dot 1.1s infinite ease-in-out;
-}
-.think-dots i:nth-child(2) { animation-delay: 0.15s; }
-.think-dots i:nth-child(3) { animation-delay: 0.3s; }
-@keyframes think-dot {
-  0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
-  40% { opacity: 1; transform: translateY(-2px); }
-}
-.run-actions { margin-top: 8px; }
-.trace-block { margin: 0 0 8px; font-family: var(--sans); }
-.trace-block summary {
-  list-style: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-  user-select: none;
-}
-.trace-block summary::-webkit-details-marker { display: none; }
-.trace-block summary::before {
-  content: "▸";
-  font-size: 10px;
-  color: var(--muted);
-}
-.trace-block[open] summary::before { content: "▾"; }
-.trace-block[open] summary { margin-bottom: 6px; }
-.trace-copy {
-  margin-left: auto;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--muted);
-  border-radius: 6px;
-  padding: 2px 8px;
-  font: 11px/1.4 var(--sans);
-  cursor: pointer;
-}
-.trace-copy:hover { color: var(--ink); border-color: var(--mark); }
-.trace-list {
-  max-height: 190px;
-  overflow: auto;
   border-left: 2px solid var(--line);
-  padding-left: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  padding: 2px 8px 2px 12px;
 }
-.trace-line {
-  display: flex;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--muted);
-}
-.trace-line.call { color: var(--ink); }
-.trace-icon { flex: 0 0 auto; width: 12px; text-align: center; }
-.trace-line.result .trace-icon { color: var(--ok); }
-.trace-text { min-width: 0; word-break: break-word; }
+.progress-tool {color: var(--ink); padding: 3px 0}
+.progress-tool::before {content: "›"; color: var(--mark); margin-right: 6px}
+.run-actions {margin-top: 8px}
 
 @media(max-width:1023px) {
   #thread,.ask-block {width:min(100%,740px);margin:auto}

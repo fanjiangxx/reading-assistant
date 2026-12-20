@@ -1,4 +1,4 @@
-import { finishedRound, observeTurn, receivedRound } from "./rounds.js";
+import { finishedRound, observeTurn, progressLabel, receivedRound } from "./rounds.js";
 import { showAuthGate } from "./auth.js";
 import { openStream, stopOnUnload } from "./account-stream.js";
 import {
@@ -185,6 +185,8 @@ function finalizeRun(run, status) {
   run.phase = status;
   run.think = "";
   run.steps = [];
+  if (status!=="done" || run.sessionIssue || run.invalidRound) run.progress=[];
+  if (!run.progressTouched) run.progressOpen=false;
   if (run.sessionIssue || status!=="done" && ("turn" in run || "receipt" in run)) {
     run.evidence=null;
     run.hits=[];
@@ -193,7 +195,8 @@ function finalizeRun(run, status) {
   if (status==="done" && run.parent) discardFollowDraft(run.sid,run.parent);
   if (status === "stopped" && !run.answer && !run.parent) {
     run.answer = "（已停止：这一轮还没有生成内容）";
-    if (visible(run) && !input.value.trim()) {
+    if (run.draft) returnQuestion(run);
+    else if (visible(run) && !input.value.trim()) {
       input.value = run.question || "";
       showToast("已停止，问题已放回输入框，可以直接重发");
     }
@@ -226,7 +229,7 @@ const reviewMessages=new Map([
 
 export function bindRun(run, url, payload, pending) {
   if (payload) run.reviewPicks=payload.selections;
-  const es = openStream(url, payload, run.passageVersion);
+  const es = openStream(url, payload, run.passageVersion, run.thinking);
   run.es = es;
   const isCurrent = () => visible(run);
   const listen = (name, handler) => {
@@ -273,6 +276,18 @@ export function bindRun(run, url, payload, pending) {
       if (isCurrent()) refreshSessionTree({soft:true});
     }
   });
+  listenJson("reasoning_delta",piece=>{
+    if (run.thinking!==true || !piece || typeof piece!=="string" || run.invalidRound || run.receipt) return;
+    const remaining=24000-(run.thoughtLength || 0);
+    if (remaining<=0) return;
+    const items=run.progress ??= [];
+    const text=piece.slice(0,remaining);
+    run.thoughtLength=(run.thoughtLength || 0)+text.length;
+    if (items.at(-1)?.kind==="reason") items.at(-1).text+=text;
+    else items.push({kind:"reason",text});
+    if (text.length<piece.length || remaining===text.length) items.push({kind:"notice",text:"思考内容已截短"});
+    if (isCurrent()) schedulePaint(run);
+  });
   listenJson("think",piece=>{
     if (!run.turn && typeof piece==="string") run.think+=piece;
   });
@@ -309,12 +324,21 @@ export function bindRun(run, url, payload, pending) {
     settleRun(run, "rate_limited");
   });
   listenJson("step",step=>{
-    if (run.turn || !step || run.steps.length>=24) return;
+    if (!step || run.invalidRound || run.receipt || run.steps.length>=24) return;
     const kind=step.type==="tool_call" ? "call" : "result";
     const lookup=step.name==="search_book" || step.name==="open_passage";
     const fallback=kind==="result" ? step.preview : lookup ? "请求查阅原文" : "";
     const text=step.label || fallback;
     run.steps.push({kind,text:typeof text==="string" ? text : ""});
+    if (run.research && (step.type==="tool_call" || step.type==="tool_result")) {
+      const label=progressLabel(step);
+      if (!label) return;
+      const items=run.progress ??= [];
+      const last=items.at(-1);
+      if (last?.kind==="tool" && last.text===label) last.count++;
+      else items.push({kind:"tool",text:label,count:1});
+      if (isCurrent()) schedulePaint(run);
+    }
   });
   listenJson("rewrite", (meta) => {
     const q = String(meta?.retrieve_query || "").trim();

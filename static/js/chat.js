@@ -122,6 +122,7 @@ export function bindComposer() {
     }
 
     if (!follow && state.prepareScope && !state.prepareScope(problem)) return;
+    const thinking=state.thinking;
     const useTutor = !follow && state.deepMode && !state.pendingPassage && !state.passageRef;
     const snapshot = {book:state.selectedBook, text:input.value, extra:[...state.scopeBooks], bookOffsets:new Map(state.bookOffsets), deepMode:state.deepMode};
     const label = follow ? "助手 · 追问" : useTutor ? "助手 · 深入查证" : "助手";
@@ -190,6 +191,8 @@ export function bindComposer() {
         draft:follow?null:{...snapshot,passage:pendingPassage,passageRef},
         parent:follow?.turn,
         base,
+        thinking,
+        research:!!useTutor,
         think: "",
         answer: "",
         steps: [],

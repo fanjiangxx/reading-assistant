@@ -1,5 +1,6 @@
 import {waitForRun} from "./round_fixture.mjs";
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {readFileSync as read} from "node:fs";
 
 const readText=p=>read(p,"utf8");
@@ -13,8 +14,7 @@ const fixture=header.split("const actual =")[0]+
   "const response=(payload,status=200)=>({status,ok:status===200,json:async()=>payload});\n"+
   rig+"\nexport {desk,response,drain};";
 const {desk,response,drain}=await import("data:text/javascript;base64,"+Buffer.from(fixture).toString("base64"));
-const packet=name=>JSON.parse(readText("../"+name+".json"));
-const trace=packet("trace"), legacy=packet("original");
+const trace={rows:[],events:[]},legacy={rows:[{role:"user",content:"Q"},{role:"assistant",content:"A"}]};
 const wire=seq=>seq.map(([type,v])=>"event: "+type+"\ndata: "+v+"\n\n").join("");
 const results=[];
 async function check(name,test) {
@@ -27,21 +27,28 @@ const walk=row=>[row?.textContent,...(row?.children?.map(walk)??[])].join(" ");
 const action=(action,status)=>({action,status});
 const journal=(...items)=>({items,truncated:false});
 const forbidden=/SENSITIVE|✓|private|secret|原始推理|保存笔记：要点/;
+for (const [i,pairs] of [
+  [action("search","returned")],[action("review","selected")],
+  [action("search","requested"),action("search","returned")],[action("search","empty")]
+].entries()) {
+  const turn={question_id:"q"+i}, content="回答内容"+i;
+  const meta={...turn,answer_version:createHash("sha256").update(content).digest("hex"),actions_v1:journal(...pairs)};
+  const selection=i===1 ? {parent_turn_id:"t0",selections:[{source_id:"src",quote:"原文"}]} : {};
+  const graph={...turn,...selection,answer_version:meta.answer_version,turn_id:"t"+i,sources:[]};
+  trace.rows.push({role:"user",content:"Q"+i,meta:{...turn,...selection}},
+    {role:"assistant",content,meta:{...meta,evidence_v1:graph}});
+  trace.events.push([["turn",JSON.stringify(turn)],["token",content],["evidence",JSON.stringify(graph)],
+    ["receipt",JSON.stringify({...meta,turn_id:graph.turn_id})],["done","ok"]]);
+}
 async function summary(d,row) {
+  assert.doesNotMatch(walk(row),forbidden);
   const pane=find(row,"trace-block");
-  assert.ok(pane,"missing details");
+  if (!pane) return "";
   assert.equal(pane.open,false);
-  const copy=find(pane,"trace-copy");
-  assert.equal(copy.type,"button");
+  assert.ok(!find(pane,"trace-copy"));
   const lines=find(pane,"trace-list").children.map(line=>line.textContent);
   assert.ok(lines.length>0);
-  const before=JSON.stringify(d.requests),n=d.alerts.length;
-  await copy.handlers.get("click")({stopPropagation(){},preventDefault(){}});
-  assert.equal(d.alerts.length,n+1);
-  assert.equal(d.alerts.at(-1),lines.join("\n"));
-  assert.doesNotMatch(walk(row),forbidden);
-  assert.equal(JSON.stringify(d.requests),before);
-  return d.alerts.at(-1);
+  return lines.join("\n");
 }
 async function archived(rows) {
   const d=await desk();
@@ -77,7 +84,7 @@ async function archiveText(rows){
   assert.equal(d.streams.length,0);
   return s;
 }
-for(const [i,want] of ["检索返回片段","复核选文","请求检索资料\n检索返回片段","检索返回片段"].entries()){
+for(const [i,want] of ["","","查阅资料\n找到相关段落",""].entries()){
   await check("wire-history-"+i,async()=>{
     const {d,run,row}=await play(i);
     assert.equal(run.outcome,"ok");
@@ -90,14 +97,18 @@ for(const [i,want] of ["检索返回片段","复核选文","请求检索资料\n
   });
 }
 const labels={
-  search:{requested:"请求检索资料",returned:"检索返回片段",empty:"未找到片段",unknown:"检索结果未确认"},
-  open:{requested:"请求打开原文",opened:"已打开原文",unavailable:"未打开原文",unknown:"打开结果未确认"},
+  search:{requested:"查阅资料",returned:"找到相关段落",empty:"未找到相关段落",unknown:"查阅结果待确认"},
+  open:{requested:"核对原文",opened:"已打开原文",unavailable:"原文暂不可用",unknown:"原文状态待确认"},
   review:{selected:"复核选文"}
 };
 for(const [a,statuses] of Object.entries(labels))for(const [s,title] of Object.entries(statuses)){
   await check(a+"-"+s,async()=>{
     const rows=paired(journal({...action(a,s),args:"SENSITIVE",label:"private",preview:"secret"}));
-    assert.equal(await archiveText(rows),title);
+    assert.equal(await archiveText(rows),s==="requested"?title:"");
+    if (s!=="requested") {
+      rows[1].meta.actions_v1.items.unshift(action("open","requested"));
+      assert.equal(await archiveText(rows),"核对原文\n"+title);
+    }
   });
 }
 for(const bad of [null,{},[],{items:[],truncated:false},{items:[action("open","opened")],truncated:"false"},
@@ -105,28 +116,29 @@ for(const bad of [null,{},[],{items:[],truncated:false},{items:[action("open","o
   journal(action("__proto__","constructor")),journal(action("open",["opened"])),journal(null),
   journal(...Array(25).fill(action("search","returned"))),{items:[action("review","selected")],truncated:true}
 ].entries())await check("invalid-"+bad[0],async()=>{
-  assert.match(await archiveText(paired(bad[1])),/^操作未记录$/);
+  assert.match(await archiveText(paired(bad[1])),/^$/);
 });
-await check("legacy",async()=>assert.equal(await archiveText(legacy.rows),"操作未记录"));
+await check("legacy",async()=>assert.equal(await archiveText(legacy.rows),""));
 await check("fallback",async()=>{
   const rows=paired(null);
   delete rows[1].meta.actions_v1;
   rows[1].meta.hits_source="citations";
-  assert.equal(await archiveText(rows),"操作未记录");
+  assert.equal(await archiveText(rows),"");
 });
 await check("truncated",async()=>{
   const items=Array(24).fill(action("search","empty"));
+  items[0]=action("search","requested");
   for(const truncated of [false,true]){
     const text=await archiveText(paired({items,truncated}));
-    assert.equal(text.split("\n").length,24+Number(truncated));
-    assert.equal(text.includes("省略"),truncated);
+    assert.equal(text.split("\n").length,2+Number(truncated));
+    assert.equal(text.includes("仅显示前 24 项"),truncated);
   }
 });
 await check("bound",async()=>{
   const rows=structuredClone(trace.rows);
   const d=await archived([rows[0],rows[4],rows[5],rows[1]]);
-  assert.equal(await summary(d,d.thread.children[2]),"请求检索资料\n检索返回片段");
-  assert.equal(await summary(d,d.thread.children[3]),"检索返回片段");
+  assert.equal(await summary(d,d.thread.children[2]),"查阅资料\n找到相关段落");
+  assert.equal(await summary(d,d.thread.children[3]),"");
 });
 await check("cross",async()=>{
   const rows=paired(journal(action("open","opened")));
@@ -146,9 +158,9 @@ await check("unknown-step",async()=>{
   }
   es.emit("token","ok");
   es.emit("done","ok");
-  assert.equal(await summary(d,run.ui.turn),"操作未记录");
+  assert.equal(await summary(d,run.ui.turn),"");
 });
-for(const [key,value] of Object.entries(packet("tutor")))await check(key,async()=>{
+for(const [key,value] of Object.entries({partial:wire([["token","片段"],["done","error"]]),failed:wire([["token","暂时无法作答"],["done","error"]])}))await check(key,async()=>{
   const {run,d,row}=await play(2,value);
   const original=value.split("\n\n").filter(v=>v.startsWith("event: token")).map(v=>v.split("data: ")[1]).join("");
   console.log(key,"tokens",original.length,"output",run.answer.length,"retries",run.answer.split("请重试").length-1,
@@ -156,7 +168,7 @@ for(const [key,value] of Object.entries(packet("tutor")))await check(key,async()
   assert.equal(run.outcome,"error");
   assert.equal(run.answer,original);
   assert.equal(run.sessionIssue,undefined);
-  assert.equal(await summary(d,row),"操作未记录");
+  assert.equal(await summary(d,row),"");
 });
 for(const status of ["error","aborted"])await check("preserve-"+status,async()=>{
   const original="正文，标点和换行。\n\n末段。";
@@ -193,7 +205,7 @@ for(const mode of ["matching","journal-conflict","bad-id","missing-actions"])awa
   }
   assert.equal(run.outcome,"ok");
   assert.equal(run.answer,rows[1].content);
-  assert.equal(await summary(d,run.ui.turn),mode==="matching"?"检索返回片段":"操作未记录");
+  assert.equal(await summary(d,run.ui.turn),"");
 });
 await check("session-error",async()=>{
   const seq=trace.events[0].slice(0,-1);
@@ -202,7 +214,7 @@ await check("session-error",async()=>{
   const {run,d,row}=await play(0,wire(seq));
   assert.equal(run.sessionIssue,"unconfirmed");
   assert.equal(run.outcome,"error");
-  assert.equal(await summary(d,row),"操作未记录");
+  assert.equal(await summary(d,row),"");
 });
 await check("timing",async()=>{
   const d=await desk();
@@ -214,7 +226,7 @@ await check("timing",async()=>{
   es.emit("done","ok");
   es.emit("error");
   await waitForRun(run);
-  assert.equal(await summary(d,run.ui.turn),"检索返回片段");
+  assert.equal(await summary(d,run.ui.turn),"");
   assert.equal(d.streams.length,1);
   assert.equal(run.steps.length,0);
   assert.equal(run.think,"");

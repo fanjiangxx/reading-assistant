@@ -35,11 +35,31 @@ class _TutorChunk(ChatGenerationChunk):
 
 
 class TutorChatOpenAI(ChatOpenAI):
+    def _thinking_enabled(self):
+        options = self.extra_body or {}
+        return options.get("enable_thinking") is True or options.get("thinking") == {"type": "enabled"}
+
+    def _get_request_payload(self, input_, **kwargs):
+        payload = super()._get_request_payload(input_, **kwargs)
+        if self._thinking_enabled() and payload.get("tools"):
+            original = self._convert_input(input_).to_messages()
+            for message, outgoing in zip(original, payload["messages"], strict=True):
+                reason = message.additional_kwargs.get("reasoning_content")
+                if reason and outgoing.get("tool_calls"):
+                    outgoing["reasoning_content"] = reason
+        return payload
+
     def _convert_chunk_to_generation_chunk(self, chunk, default_chunk_class, base_generation_info):
         report = _report(chunk)
         part = super()._convert_chunk_to_generation_chunk(chunk, default_chunk_class, base_generation_info)
         if part is None:
             return None
+        # Preserve the provider's separate channel across one tool loop only.
+        choices = chunk.get("choices")
+        if choices and self._thinking_enabled():
+            reason = (choices[0].get("delta") or {}).get("reasoning_content")
+            if isinstance(reason, str) and reason:
+                part.message.additional_kwargs["reasoning_content"] = reason
         result = _TutorChunk(message=part.message, generation_info=part.generation_info)
         result._report = report
         return result

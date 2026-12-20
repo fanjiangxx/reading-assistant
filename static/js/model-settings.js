@@ -73,6 +73,10 @@ export function bindModelSettings(panel) {
           <p id="model-range"></p>
           <p id="model-duration"></p>
         </div>
+        <label id="model-thinking-row" hidden>
+          <span>深度思考<small id="model-thinking-range"></small></span>
+          <input id="model-thinking" type="checkbox" role="switch" aria-label="深度思考">
+        </label>
         <p id="model-probe">测试只发一条短消息，不含书摘，可能产生少量费用。</p>
         <div class="model-actions" id="model-actions">
           <button id="model-test" class="btn secondary">测试当前连接</button>
@@ -117,6 +121,18 @@ export function bindModelSettings(panel) {
   const status = get("status"), save = get("save"), see = get("see");
   const choices = get("choices");
   let active, pending, keyAddress;
+  const thinking=get("thinking");
+  thinking.onchange=()=>{
+    if (pending || !active?.thinking_scopes?.length || !state.setThinking(thinking.checked)) {
+      thinking.checked=state.thinking;
+      message("error","无法保存思考偏好，请允许此网站使用本地存储。");
+      return;
+    }
+    message("","");
+  };
+  window.addEventListener("storage",()=>{
+    if (active && !thinking.disabled) thinking.checked=state.thinking;
+  });
 
   function message(kind,text) {
     status.dataset.kind = kind;
@@ -158,6 +174,7 @@ export function bindModelSettings(panel) {
     for (const el of panel.querySelectorAll("button")) el.disabled = busy;
     get("retry").disabled = !!pending;
     get("test").disabled = busy || !active?.base_url;
+    thinking.disabled=busy || !active?.thinking_scopes?.length;
     address.disabled = choices.disabled = name.disabled = key.disabled = save.disabled = busy || !editable;
     see.disabled = busy || !key.value;
     get("reset").hidden = active?.source!=="custom";
@@ -165,6 +182,10 @@ export function bindModelSettings(panel) {
 
   function render(data,fill) {
     active = data;
+    const supported=Array.isArray(data.thinking_scopes) ? data.thinking_scopes.filter(s=>s==="ask" || s==="tutor") : [];
+    get("thinking-row").hidden=!supported.length;
+    thinking.checked=!!supported.length && state.thinking;
+    get("thinking-range").textContent=supported.length===1 ? (supported[0]==="ask"?"仅普通问答":"仅深入查证") : "";
     const custom = data.source==="custom";
     get("source").textContent = custom ? "当前生效 · 自定义" : "当前生效 · 应用默认";
     get("configured").textContent = data.has_key ? "已配置密钥" : "未配置密钥";

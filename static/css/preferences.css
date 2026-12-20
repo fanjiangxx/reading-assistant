@@ -245,6 +245,17 @@ dialog footer button,.pref-body button {color:var(--mark);padding:6px 0;font-wei
 #model-key::-ms-reveal {display:none}
 #model-see {position:absolute;right:4px;color:var(--mark);font-size:13px;width:50px;height:34px}
 #model-see:hover:not(:disabled) {background:var(--mark-soft)}
+#model-thinking-row:not([hidden]) {display:flex;align-items:center;justify-content:space-between;cursor:pointer;
+  border-top:1px solid var(--line);min-height:48px;margin-top:12px;font-size:14px;font-weight:600;gap:8px}
+#model-thinking-range {display:block;color:var(--muted);font-weight:400}
+#model-thinking {appearance:none;flex:none;width:40px;height:24px;border-radius:20px;padding:3px;margin:0;border:0;
+  background:var(--muted);cursor:pointer}
+#model-thinking::before {content:"";display:block;background:var(--card);width:18px;height:18px;border-radius:50%}
+#model-thinking:checked {background:var(--mark)}
+#model-thinking:checked::before {transform:translateX(16px)}
+#model-thinking:focus-visible {outline:2px solid var(--mark);outline-offset:3px}
+@media (prefers-reduced-motion:no-preference) {#model-thinking::before {transition:transform .16s ease}}
+@media (forced-colors:active) {#model-thinking {appearance:auto}}
 #model-probe {padding-top:10px;font-size:12px}
 .model-bottom {flex:none;padding:14px 22px;border-top:1px solid var(--line)}
 #model-status {flex:1 1 150px}

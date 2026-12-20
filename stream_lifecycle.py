@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
-from contextlib import ExitStack, closing, nullcontext
+from contextlib import ExitStack, closing
 from hashlib import sha256
 from threading import Event, Lock
 
@@ -10,7 +10,6 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.sse import ServerSentEvent
-from langsmith import tracing_context
 from starlette.types import Message, Receive, Scope, Send
 
 import metrics
@@ -24,6 +23,7 @@ from round_receipt import StopResult, saved_reply, with_receipt
 from session_backend import SessionError, storage
 from session_store import append, get
 from session_store import session_exists as session_exists
+from thinking_mode import stream_reader
 from tutor_budget import note_notice
 
 logger = logging.getLogger(__name__)
@@ -352,9 +352,9 @@ def _leased_events(request, text, lease, stream, extra):
             return
         try:
             with request_model(lease.owner_id) as model, closing(stream(lease, text, extra, model)) as events:
+                advance = stream_reader(request, model, lease.endpoint, events)
                 while not lease.disconnected and not lease.stopped():
-                    with tracing_context(enabled=False) if model else nullcontext():
-                        event = next(events, None)
+                    event = advance()
                     if event is None or lease.stopped() or lease.disconnected:
                         break
                     lease.delivery.check_event(event.event)

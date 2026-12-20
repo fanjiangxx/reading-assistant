@@ -138,6 +138,7 @@
 !store.py
 !stream_lifecycle.py
 !table_calc.py
+!thinking_mode.py
 !tools/locked_deps.py
 !tutor_agent.py
 !tutor_budget.py

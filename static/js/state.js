@@ -327,6 +327,16 @@ export const state = {
   scopeBooks: [],
   bookOffsets: new Map(),
   deepMode: false,
+  get thinking() {
+    try { return localStorage.getItem(accountKey("zhiye.thinking")) !== "off"; }
+    catch { return true; }
+  },
+  setThinking(enabled) {
+    try {
+      localStorage.setItem(accountKey("zhiye.thinking"),enabled ? "on" : "off");
+      return this.thinking===enabled;
+    } catch { return false; }
+  },
   mentionPicker: null,
   mentionButtons: [],
   mentionIndex: 0,

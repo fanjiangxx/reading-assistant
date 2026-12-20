@@ -29,6 +29,7 @@ from stream_lifecycle import (
     stop_result,
     stream_scope,
 )
+from thinking_mode import current as thinking_mode
 from tutor_agent import stream_tutor
 
 router = APIRouter(dependencies=AUTHENTICATED)
@@ -158,7 +159,9 @@ def _answer_tokens(lease, stream):
                 yield ServerSentEvent(raw_data=lease.answer, event="token")
                 yield ServerSentEvent(raw_data="refused", event="done")
             return False
-        if think_piece and not thinking:
+        if think_piece and thinking_mode().public:
+            yield ServerSentEvent(event="reasoning_delta", data=think_piece)
+        elif think_piece and not thinking and (not thinking_mode().provider or thinking_mode().enabled):
             thinking = True
             yield ServerSentEvent(event="think", data="正在整理回答…")
         if answer_piece:
@@ -226,7 +229,9 @@ def _tutor_stream(lease, text, mode, model):
         if lease.disconnected or lease.stopped():
             return
         kind = ev.get("type")
-        if kind == "step":
+        if kind == "reasoning_delta" and thinking_mode(tutor=True).public:
+            yield ServerSentEvent(event="reasoning_delta", data=ev["text"])
+        elif kind == "step":
             lease.mark_first()
             yield ServerSentEvent(event="step", data=lease.actions.tutor_step(ev))
         elif kind == "sources":

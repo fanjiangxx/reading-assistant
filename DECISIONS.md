@@ -9,6 +9,7 @@
 
 | 日期 | 纠结什么 | 采用了 | 行业来源 | 为什么不选别的 |
 |---|---|---|---|---|
+| 2026-12-20 | 思考偏好与多轮查阅如何共存 | 按服务地址和模型选择参数，每次发送固定偏好。百炼用 enable_thinking，DeepSeek 直连用 thinking.type。工具回合内传回必要字段，思考增量与工具进度、答案分流 | [百炼](https://help.aliyun.com/zh/model-studio/deep-thinking/) · [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode) · [ChatOpenAI](https://docs.langchain.com/oss/python/integrations/chat/openai) | 兼容接口对扩展字段的处理有差异。仅展示应用默认连接明确支持的公开增量，历史只重放已确认的查阅动作，避免将临时内容混入答案与笔记 |
 | 2026-12-20 | 输入框中的查证模式和资料选择 | 按钮独立维护按下状态，候选由输入框持有焦点，提交前核对会话和资料范围 | [W3C Button](https://www.w3.org/WAI/ARIA/apg/patterns/button/) · [W3C Combobox](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/) · [MDN isComposing](https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/isComposing) | 区分输入法确认、候选确认与真正发送，减少误操作和不必要的模型调用 |
 | 2026-12-20 | 多行输入的行内书名 | 原生文本框保留编辑和选区，按书名与偏移绘制高亮。替换优先使用浏览器撤销栈，回退到 setRangeText | [MDN execCommand](https://developer.mozilla.org/en-US/docs/Web/API/Document/execCommand) · [MDN setRangeText](https://developer.mozilla.org/en-US/docs/Web/API/HTMLTextAreaElement/setRangeText) | execCommand 已弃用，仅用于支持原生撤销的浏览器。回退路径保证能编辑，不保证不同内核的撤销栈一致。纯文本不自动扩大资料范围 |
 | 2026-12-20 | 多书查询有书缺席时如何补充 | 深入查证在用户选定范围内补查缺失的书，至多两次单书查找，保持原片段预算 | [LangChain 检索架构](https://docs.langchain.com/oss/python/langchain/retrieval) | 候选覆盖与实际支持分别记录。条数限制与补查上限是本项目的取舍，防止扩大上下文开销 |

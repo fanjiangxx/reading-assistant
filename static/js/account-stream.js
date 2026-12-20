@@ -28,8 +28,9 @@ function eventReader(target,signal) {
   };
 }
 
-async function receive(url,target,signal,payload,passageVersion) {
+async function receive(url,target,signal,payload,passageVersion,thinking) {
   const headers={Accept:"text/event-stream"};
+  if (typeof thinking==="boolean") headers["X-Zhiye-Thinking"]=thinking ? "on" : "off";
   if (passageVersion) headers["X-Document-Version"]=passageVersion;
   const init={headers,cache:"no-store",signal};
   if (payload) {
@@ -69,14 +70,14 @@ async function receive(url,target,signal,payload,passageVersion) {
   }
 }
 
-export function openStream(url,payload,passageVersion) {
+export function openStream(url,payload,passageVersion,thinking) {
   const controller=new AbortController();
   const events=new EventTarget();
   events.close=()=>controller.abort();
   function disconnected() {
     if (!controller.signal.aborted) events.dispatchEvent(new Event("error"));
   }
-  receive(url,events,controller.signal,payload,passageVersion).then(disconnected,disconnected);
+  receive(url,events,controller.signal,payload,passageVersion,thinking).then(disconnected,disconnected);
   return events;
 }
 
