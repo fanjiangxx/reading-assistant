@@ -239,8 +239,7 @@ function jumpEvidenceToLocate(data,entry,link,check,active) {
       id: data.chunk_id,
       page: data.page,
       doc_id: state.evidenceDoc || state.selectedBook,
-    }) +
-    " · 原文";
+    });
   const info=entry?.info;
   let text=state.evidenceText, range=data;
   const chunk=text.slice(data.start,data.end);
@@ -248,11 +247,11 @@ function jumpEvidenceToLocate(data,entry,link,check,active) {
     const offset=Array.from(chunk).slice(0,info.start).join("").length;
     range={start:data.start+offset,end:data.start+offset+info.text.length};
     state.lastLocate=sameBook ? range : null;
-    if (info.text!==chunk) evidenceMeta.textContent+="选段";
+    if (info.text!==chunk) evidenceMeta.textContent+=" · 选段";
   } else if (info?.boundary==="page_window") {
     text=info.text;
     range={start:0,end:text.length};
-    evidenceMeta.textContent="《"+entry.title+"》· "+hitLocator(entry.hit)+" · 回答时的同页摘录";
+    evidenceMeta.textContent="《"+entry.title+"》· "+hitLocator(entry.hit);
     syncToMidBtn.textContent="定位原段";
   }
   if (entry?.shortTitle) {
@@ -271,6 +270,7 @@ function jumpEvidenceToLocate(data,entry,link,check,active) {
     markId: "evidence-hit",
   });
   const quote=link?.quote;
+  if (mark && info?.boundary==="page_window") mark.title="回答时的同页摘录";
   const focus=mark && info && mark.textContent===info.text ? markSource(mark,info,quote) : mark;
   if (entry) {
     entry.located=!!mark && !!entry.key && info?.provided===true && !!info.text && mark.textContent===info.text;
@@ -593,6 +593,6 @@ function sourceStatus(entry) {
   return [
     s.retrieved===true?"检索命中":s.retrieved===false?"另选材料":"检索未记录",
     s.provided===true?"已提供给助手":s.provided===false?"未提供":"提供未记录",
-    entry.links.length?"已引用":s.cited===false?"未引用":"引用未核实"
+    entry.links.length?"已引用":entry.listed?"文末来源":s.cited===false?"未引用":"引用未核实"
   ].join(" · ");
 }

@@ -491,7 +491,7 @@ export function clearEvidence() {
   syncToMidBtn.disabled = true;
   evidenceMeta.textContent = "原文对照";
   evidenceBody.className = "book-stream empty";
-  evidenceBody.textContent = "选择一条引证，在这里对照书中原文。";
+  evidenceBody.textContent = "选择来源";
 }
 
 export const turnProofs = new WeakMap();

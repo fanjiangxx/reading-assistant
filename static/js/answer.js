@@ -43,14 +43,21 @@ function decorate(root,proof,entry,onPreview) {
       return;
     }
     const {source}=item.link;
+    if (!source) {
+      const label=document.createElement("span");
+      label.className="cite-unverified";
+      label.textContent="出处未核实";
+      button.replaceWith(label);
+      return;
+    }
     const {hit,index}=source;
     const title=source.title+" · 第 "+hit.page+" 页";
     button.classList.add("cite");
     button.dataset.citeId=hit.id;
     button.dataset.citePage=hit.page;
-    button.dataset.claimId=item.link.claim.id;
+    if (item.link.claim) button.dataset.claimId=item.link.claim.id;
     button.title=title;
-    button.setAttribute("aria-label","引文 "+(index+1)+"，"+title);
+    button.setAttribute("aria-label",(item.link.claim?"引文 ":"来源 ")+(index+1)+"，"+title);
     button.textContent=String(index+1);
     onPreview(button,item.link);
   });
@@ -80,6 +87,7 @@ async function project(job,row,body,input,actions) {
   const view=await api.projectAnswer(input,row);
   if (!view || !job.current()) return;
   if (view.proof.parent) await model.verifyParents(view,parentOf(row,view.proof.parent));
+  model.indexSourceLists(view,input);
   const {proof}=view;
   const current=()=>job.current() && view.isCurrent() && (!proof.origin || proof.origin.currentTurn());
   if (!current()) return;
@@ -96,10 +104,12 @@ async function project(job,row,body,input,actions) {
   proof.row=row;
   proof.paint=(target,entry)=>{
     const valid=()=>current() && (!entry || state.proof===proof && target.isConnected);
-    const painted=api.paintAnswer(document,view,{entry,isCurrent:valid,onCite:(link,button)=>{
+    const display=!entry && view.unverified?.length ?
+      {...proof,inline:proof.inline.concat(view.unverified).sort((a,b)=>a.from-b.from)} : proof;
+    const painted=api.paintAnswer(document,{...view,proof:display},{entry,isCurrent:valid,onCite:(link,button)=>{
       if (button.isConnected && valid()) actions.open(link,button);
     }});
-    decorate(painted.fragment,proof,entry,actions.preview);
+    decorate(painted.fragment,display,entry,actions.preview);
     target.replaceChildren(painted.fragment);
     exactCopy(target,painted.originalSelection);
     painted.ready.then(()=>{

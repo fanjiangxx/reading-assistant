@@ -90,11 +90,23 @@ class Span:
         return CITE_RE.sub(" ", part)
 
 
+_SOURCE_TITLE = re.compile(r"(?:来源|出处|资料来源|参考资料|参考来源|引用|参考文献|sources?|references?)", re.I)
+
+
+def _source_list(line: str) -> bool:
+    if not CITE_RE.search(line):
+        return False
+    title = re.sub(r"[\s*_#>.,，、;；:：。/|\\-]", "", CITE_RE.sub("", line))
+    return bool(_SOURCE_TITLE.fullmatch(title))
+
+
 def _split(raw: str, base: int, row: bool) -> Iterator[Span]:
     visible = _visible(raw)
     for line in re.finditer(r"[^\r\n]+", raw):
         offset = line.start()
         view = visible[offset:line.end()]
+        if not row and _source_list(view):
+            continue
         previous = 0
         for end in ([len(view)] if row else _boundaries(view)):
             start = previous

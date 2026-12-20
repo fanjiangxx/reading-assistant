@@ -30,10 +30,9 @@ from notes_store import scan_notes as list_saved_notes
 from retrieve import retrieve
 from routers.notes import NoteFeedback
 from source_identity import passage_hit as _passage_hit
-from source_identity import scoped_hits
 from store import load_chunks
 from tutor_budget import CallLog, TutorBudget, TutorFailure, TutorNoteFailure
-from tutor_evidence import TutorEvidence, excerpt
+from tutor_evidence import TutorEvidence, excerpt, search_sources
 from tutor_usage import TutorChatOpenAI as ChatOpenAI
 from vector_store import ensure_indexed
 
@@ -61,20 +60,22 @@ _SYSTEM = f"""你是读书助手里的 Tutor。只能依据工具返回的原文
 
 书名与范围：
 - 书名只能来自用户输入或检索到的原文；**不要根据检索结果猜测这是哪本书**，不要提及与本轮无关的书。
-- 检索无结果时，先用一句话明确拒答，照写「{REFUSAL_SENTENCE}，这本书里没有找到相关内容」，再列出你搜过的词；不要只写"没找到"或"查不到"。
+- 完全缺证时只需简短说明「{REFUSAL_SENTENCE}」。部分有依据时先回答能确认的事实，再点明缺少什么。某份材料未提及，不能推出事情没有发生。
+- 用户要求对照多份资料时，逐份核对，分清旧安排、变更原因、生效时间与实际记录。分清本轮未选入的资料和已选但没找到依据的资料，无法判断时不要猜。
 
 工作方式：
 1. 先按用户原词用 search_book 检索；若命中不理想，再从命中段落的措辞里取「书内术语」改写后再搜一次（不要凭空换词）。
 2. 需要看前后文时，用 open_passage 打开命中 chunk_id；优先打开章标题/要点段，避免只停在故事边角。
 3. 问「有哪些方法 / 怎么做」类题时，先把书里列出的分类、清单或步骤找全，再逐条覆盖；不要只答其中一类。
-4. 不要连续发几乎相同的 search_book；每轮换一个有信息增量的 query，通常 3～6 次检索足够。
+4. 查到足够证据就回答。仅在有具体缺口和新线索时补查。没有新信息就停止，不重复搜索近义词。
 5. 用户明确要求「记下来 / 存笔记」时再调用 save_note；可用 list_notes 查看已有笔记。
 6. 用户要求「费曼 / 考考我 / 小测 / 让我讲一遍」时，先调用 quiz_or_feynman 拿书内要点，再按模式互动；批改必须对照该工具返回的要点与出处，禁止空口打分。
 7. 综合证据用中文回答；证据不足就明确说无法从书中确认；把用户词映射到书中词时要说清「书中称作…」。
 8. 调用工具时保持沉默：不要在工具调用前后输出「我先检索」「再查一处」这类过程话，工具调用之间不要输出正文；所有解释只放在最后一轮回答里。
 9. Top K 是候选，不是必答清单；只引用真正支持结论的证据，不要为了展示检索结果罗列无关段落。
 10. 术语用书里的原词：原文怎么写就怎么写（例如原文说「快慢两个指针」就照这个说法，不要改写成别的叫法）。
-回答末尾用 [chunk_id p.页码] 标出处。"""
+直接回答读者的问题，省略不影响结论的旁枝、结尾复述、搜索词、工具名称或执行日志。除非读者要求，避免固定的报告模板。
+在每个有依据的结论紧邻处用 [chunk_id p.页码] 标出处，照抄工具中的 id 和页码。不要另起一段统一列出来源。"""
 
 _TEACH_SUFFIX = {
     "feynman": """
@@ -125,7 +126,6 @@ def _llm(connection: RequestModel | None = None) -> ChatOpenAI:
     ).strip()
     if not api_key or not base_url or not model:
         raise ModelUnavailable("configuration")
-    # Tutor 走工具调用：不用思考链扩展，避免部分模型不支持 tools。
     return ChatOpenAI(
         model=model,
         api_key=api_key,
@@ -174,12 +174,11 @@ def _make_tools(
 
     trace = evidence or TutorEvidence()
     scope = (doc_id or "").strip() or None
-    scopes = [d for d in (doc_ids or []) if d] or ([scope] if scope else [])
+    scopes = list(dict.fromkeys(d for d in (doc_ids or []) if d)) or ([scope] if scope else [])
 
     def search(query, k):
         with _RETRIEVE_LOCK:
-            results = retrieve(query, k=k, doc_ids=scopes or None)
-            hits = scoped_hits(results, load_chunks(), scopes)
+            hits, results = search_sources(query, k, scopes, retrieve, load_chunks())
             trace.record(bucket, hits, raw=results)
             return hits
 
@@ -382,6 +381,9 @@ def stream_tutor(
 
     teach = _normalize_teach_mode(mode)
     system_prompt = _SYSTEM + (_TEACH_SUFFIX.get(teach) or "")
+    count = len({doc for doc in doc_ids or [] if doc}) or int(bool(doc_id))
+    if count:
+        system_prompt += f"\n本轮可查阅的资料共 {count} 份。"
 
     bucket: list[dict] = []
     saved: list[dict] = []

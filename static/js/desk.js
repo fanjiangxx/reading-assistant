@@ -169,7 +169,7 @@ function bindShelf() {
     const empty = thread.querySelector(":scope > .empty");
     if (!empty || !state.selectedBook || empty.classList.contains("loading")) return;
     empty.className = "invitation";
-    empty.innerHTML = landscape + "<h2>从这本书开始提问</h2><p>回答附有引证，可随时对照原文。</p>";
+    empty.innerHTML = landscape + "<h2>从这本书开始提问</h2><p>点击来源可查看原文。</p>";
     for (const prompt of prompts) {
       const b = document.createElement("button");
       b.textContent = prompt;
@@ -384,19 +384,21 @@ function maximize(value) {
 
 function bindComparison(thread) {
   let threadWidth, threadHeight;
+  const anchor=link=>link?.matches(".explore-turn") ?
+    link.closest(".assistant-turn")?.querySelector(".answer-citation") ?? link : link;
   const visible=link=>{
     const rect=link.getBoundingClientRect(), box=thread.getBoundingClientRect();
     return rect.top>=box.top && rect.bottom<=box.bottom;
   };
   thread.addEventListener("scroll",()=>{
     if (comparison?.trigger?.isConnected && threadWidth===thread.clientWidth && threadHeight===thread.clientHeight) {
-      comparison.follow=visible(comparison.trigger);
+      comparison.follow=visible(anchor(comparison.trigger));
     }
   });
   new ResizeObserver(()=>{
     threadWidth=thread.clientWidth;
     threadHeight=thread.clientHeight;
-    const link=comparison?.trigger;
+    const link=anchor(comparison?.trigger);
     if (link?.isConnected && comparison.follow && width()<740 && !visible(link)) {
       link.scrollIntoView({block:"center"});
     }
@@ -407,7 +409,7 @@ function bindComparison(thread) {
     if (comparison && link?.matches(".cite,.explore-turn")) {
       comparison.trigger=link;
       comparison.follow=true;
-      if (width()<740) link.scrollIntoView({block:"center"});
+      if (width()<740) anchor(link).scrollIntoView({block:"center"});
     }
   });
 }

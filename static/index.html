@@ -68,7 +68,7 @@
       <aside id="assistant" aria-label="研读助手">
         <header class="bar">
           <button data-go="chat"><i data-icon="chat"></i>问答</button>
-          <button data-go="sources"><i data-icon="quote"></i>引证 <span id="hit-count"></span></button>
+          <button data-go="sources"><i data-icon="quote"></i>来源 <span id="hit-count"></span></button>
           <button id="new-session" class="icon-btn" title="新建会话"><i data-icon="new"></i></button>
           <button id="maximize-chat" class="icon-btn" title="最大化问答" aria-pressed="false"><i data-icon="expand"></i></button>
           <button id="save-note-btn" class="icon-btn" title="将回答存为笔记"><i data-icon="save"></i></button>
@@ -103,7 +103,7 @@
             </form>
           </div>
         </section>
-        <section id="sources" aria-label="引证" hidden>
+        <section id="sources" aria-label="来源" hidden>
           <div class="proof-bar">
             <strong>原文对照</strong>
             <button id="relation-toggle" aria-label="关系图" aria-expanded="false" aria-controls="relations" hidden><i data-icon="graph"></i></button>
@@ -117,7 +117,7 @@
             <p class="reader-meta" id="evidence-meta">原文对照</p>
             <button type="button" id="sync-to-mid" disabled>同步到正文</button>
           </div>
-          <div class="book-stream empty" id="evidence-body" tabindex="0">选择一条引证查看原文。</div>
+          <div class="book-stream empty" id="evidence-body" tabindex="0">选择来源</div>
           <section id="evidence-actions" aria-label="围绕原回答追问" hidden>
             <div class="proof-tools">
               <button id="add-excerpt" type="button">加选文</button>
@@ -136,7 +136,7 @@
       <button data-go="library"><i data-icon="shelf"></i>书库</button>
       <button data-go="reader"><i data-icon="book"></i>阅读</button>
       <button data-go="chat"><i data-icon="chat"></i>问答</button>
-      <button data-go="sources"><i data-icon="quote"></i>引证</button>
+      <button data-go="sources"><i data-icon="quote"></i>来源</button>
     </nav>
     <aside id="cite-preview" role="tooltip" hidden></aside>
   </div>

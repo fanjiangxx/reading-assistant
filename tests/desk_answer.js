@@ -63,7 +63,7 @@ exports.fixture=(url,req,res)=>{
   if(path==="/book/locate"){
     const chunk_id=url.searchParams.get("chunk_id");
     locates.push([doc,chunk_id]);
-    return json({ok:true,doc_id:doc,page:3,chunk_id,start:0,end:length(hit.text),char_count:length(hit.text)});
+    return json({ok:true,doc_id:doc,page:3,chunk_id,span_sha256:hash(hit.text),start:0,end:length(hit.text),char_count:length(hit.text)});
   }
   if(["/ask","/tutor","/ask/evidence"].includes(path))calls.push(path);
   if(path==="/tutor" && answer) {
@@ -85,6 +85,41 @@ exports.check=async({load,until,js,click,text,press,size,shot,settle,send})=>{
   };
   const loadDesk=async()=>{await load("answer",1440,920);await until("!!document.querySelector('.assistant-turn')");};
   const count=selector=>js("document.querySelectorAll("+JSON.stringify(selector)+").length");
+  if(process.argv.includes("--references")){
+    // Restored answers can include a source list but no sentence-level attribution.
+    const content="两岸的记录都提到了这座桥。\n\n来源：**"+b+"** / "+a+"\n\n`"+a+"`\n\n[part_1 p.9]";
+    const saved={...record,answer_version:hash(content),claims:[],
+      sources:sources.map(s=>({...s,cited:false}))};
+    history[1]={...initial,content,meta:{evidence_v1:saved}};
+    await loadDesk();
+    await until("!!document.querySelector('[data-typeset=ready]')");
+    assert.equal(await count(".answer-citation"),2);
+    assert.equal(await count(".cite-unverified"),1);
+    assert.equal(await js("document.querySelector('.cite-unverified').textContent"),"出处未核实");
+    assert.equal(await js("document.querySelector('.assistant-turn code').textContent"),a);
+    assert.equal(await count(".answer-citation[data-claim-id]"),0);
+    assert.equal(await js("document.querySelector('.cite').textContent"),"2");
+    await js("document.querySelector('.cite').focus()");
+    await enter();
+    await until("!!document.querySelector('#evidence-hit')");
+    assert.deepEqual(locates,[[docs[1],hits[1].id]]);
+    assert.equal(await js("document.querySelector('#relation-status').textContent"),"");
+    await shot("refs");
+    await click("#close-proof");
+    await click(".explore-turn");
+    await until("!!document.querySelector('#evidence-hit')");
+    assert.deepEqual(locates.at(-1),[docs[1],hits[1].id]);
+    await size(320,760);
+    await shot("refs-narrow");
+    assert(await js("document.documentElement.scrollWidth<=innerWidth"));
+    saved.sources[1].provided=false;
+    await loadDesk();
+    await until("!!document.querySelector('[data-typeset=ready]')");
+    assert.equal(await count(".cite"),1);
+    assert.equal(await js("document.querySelector('.cite').textContent"),"1");
+    assert(!calls.length);
+    return;
+  }
   if(process.argv.includes("--backfill")){
     await backfill({load,click,text,until,js,count});
     return;

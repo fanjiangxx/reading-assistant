@@ -6,7 +6,31 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import ToolMessage
 
 from answer_evidence import source_window
-from source_identity import identity
+from source_identity import identity, scoped_hits
+
+
+def search_sources(query: str, k: int, scopes: list[str], retrieve, chunks: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Keep the original ranking, reserving space for missing selected books within k."""
+    raw = list(retrieve(query, k=k, doc_ids=scopes or None))
+    hits = scoped_hits(raw, chunks, scopes)[:k]
+    if len(scopes) < 2 or len(scopes) > k:
+        return hits, raw
+
+    # At most two scoped lookups. Never evict the only result for another book.
+    seen = {h["doc_id"] for h in hits}
+    missing = [doc for doc in scopes if doc not in seen]
+    for doc in missing[:2]:
+        extra = [h for h in retrieve(query, k=1, doc_ids=[doc]) if h.get("doc_id") == doc]
+        raw.extend(extra)
+        if not extra:
+            continue
+        if len(hits) == k:
+            first = {}
+            for i, hit in enumerate(hits):
+                first.setdefault(hit["doc_id"], i)
+            hits.pop(max(set(range(k)) - set(first.values())))
+        hits.append(extra[0])
+    return scoped_hits(hits, chunks, scopes) if missing else hits, raw
 
 
 def excerpt(hit: dict, limit: int) -> str:

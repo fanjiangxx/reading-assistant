@@ -88,6 +88,7 @@ def test_exact_original_range(trace, case):
     assert row["pieces"] == VALID[case]
     if case.startswith("window"):
         assert row["historic_window"]
+        assert row["compact_label"]
 
 
 @pytest.mark.parametrize("case", REJECT)
@@ -352,7 +353,9 @@ async function scenario(name,response) {
     mark:!!mark(),located:!!source.located,whole:active&&!whole.disabled,
     excerpt:active&&!get("add-excerpt").disabled,sync:!sync.disabled,paused,
     position:doc!==book?state.lastLocate===null:state.lastLocate?.start===length16,
-    bytes:mark()?.textContent===shown.text,historic_window:get("evidence-meta").textContent.includes("回答时"),
+    bytes:mark()?.textContent===shown.text,historic_window:mark()?.title==="回答时的同页摘录",
+    compact_label:!get("evidence-meta").textContent.includes("回答时") &&
+      get("evidence-meta").textContent.includes("第 "+page+" 页"),
     page:bodyEl.textContent.includes("当前版本") && bodyEl.children.some(c=>c.textContent===current),
     focus:!!button && document.activeElement===button,
     snapshot:bodyEl.textContent.includes("回答时的摘录") && bodyEl.children.some(c=>c.textContent===shown.text),

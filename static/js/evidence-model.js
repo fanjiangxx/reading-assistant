@@ -1,8 +1,73 @@
 import { projectRounds, sameRound, storedText } from "./rounds.js";
-import {buildEvidenceModel,uniqueQuote} from "../answer/evidence-model.js";
+import {buildEvidenceModel,resolveCitations,uniqueQuote} from "../answer/evidence-model.js";
 export {buildEvidenceModel,codePointOffsets,resolveCitations} from "../answer/evidence-model.js";
 
 const sameWindow=["doc_id","chunk_id","page","version","chunk_version","boundary"];
+
+// Source lists are navigable, but never manufacture a claim, quote or support edge.
+// Use only the same exact Markdown prose and verified turn/source as inline citations.
+export function indexSourceLists(view,input) {
+  const {proof,raw,blocks}=view;
+  if (!proof.turn || !input.record || !blocks) return;
+  const bound=new Map(proof.sources.filter(s=>s.key && s.info?.provided===true).map(s=>[s.hit,s]));
+  const obsolete=new Set();
+  const listed=[];
+  view.unverified=[];
+  function visit(node) {
+    if (node.type!=="paragraph" && node.type!=="heading") {
+      for (const child of node.children??[]) visit(child);
+      return;
+    }
+    const prose=[];
+    function collect(n) {
+      if (n.type==="text" && n.prose && n.exact) prose.push(n);
+      if (["paragraph","heading","strong","emphasis"].includes(n.type)) n.children.forEach(collect);
+    }
+    collect(node);
+    const original=raw.slice(node.from,node.to);
+    for (const line of original.matchAll(/[^\r\n]+/gu)) {
+      if (!line[0].includes("[")) continue;
+      const tags=resolveCitations(line[0],input.hits).items;
+      if (!tags.length) continue;
+      let tail=0,title="";
+      for (const t of tags) {
+        title+=line[0].slice(tail,t.index);
+        tail=t.index+t.raw.length;
+      }
+      title=(title+line[0].slice(tail)).replace(/[\s*_#>.,，、;；:：。/|\\-]/gu,"");
+      if (title && !/^(来源|出处|资料来源|参考资料|参考来源|引用|参考文献|sources?|references?)$/iu.test(title)) continue;
+      const start=node.from+line.index;
+      for (const tag of tags) {
+        const from=start+tag.index,to=from+tag.raw.length;
+        if (!prose.some(c=>from>=c.from && to<=c.to)) continue;
+        const source=bound.get(tag.hit);
+        const warned=input.warning?.cites?.some(c=>c===tag.tag || c?.startsWith?.(tag.tag+"（实际 p."));
+        const stored=resolveCitations(tag.raw,input.record.sources).items[0];
+        const item={from,to,raw:tag.raw,link:{claim:null,label:tag.raw}};
+        if (!source || warned || stored?.hit!==source.info) {
+          view.unverified.push(item);
+          continue;
+        }
+        source.listed=true;
+        item.link.source=source;
+        listed.push(item);
+      }
+      // Older histories represented a 'Sources:' heading as a factual claim.
+      for (const span of proof.claims) {
+        if (span.from>=start && span.to<=start+line[0].length) obsolete.add(span);
+      }
+    }
+  }
+  for (const block of blocks) visit(block);
+  if (obsolete.size) {
+    proof.claims=proof.claims.filter(s=>!obsolete.has(s));
+    view.entries=view.entries.filter(e=>!obsolete.has(e.span));
+    for (const source of proof.sources) source.links=source.links.filter(l=>!obsolete.has(l.claim));
+  }
+  proof.inline=proof.inline.filter(i=>i.link.claim && !obsolete.has(i.link.claim)).concat(listed)
+    .sort((a,b)=>a.from-b.from);
+  if (!proof.claims.length && view.status==="cited") view.status="uncited";
+}
 
 function bindsParent(entry,origin,selections) {
   const s=entry.info;

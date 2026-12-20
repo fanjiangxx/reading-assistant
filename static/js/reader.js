@@ -37,7 +37,7 @@ export function showReaderEmpty(meta, body) {
   evidenceMeta.textContent = "原文对照";
   evidenceBody.className = "book-stream empty";
   evidenceBody.textContent =
-    "选择一条引证，在这里对照书中原文。";
+    "选择来源";
 }
 
 function windowBounds(fullLen, center, radius) {
@@ -227,7 +227,7 @@ export async function loadBook(docId) {
     readerBody.scrollTop = 0;
     if (!state.lastLocate && state.evidenceDoc === docId) {
       evidenceMeta.textContent = "原文对照";
-      evidenceBody.textContent = "选择一条引证，在这里对照书中原文。";
+      evidenceBody.textContent = "选择来源";
     }
     document.dispatchEvent(new Event("reader-ready"));
     refreshPageInfo(docId,version);

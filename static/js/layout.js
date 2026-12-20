@@ -223,7 +223,7 @@ const readingForm=`
     <div class="focus-row"><button id="reading-focus"></button>
       <details><summary>三栏布局</summary>
         <label>显示书库<input type="checkbox" name="hideLeft"></label>
-        <label>显示问答与引证<input type="checkbox" name="hideRight"></label>
+        <label>显示问答与来源<input type="checkbox" name="hideRight"></label>
         <button id="reset-layout">还原栏宽与布局</button>
       </details>
     </div>

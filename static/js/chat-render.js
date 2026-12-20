@@ -1,3 +1,4 @@
+import { icon } from "./illustrations.js";
 import { stopRun } from "./chat-stream.js";
 import { openEvidence, renderHits } from "./evidence.js";
 import { queueAnswer } from "./answer.js";
@@ -392,7 +393,7 @@ function project(row,body,source) {
     preview:bindPreview,
     open(link) {
       selectTurnHits(row,hits);
-      openEvidence(link.source.hit,link);
+      openEvidence(link.source.hit,link.claim ? link : undefined);
     },
     ready(proof,report) {
       proof.round=source.round || source.run?.round;
@@ -414,12 +415,16 @@ function attachProof(row,hits,proof) {
   if (proof.sources.some(s=>s.info)) {
     const explore=document.createElement("button");
     explore.className="explore-turn";
-    explore.textContent="查看依据与追问";
+    explore.type="button";
+    explore.title="查看本条回答的来源";
+    explore.setAttribute("aria-label",explore.title);
+    explore.innerHTML=icon("quote");
     explore.onclick=()=>{
       if (!proof.currentTurn()) return;
       selectTurnHits(row,hits);
-      const first=proof.sources.find(s=>s.links.length);
-      if (first) openEvidence(first.hit,first.links[0]);
+      const first=proof.inline[0]?.link;
+      const source=first?.source ?? proof.sources.find(s=>s.key && s.info?.provided);
+      if (source) openEvidence(source.hit,first?.claim ? first : undefined);
       else document.dispatchEvent(new CustomEvent("desk-go",{detail:"sources"}));
     };
     actions.append(explore);

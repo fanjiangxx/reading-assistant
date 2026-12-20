@@ -9,6 +9,8 @@
 
 | 日期 | 纠结什么 | 采用了 | 行业来源 | 为什么不选别的 |
 |---|---|---|---|---|
+| 2026-12-20 | 多书查询有书缺席时如何补充 | 深入查证在用户选定范围内补查缺失的书，至多两次单书查找，保持原片段预算 | [LangChain 检索架构](https://docs.langchain.com/oss/python/langchain/retrieval) | 候选覆盖与实际支持分别记录。条数限制与补查上限是本项目的取舍，防止扩大上下文开销 |
+| 2026-12-20 | 来源列表能否证明每句结论 | 共同校验会话、文本版本、文档、页与片段。单列来源仅用于导航，明确的句内关联另行保存 | [文档引用定位](https://docs.anthropic.com/en/docs/build-with-claude/citations) · [W3C 窄屏重排](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html) | 给文末书目强行配句会制造虚假归属，错误页码仅显示未核实状态 |
 | 2026-12-20 | 如何证明空卷可恢复 | 用隔离的合成库完整停写并冷备六个卷，校验后恢复到同版本新卷，复查登录、页面、检索、历史和回退 | [Docker 卷备份与恢复](https://docs.docker.com/engine/storage/volumes/#back-up-restore-or-migrate-data-volumes) · [MySQL 8.4 冷备](https://dev.mysql.com/doc/refman/8.4/en/innodb-backup.html) · [Compose 内部网络](https://docs.docker.com/reference/compose-file/networks/#internal) | 只导出数据库会漏掉原件、向量索引和笔记。物理备份只按同版本演练，个人资料需另行安排安全存放 |
 | 2026-12-20 | 本机重启后如何确认入口 | 启动 Docker Desktop，固定知页项目并等待健康，再核配置、实际映射和 Windows 监听。缺失时只重建一次 api | [Desktop 启动](https://docs.docker.com/reference/cli/docker/desktop/start/) · [Compose 启动与重建](https://docs.docker.com/reference/cli/docker/compose/up/) · [端口映射](https://docs.docker.com/reference/cli/docker/compose/port/) | 容器健康时宿主端口仍可能缺失。端口监听只证明入口存在，登录与资料读取需要单独验收 |
 | 2026-12-20 | 个人书库如何修改登录信息 | 固定读者编号，复核当前密码，沿用 Argon2，原子更新登录信息和版本，后续请求复核版本 | [OWASP 认证指南](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#change-password-feature) · [FastAPI 密码存储](https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/) | 依赖可变登录名会让原书失去访问权限。仅删除本机 Cookie 无法撤销其他设备的旧登录。共享目录尚未支持多读者，限定单人使用 |
