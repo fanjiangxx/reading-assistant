@@ -293,7 +293,7 @@ def test_in_flight_rewrite_and_answer_stay_bound_to_one_connection(service):
 
     service.served = blocked
     with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(a.get, "/ask", params=dict(problem="追问", session_id="thread"))
+        future = pool.submit(a.get, "/ask", params=dict(problem="追问", session_id="s2-81-thread"))
         try:
             assert started.wait(4)
             success(logged_in(81).put(PATH, json=BOB), BOB)
@@ -311,7 +311,7 @@ def test_upstream_errors_stay_private(service, caplog, path):
     success(service.alice.put(PATH, json=ALICE), ALICE)
     message = "private-upstream " + ALICE["api_key"]
     service.served = lambda _: httpx.Response(401, json={"error": {"message": message}})
-    response = service.alice.get(path, params={"problem": "新提问", "session_id": "err"})
+    response = service.alice.get(path, params={"problem": "新提问", "session_id": "s2-81-err"})
     assert "data: error" in response.text
     assert response.text.count("模型服务未通过认证") == 1
     assert "模型服务未通过认证" in str(service.saved)
@@ -324,7 +324,7 @@ def test_success_status_cannot_echo_credentials(service, caplog, path, config):
     if config is ALICE:
         success(service.alice.put(PATH, json=ALICE), ALICE)
     service.served = lambda body: generated(body, "private-upstream " + config["api_key"])
-    response = service.alice.get(path, params={"problem": "新提问", "session_id": "err"})
+    response = service.alice.get(path, params={"problem": "新提问", "session_id": "s2-81-err"})
     assert "data: error" in response.text
     assert_safe(response.text + caplog.text + str(service.saved))
     for request, _ in service.requests:
@@ -379,7 +379,7 @@ def test_real_ask_rewrite_tutor_and_default_after_reset(service):
     for client, cfg in [(a, ALICE), (b, BOB), (a, DEFAULT)]:
         if cfg is DEFAULT:
             success(a.delete(PATH), DEFAULT)
-        ask = client.get("/ask", params=dict(problem="新提问", session_id="sid"))
+        ask = client.get("/ask", params=dict(problem="新提问", session_id="s2-81-sid" if client is a else "s2-82-sid"))
         assert "data: 回答" in ask.text
         assert "data: ok" in ask.text
         rewrite, answer = (outgoing(pair, cfg) for pair in service.requests)

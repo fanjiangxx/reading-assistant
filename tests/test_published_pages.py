@@ -128,7 +128,8 @@ def test_authorized_projection_and_failed_cold_read(offline, monkeypatch):
         token = directory(api)[NAME]
         before = d.files.files.copy()
         billed = d.index.embed.embed_documents.call_count
-        assert contents(api.get("/book/text", params={"doc_id": NAME}, headers=headers(8))) == body()
+        assert api.get("/book/text", params={"doc_id": NAME}, headers=headers(8)).status_code == 404
+        assert contents(api.get("/book/text", params={"doc_id": NAME})) == body()
         assert status(api, job, 8).status_code == 403
         assert read(api, "pages").json() == {"ok": True, "kind": "none", "pages": 0}
         assert read(api, "structure").json() == {"ok": True, "page": 1, "blocks": []}

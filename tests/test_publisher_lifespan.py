@@ -33,6 +33,8 @@ PEER = b"synthetic transport identity"
 def authenticated(desk, monkeypatch):
     secret = secrets.token_hex()
     monkeypatch.setattr(auth, "_secret", lambda: secret)
+    # Synthetic library 7 retains its original keys. Reader 8 gets a separate shelf.
+    monkeypatch.setattr("publisher_app.legacy_owner", lambda: 7)
     monkeypatch.setattr(auth, "user_from_request", VERIFY)
     monkeypatch.setattr(auth, "_fetch_user", lambda _, n: user(n))
     monkeypatch.setattr(auth, "ensure_demo_user", lambda: None)
@@ -161,7 +163,7 @@ def channel(d, mp):
     assert state.lifecycle == ["open", "stopped", "closed"]
 
 
-def test_shared_books_private_receipts_and_replay(offline, monkeypatch):
+def test_private_books_private_receipts_and_replay(offline, monkeypatch):
     d = offline
     with channel(d, monkeypatch) as case:
         api = case.api
@@ -174,6 +176,8 @@ def test_shared_books_private_receipts_and_replay(offline, monkeypatch):
         assert status(api, key).json()["job"]["availability"] == "available"
         assert status(api, key, 8).status_code == 403
         books = api.get("/library", headers=headers(8)).json()["books"]
+        assert books == []
+        books = api.get("/library").json()["books"]
         assert len(books) == 1
         assert books[0]["name"] == "unit.txt"
         assert set(books[0]) == {"name", "path_rel", "suffix", "size", "chunk_count", "updated_at"}

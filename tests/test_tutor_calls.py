@@ -302,7 +302,7 @@ def route(monkeypatch, problem):
     monkeypatch.setattr(main.auth, "user_from_request", lambda _: {"id": 1})
     monkeypatch.setattr(stream_lifecycle.rate_limit, "check", lambda _: (True, {}))
     monkeypatch.setattr(stream_lifecycle.metrics, "record_request", lambda **kw: records.append(kw))
-    response = TestClient(main.app).get("/tutor", params={"problem": problem, "session_id": "budget"})
+    response = TestClient(main.app).get("/tutor", params={"problem": problem, "session_id": "s2-1-budget"})
     assert response.status_code == 200
     assert [item[0] for item in history] == ["user", "assistant"]
     return response, history[-1], [r["outcome"] for r in records]

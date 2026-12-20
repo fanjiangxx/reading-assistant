@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, Response
 
 import reindex
 import worker
+from db import legacy_owner
 from doc_catalog import Conflict
 from job_state import Pending
 from publication_access import MAX_UPLOAD_BYTES, Membership, bind_shared_publications
@@ -67,6 +68,40 @@ def _invoke(port, cmd, body):
     return port.status(cmd.uid, cmd.job_id, details=cmd.details)
 
 
+def _namespace(uid):
+    # Uploaded filenames cannot start with "_". Dedicated libraries retain original keys.
+    return "" if uid == legacy_owner() else f"_r{uid}_"
+
+
+def _private_command(cmd, prefix):
+    if cmd.reading:
+        reading = cmd.reading
+        fields = {"doc_id": prefix + reading.doc_id}
+        if reading.chunk_id:
+            fields["chunk_id"] = prefix + reading.chunk_id
+        return cmd.model_copy(update={"reading": reading.model_copy(update=fields)})
+    if cmd.name is not None:
+        return cmd.model_copy(update={"name": prefix + cmd.name})
+    return cmd
+
+
+def _public_names(value, prefix):
+    """Translate identifiers only. Never edit book text, titles or evidence."""
+    if not prefix:
+        return value
+    if isinstance(value, list):
+        return [_public_names(row, prefix) for row in value]
+    if not isinstance(value, dict):
+        return value
+    result = {}
+    for key, item in value.items():
+        if key in {"name", "path_rel", "filename", "doc_id", "absent", "chunk_id", "id"} and isinstance(item, str):
+            result[key] = item.removeprefix(prefix)
+        else:
+            result[key] = _public_names(item, prefix)
+    return result
+
+
 def _dispatcher(service, eligible):
     active = ContextVar("operation")
 
@@ -77,7 +112,7 @@ def _dispatcher(service, eligible):
                 cmd.check()
             except PermissionError:
                 raise Pending from None
-            return Membership(uid, action, cmd.expires_at)
+            return Membership(uid, action, cmd.expires_at, _namespace(uid))
         return None
 
     port = bind_shared_publications(service, verify=verify)
@@ -86,10 +121,11 @@ def _dispatcher(service, eligible):
         cmd.check()
         token = active.set(cmd)
         try:
-            result = _invoke(port, cmd, data)
+            prefix = _namespace(cmd.uid)
+            result = _invoke(port, _private_command(cmd, prefix), data)
             if verify(cmd.uid, cmd.action) is None:
                 raise PermissionError
-            return public_result(cmd, result)
+            return public_result(cmd, _public_names(result, prefix))
         finally:
             active.reset(token)
 

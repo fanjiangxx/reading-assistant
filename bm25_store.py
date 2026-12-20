@@ -100,6 +100,16 @@ def _scored(rows, query, k):
     return _hits_from_scores(rows, index.get_scores(tokenize(query)), k)
 
 
+def rank_local(rows, query, k):
+    """Rank only the supplied public rows, including one-document collections."""
+    matches = _scored(rows, query, k)
+    if matches:
+        return matches
+    # BM25 IDF can be nonpositive for every term in a tiny collection.
+    words = set(tokenize(query))
+    return _hits_from_scores(rows, [len(words.intersection(tokenize(row["text"]))) for row in rows], k)
+
+
 def reset_bm25() -> None:
     """测试或强制重建时清空缓存。"""
     global _chunks, _bm25, _tokenized

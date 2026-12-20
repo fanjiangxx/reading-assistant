@@ -88,6 +88,7 @@ def install_corpus(mp, lab):
 def lab(monkeypatch):
     state = SimpleNamespace(plan=[], bodies=[], wires=[], records=[], usage=[], actions=[])
     install_corpus(monkeypatch, state)
+    monkeypatch.setattr(session_store, "legacy_owner", lambda: 7)
     monkeypatch.setattr(session_store, "cursor", nullcontext)
     monkeypatch.setattr(session_store, "_sessions", {})
     monkeypatch.setattr(session_store, "_mem_meta", {})

@@ -58,10 +58,10 @@ def sessions_new_api(request: Request, doc_id: str = ""):
 
 @router.get("/sessions/messages")
 @_receipt
-def sessions_messages_api(session_id: str = "", doc_id: str = ""):
+def sessions_messages_api(request: Request, session_id: str = "", doc_id: str = ""):
     if not session_id.strip():
         raise SessionError("invalid")
-    msgs = session_messages(session_id, doc_id=doc_id, require=True)
+    msgs = session_messages(session_id, doc_id=doc_id, require=True, owner_id=request.state.user["id"])
     return {"messages": _backfill_message_hits(msgs, doc_id)}
 
 

@@ -165,7 +165,7 @@ def test_same_account_reset_supersedes_inflight_save_without_account_marker(lab)
     assert lab.a.get(SETTING).json()["source"] == "default"
 
 
-def test_new_and_empty_sessions_are_owned_but_legacy_history_remains_visible(lab):
+def test_new_and_empty_sessions_are_owned_and_unassigned_history_stays_private(lab):
     store.append("legacy", "user", "旧历史", DOC["doc_id"])
     first = new_session(lab.a)
     second = new_session(lab.b)
@@ -173,7 +173,11 @@ def test_new_and_empty_sessions_are_owned_but_legacy_history_remains_visible(lab
     assert new_session(lab.a) == first
     for client, sid in ((lab.a, first), (lab.b, second)):
         listing = client.get("/sessions", params=DOC).json()["sessions"]
-        assert {row["session_id"] for row in listing} == {"legacy", sid}
+        assert {row["session_id"] for row in listing} == {sid}
+        for method, path in (*MUTATIONS, *READS):
+            assert access(client, method, path, "legacy").status_code == 404
+    assert store.messages("legacy")[0]["content"] == "旧历史"
+    assert not lab.calls
 
 
 @pytest.mark.parametrize(("method", "path"), [*MUTATIONS, *READS])

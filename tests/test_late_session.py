@@ -293,6 +293,7 @@ def test_reuse_deleted_legacy_id_does_not_create_a_new_session(
     m = medium
     monkeypatch.setenv("FINRAG_DB", mode)
     install(m, monkeypatch)
+    monkeypatch.setattr(store, "legacy_owner", lambda: 7)
     if mode == "mysql":
         m.seed("old")
     else:

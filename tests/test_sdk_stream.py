@@ -118,7 +118,7 @@ def ask_web():
     app.include_router(chat.router)
     app.dependency_overrides[security.require_user] = signed_in
     with TestClient(app) as client:
-        response = client.get("/ask", params={"problem": QUESTION, "session_id": "synthetic"})
+        response = client.get("/ask", params={"problem": QUESTION, "session_id": "s2-7-synthetic"})
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     return response.text

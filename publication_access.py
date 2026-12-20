@@ -16,6 +16,7 @@ import job_queue
 import published_book
 from doc_catalog import Conflict
 from job_state import Pending, digest, public_job, valid_id
+from published_book import validate_name as _validate
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
@@ -166,6 +167,12 @@ class Membership:
     subject: int
     action: str
     expires_at: float
+    namespace: str | None = None
+
+    def covers(self, name):
+        if self.namespace:
+            return name.startswith(self.namespace)
+        return not re.match(r"_r[0-9]+_", name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,19 +192,6 @@ class _Policy:
                 or not math.isfinite(ticket.expires_at) or ticket.expires_at <= time.time()):
             raise PermissionError
         return ticket
-
-
-def _validate(name, action):
-    if not isinstance(name, str) or not 0 < len(name) <= 255 or name.strip() != name:
-        raise Conflict
-    if name in {".", ".."} or re.search(r"[/\\:\x00-\x1f]", name):
-        raise Conflict
-    if action == "put":
-        suffix = Path(name).suffix.lower()
-        if (suffix not in {".pdf", ".txt", ".md", ".markdown", ".epub", ".docx", ".pptx"}
-                or len(name) > 180 + len(suffix) or name.startswith((".", "_"))
-                or not re.fullmatch(r"[\w.\-]+", name)):
-            raise Conflict
 
 
 class _Scope:
@@ -224,9 +218,12 @@ class _Scope:
                     self.missing = True
                 else:
                     name = prior.doc_id
-            _validate(name, action)
+            prefix = initial.namespace if isinstance(initial, Membership) else None
+            _validate(name.removeprefix(prefix) if prefix else name, action)
             requested = frozenset({name})
         self.name = name
+        if isinstance(initial, Membership) and initial.namespace is not None:
+            requested = frozenset(n for n in requested if initial.covers(n))
         self.allowed = requested & initial.allowed if isinstance(initial, Grant) else requested
         self._allowed(initial)
         if action != "status" and ingest_pdf.list_data_files():
@@ -384,7 +381,6 @@ def _bind(publisher, policy):
 
 
 def bind_shared_publications(publisher, *, verify) -> PublicationAccess:
-    """Trusted publisher only. verify(uid, action) is a local, request-bound eligibility check."""
     if not callable(verify):
         raise TypeError("缺少账号校验")
     with _operation(), db.transaction() as cur:

@@ -1,5 +1,6 @@
 """Project one authorized, published snapshot. Never reopen it by file name."""
 
+import re
 from base64 import b64encode
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
@@ -297,3 +298,18 @@ def project(doc, selection, version):
         if data.pop("doc_id") != selection.doc_id or data.pop("ok") is not True:
             raise Pending
     return dict(doc_id=selection.doc_id, version=version, part=selection.part, data=data)
+
+
+def validate_name(name, action):
+    from doc_catalog import Conflict
+
+    if not isinstance(name, str) or not 0 < len(name) <= 255 or name.strip() != name:
+        raise Conflict
+    if name in {".", ".."} or re.search(r"[/\\:\x00-\x1f]", name):
+        raise Conflict
+    if action == "put":
+        suffix = Path(name).suffix.lower()
+        if (suffix not in {".pdf", ".txt", ".md", ".markdown", ".epub", ".docx", ".pptx"}
+                or len(name) > 180 + len(suffix) or name.startswith((".", "_"))
+                or not re.fullmatch(r"[\w.\-]+", name)):
+            raise Conflict

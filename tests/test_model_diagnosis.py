@@ -23,7 +23,7 @@ def test_model_diagnosis_is_safe_and_consistent(service, caplog, status, reason)
     assert probe.status_code == 502
     assert probe.headers["X-Model-Issue"] == reason
     detail = probe.json()["detail"]
-    reply = service.alice.get("/ask", params={"problem": "新提问", "session_id": "failure"})
+    reply = service.alice.get("/ask", params={"problem": "新提问", "session_id": "s2-81-failure"})
     assert reply.text.count(detail) == 1
     assert "data: error" in reply.text
     assert detail in str(service.saved)
@@ -34,7 +34,7 @@ def test_model_diagnosis_is_safe_and_consistent(service, caplog, status, reason)
 def test_default_auth_failure_is_not_retried(service, monkeypatch):
     monkeypatch.setenv("FINRAG_QUERY_REWRITE", "0")
     service.served = lambda _: httpx.Response(401, text="private-upstream")
-    reply = service.alice.get("/ask", params={"problem": "新提问", "session_id": "auth"})
+    reply = service.alice.get("/ask", params={"problem": "新提问", "session_id": "s2-81-auth"})
     assert reply.text.count("模型服务未通过认证") == 1
     assert len([body for _, body in service.requests if body.get("stream")]) == 1
     assert_safe(reply.text + str(service.saved))
@@ -42,6 +42,6 @@ def test_default_auth_failure_is_not_retried(service, monkeypatch):
 
 def test_missing_config_is_not_a_network_error(service, monkeypatch):
     monkeypatch.delenv("FINRAG_MODEL")
-    reply = service.alice.get("/ask", params={"problem": "新提问", "session_id": "config"})
+    reply = service.alice.get("/ask", params={"problem": "新提问", "session_id": "s2-81-config"})
     assert reply.text.count("模型配置不完整") == 1
     assert not service.requests

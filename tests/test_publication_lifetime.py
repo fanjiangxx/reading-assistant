@@ -244,14 +244,14 @@ def test_one_client_two_users(media, monkeypatch):
     def interrupt():
         change(media, ref, token, "revoke")
         other = api.get("/ask", params=dict(problem="晨间观察", doc_id=ref["doc_id"]), headers=headers(8))
-        assert "data: ok" in other.text
-        assert "event: sources" in other.text
+        assert "data: error" in other.text
+        assert "event: sources" not in other.text
 
     result = gate.run(ask, interrupt)
     assert "data: error" in result.text
-    assert len(gate.packets) == 1
+    assert not gate.packets
     assert not history(api, ref)[-1]["hits"]
-    assert metrics.snapshot()["llm"]["calls"] == 1
+    assert metrics.snapshot()["llm"]["calls"] == 0
 
 
 @pytest.mark.parametrize("route", ["ask", "review"])

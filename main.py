@@ -32,7 +32,11 @@ with startup_environment(__name__, override=True):
         reader,
         sessions,
     )
-    from routers.security import AuthenticationRequired, unauthenticated_response
+    from routers.security import (
+        AuthenticationRequired,
+        PrivateResponses,
+        unauthenticated_response,
+    )
 
 _ROOT = Path(__file__).resolve().parent
 _STATIC_DIR = _ROOT / "static"
@@ -60,6 +64,7 @@ app = FastAPI(
     openapi_url="/openapi.json" if _PUBLIC_DOCS else None,
     lifespan=lifespan,
 )
+app.add_middleware(PrivateResponses)
 app.add_exception_handler(AuthenticationRequired, unauthenticated_response)
 for router in (
     auth.router, library.router, sessions.router, reader.router, chat.router, notes.router,

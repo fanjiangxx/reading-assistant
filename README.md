@@ -149,7 +149,7 @@ graph LR
 - 费曼/小测（P5）：以「让我讲一遍」或「考考我」开头，点「深入查证」进入相应 Tutor 模式，接口可带 `mode=feynman|quiz`；Agent 先调 `quiz_or_feynman` 拿书内要点再请你讲解或出简答题，批改带出处
 - 主动笔记：`data/notes/*.md`（Obsidian 友好）；`GET/POST /notes`；网页「存成笔记」与侧栏列表；Tutor 也可落盘（工具写长期记忆；本版不用空挂 DB）
 - LangSmith 观测（P6 最小）：可选 env 打开 tracing；`/tutor` 根 run 名 `tutor`（含 tool calls），`/ask` 根 run 名 `ask`（`wrap_openai`）；无 key 时本地问答照常
-- MCP 检索（竖切 6）：`mcp_server.py` 暴露 `search_filings` / `list_docs`（stdio，供 Cursor 调用）；内部走同一套 `retrieve`，**不在 MCP 里调大模型**（Cursor 已验收）
+- MCP 通过 stdio 提供 `search_filings` 和 `list_docs`，仅检索本机明确公开的文件，默认不公开资料。
 - 引用校验（切片 5）：`cite_check.py` 核对回答里的 `[id p.N]`；**id 必须精确或唯一 `_后缀`，页码必须等于该切块的 page**（`[x p.99]` 配 `p.1` 会标“页码不符”）；`/ask`、`run_once` 与 **Tutor（`/tutor`）** 收工共用同一套检查，假出处追加【引用校验】说明
 - 库外问题门槛：dense 最近距离 > `FINRAG_OOS_DISTANCE`（默认 0.95）且 BM25 top 分 < `FINRAG_OOS_BM25`（默认 25）→ 判无证据、直接拒答，不再把 5 条无关片段塞给模型；精排还会保留 BM25 强命中（`FINRAG_LEXICAL_ANCHOR`，默认 40），避免“答案埋在长表尾部”被挤出证据
 - 评测：`eval/run_baseline.py`（问答，汇总 refuse / cite_ok）；`eval/run_retrieval_ablation.py`（vector/bm25/rrf/rrf_rerank 金标页召回对比）
@@ -265,9 +265,9 @@ LANGSMITH_PROJECT=finrag-tutor
 
 ### MCP（给 Cursor 用检索工具）
 
-把书库检索暴露成 MCP 工具（官方 [MCP Python SDK · FastMCP](https://py.sdk.modelcontextprotocol.io/v1/)；默认 **stdio**）。**只检索、不生成回答。**
+将本机明确公开的文件提供给 MCP 工具（官方 [MCP Python SDK · FastMCP](https://py.sdk.modelcontextprotocol.io/v1/)；默认 **stdio**）。**只检索、不生成回答。**
 
-工具：
+网页与本地工具使用不同的身份。外部工具没有网页登录身份，默认返回空列表。将愿意提供给外部客户端的资料放在 `data/` 第一层，在工具进程的 `FINRAG_MCP_PUBLIC_DOCS` 中用英文逗号分隔文件名。每次只对指定文件做关键词检索，不读取网页书库、上传目录、笔记或共享向量缓存。撤销授权后重启工具进程。
 
 - `list_docs`：看有哪些书（`doc_id` = 文件名）
 - `search_filings(query, doc_id?, top_k?)`：检索片段，带 `page`
@@ -276,7 +276,8 @@ LANGSMITH_PROJECT=finrag-tutor
 
 ```powershell
 cd "<PROJECT_ROOT>"
-.\.venv\Scripts\python.exe -c "from mcp_server import list_docs, search_filings; print(list_docs()); print(search_filings('营业收入', top_k=2))"
+$env:FINRAG_MCP_PUBLIC_DOCS = "sample_note.txt"
+.\.venv\Scripts\python.exe -c "from mcp_server import list_docs, search_filings; print(list_docs()); print(search_filings('读书助手', top_k=2))"
 ```
 
 应打印文档列表，以及带 `page=` 的命中。
@@ -293,6 +294,7 @@ cd "<PROJECT_ROOT>"
       "args": [
         "<PROJECT_ROOT>\\mcp_server.py"
       ],
+      "env": {"FINRAG_MCP_PUBLIC_DOCS": "sample_note.txt"},
       "cwd": "<PROJECT_ROOT>"
     }
   }
@@ -303,7 +305,7 @@ cd "<PROJECT_ROOT>"
 
 **3）验收调用：**
 
-在 Cursor 对话里让助手调用 `search_filings`，例如查询「营业收入」，或先 `list_docs` 再带上某本书的 `doc_id`。  
+在 Cursor 对话里让助手调用 `search_filings`，例如查询「读书助手」，或先 `list_docs` 再带上某本书的 `doc_id`。
 过关：返回里有 `page=` 和原文片段。没过关：工具列表没有，或调用报错。
 
 可选：终端自检协议层（会挂起等 stdin，一般用 Cursor 即可）：
@@ -566,7 +568,7 @@ python table_yoy_demo.py 人工工资
 | `table_calc.py` | 表格抽取与同比计算 |
 | `pipeline.py` | 问答编排（含表格路由） |
 | `rerank.py` | CrossEncoder 精排（RRF 后可选） |
-| `mcp_server.py` | MCP：`search_filings` / `list_docs` → retrieve |
+| `mcp_server.py` | MCP：`search_filings` / `list_docs` → 已公开文件的本地关键词检索 |
 | `cite_check.py` | 回答出处校验（假 `[id p.N]` 拦截说明） |
 | `query_rewrite.py` | 多轮指代 → 检索问句改写（失败回退拼接） |
 | `expand_hits.py` | 同页扩窗：小块定位后拼同页邻居再生成（轻量 Parent） |

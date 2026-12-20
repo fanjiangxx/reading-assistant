@@ -105,6 +105,7 @@ def prepare(mp, variant):
     mp.setattr(life, "_LIVE", {}, raising=False)
     mp.setattr(life, "_STOPPED", set())
     mp.setattr(chat, "_STOPPED", life._STOPPED)
+    mp.setattr(session_store, "legacy_owner", lambda: 7)
     mp.setattr(main.auth, "user_from_request", lambda req: {"id": 7})
     mp.setattr(chat, "langsmith_tracing_on", lambda: False)
     mp.setattr(life.rate_limit, "check", lambda _: (True, {}))

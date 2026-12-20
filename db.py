@@ -180,6 +180,11 @@ def personal_site() -> bool:
     return os.getenv("FINRAG_PERSONAL_SITE") == "1"
 
 
+def legacy_owner() -> int | None:
+    """Only the confirmed original personal account can inherit unassigned data."""
+    return 1 if personal_site() else None
+
+
 def _bootstrap() -> bool:
     global _cached, _reason, _retry_at
     cfg = _cfg()

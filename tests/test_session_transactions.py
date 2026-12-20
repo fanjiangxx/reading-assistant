@@ -143,7 +143,8 @@ def test_delayed_old_cache_value_is_never_authoritative(medium):
     assert store.get(SID)[0]["content"] == "初题"
 
 
-def test_existing_legacy_is_visible_and_can_be_renamed(medium):
+def test_existing_legacy_is_visible_and_can_be_renamed(medium, monkeypatch):
+    monkeypatch.setattr(store, "legacy_owner", lambda: 7)
     medium.seed("old")
     assert request(medium, "read", "old").json()["messages"][0]["content"] == "初题"
     assert request(medium, "rename", "old").json()["ok"] is True

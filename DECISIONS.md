@@ -25,3 +25,5 @@
 | 2026-12-14 | 读后如何练习 | 自愿闭卷解释一题，核对原句、纠错再试，隔日再提取 | [Roediger 与 Karpicke 的篇章回忆实验](https://pubmed.ncbi.nlm.nih.gov/16507066/) | 当场重读熟悉不代表延迟保持，具体间隔和迁移效果待测 |
 | 2026-12-14 | 阅读设置放在哪里 | 在书内调整主题与间距，优先使用系统字体 | [Apple Books 阅读设置](https://support.apple.com/guide/iphone/read-books-iphc1af7c57/ios) | 减少离开正文的次数，避免首屏加载大字库 |
 | 2026-12-20 | 网页和助手如何认领笔记 | 由服务端将已登录账号编号传到笔记工具，按编号分目录，列表与详情只读普通文件。仅个人站的原拥有者沿用旧目录 | [Python 路径与文件类型](https://docs.python.org/3.13/library/pathlib.html#pathlib.Path.stat) | 登录名可改，工具参数由模型生成。旧文件无账号字段，通用站不自动分配 |
+| 2026-12-20 | 旧资料由谁继承 | 只让已核定的个人站原账号继承原目录和旧式会话。通用站用登录编号分开同名书，按读者限制目录、原件和检索，向用户返回原书名 | [MySQL 字符串比较](https://dev.mysql.com/doc/refman/8.4/en/string-comparison-functions.html) | 不根据登录名或同名书推断旧数据归属。注册与独立配额另行评估 |
+| 2026-12-20 | 外部工具可以读哪些资料 | stdio 工具按本机明确指定的公开文件名单独检索，默认空集。预加载本地依赖后再启动标准输入输出 | [MCP 授权规范](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization) | 工具没有网页读者身份，不能复用网页上传目录或私有检索缓存。公开文件检索失去混合召回，需要按任务评估 |

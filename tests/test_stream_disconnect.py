@@ -31,6 +31,7 @@ def session(request, monkeypatch):
     monkeypatch.setattr(lifecycle, "_RID_DONE", {})
     monkeypatch.setattr(lifecycle, "_STOPPED", set())
     monkeypatch.setattr(chat, "_STOPPED", lifecycle._STOPPED)
+    monkeypatch.setattr("session_store.legacy_owner", lambda: 7)
     monkeypatch.setattr(main.auth, "user_from_request", lambda _: {"id": 7})
     monkeypatch.setattr(chat, "langsmith_tracing_on", lambda: False)
     monkeypatch.setattr(lifecycle, "get", lambda _: [])

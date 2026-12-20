@@ -10,6 +10,7 @@ from typing import TypedDict
 import pymysql
 
 import cache as cache
+from db import legacy_owner
 from session_backend import (
     SessionError,
     TurnAnchor,
@@ -35,7 +36,14 @@ def _prefix(owner_id: int | None) -> str:
 
 
 def session_visible(sid: str, owner_id: int | None) -> bool:
-    return not sid.casefold().startswith(_OWNED) or sid.startswith(_prefix(owner_id))
+    if sid.casefold().startswith(_OWNED):
+        return owned_session(sid, owner_id)
+    return _legacy_visible(owner_id)
+
+
+def _legacy_visible(owner_id: int | None) -> bool:
+    # Local maintenance and the original personal library retain unassigned history.
+    return owner_id is None or owner_id == legacy_owner()
 
 
 class Message(TypedDict, total=False):
@@ -105,10 +113,11 @@ def get(session_id: str) -> list[Message]:
 
 
 def messages(
-    session_id: str, *, fresh: bool = False, doc_id="", require=False
+    session_id: str, *, fresh: bool = False, doc_id="", require=False, owner_id=None
 ) -> list[Message]:
     """直接读取权威历史。旧调用的 fresh 参数保留，两种方式都不读未版本化缓存。"""
     sid = (session_id or "").strip()
+    _verify(sid, owner_id)
     return _fetch(sid, None, doc_id=doc_id.strip(), require=require) if sid else []
 
 
@@ -268,7 +277,7 @@ def list_sessions(
             ORDER BY m.updated_at DESC
             LIMIT %s
             """,
-            (want, _OWNED + "%", _prefix(owner_id) + "%", limit),
+            (want, _OWNED + "%" if _legacy_visible(owner_id) else "%", _prefix(owner_id) + "%", limit),
         )
         rows = cur.fetchall()
     return [
