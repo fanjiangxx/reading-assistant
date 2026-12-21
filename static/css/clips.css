@@ -65,7 +65,13 @@
 }
 #relations[hidden] ~ #relation-status {display:none}
 #evidence-meta:not(:has(details)) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#evidence-body .reading-grid :is(th,td) {padding:.55em .58em;min-width:5.4em;white-space:nowrap}
+#evidence-body .reading-grid {container-type:inline-size}
+#evidence-body .reading-grid :is(th,td) {
+  /* Keep two short fields visible together at high text zoom. */
+  padding:.55em clamp(.14em,25cqi - 2em,.58em);
+  min-width:clamp(4.28em,50cqi,5.4em);
+  white-space:nowrap;
+}
 #evidence-body .reading-grid :is(th,td).long {white-space:normal;min-width:10em}
 
 @media(max-width:739px) and (max-height:520px) {

@@ -122,6 +122,27 @@ exports.check=async({load,click,js,until,shot,press,settle,size,tab})=>{
   assert.equal(await js("document.querySelector('#evidence-hit mark').textContent"),"二十七人");
   assert(!await js("document.querySelector('#evidence-body').innerText.includes('表格结构')"));
   await shot("clip-source");
+  // A clipped leading digit can change the apparent passenger count.
+  assert(await js(`(()=>{
+    const grid=document.querySelector('#evidence-hit .reading-grid');
+    const cells=Array.from(grid.querySelectorAll('th,td'));
+    try {
+      grid.style.width="272px";
+      cells.forEach(cell=>cell.style.fontSize="30.4px");
+      grid.scrollLeft=grid.scrollWidth;
+      const frame=grid.getBoundingClientRect();
+      return grid.scrollLeft>0 && cells.slice(-2).every(cell=>{
+        const range=document.createRange();
+        range.selectNodeContents(cell);
+        const text=range.getBoundingClientRect();
+        return text.left>=frame.left && text.right<=frame.right;
+      });
+    } finally {
+      grid.style.removeProperty("width");
+      cells.forEach(cell=>cell.style.removeProperty("font-size"));
+      grid.scrollLeft=0;
+    }
+  })()`),"last two values should be readable at double text size");
   const select=async()=>{
     await js("(()=>{const node=document.querySelector('#evidence-hit mark');node.scrollIntoView({block:'center'});const r=document.createRange();r.selectNodeContents(node);getSelection().removeAllRanges();getSelection().addRange(r);})()");
     await until("!!document.querySelector('#pick-note').offsetWidth");
