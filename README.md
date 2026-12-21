@@ -141,7 +141,7 @@ graph LR
 
 在项目根目录单独启动评测进程。七道合成题覆盖单书、双书、缺证、新旧安排、同日冲突，以及需要先找到代号或工单编号再查下去的两道题。
 
-- `python -m eval.evidence_ranking --k 3` 对比 BM25、向量、排名融合和重排序。可将 3 换为 5。需完整依赖和本地向量模型，可用 `FINRAG_EMBEDDING_MODEL`、`FINRAG_RERANK_MODEL` 指定模型目录。向量在内存中计算，重排模型缺失时可能触发下载。
+- `python -m eval.evidence_ranking --k 3` 对比 BM25、向量、排名融合和重排序。可将 3 换为 5。加上 `--baseline` 可在相同返回条数下关闭日期和班次校正。需完整依赖和本地向量模型，可用 `FINRAG_EMBEDDING_MODEL`、`FINRAG_RERANK_MODEL` 指定模型目录。向量在内存中计算，重排模型缺失时可能触发下载。
 - `python -m eval.run_search_trials --live --repeats 2` 将七题分别交给一次检索和只开放搜书工具的 Agent，每题每种方式运行两次。请先在进程中设置模型连接参数，两条路径须使用同一模型。该命令会调用模型并产生用量。
 - `python -m eval.run_search_trials --live --reserve-only --case workorder` 单独试验将第 4 次调用留给回答。届时仅保留原问题与已返回的片段，移除工具和此前对话。此策略仅在实验中生效。
 

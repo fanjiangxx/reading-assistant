@@ -5,6 +5,7 @@ from functools import lru_cache
 from unittest.mock import patch
 
 from bm25_store import rank_local
+from dated_retrieval import focus, select
 from eval.evidence_cases import trials
 from tutor_evidence import search_sources
 
@@ -15,9 +16,11 @@ def scope(rows):
     return list(dict.fromkeys(row["doc_id"] for row in rows))
 
 
-def lexical(rows):
+def lexical(rows, *, align_dates=True):
     def search(query, k, doc_ids):
-        return rank_local([r for r in rows if r["doc_id"] in doc_ids], query, k)
+        target = focus(query) if align_dates else None
+        hits = rank_local([r for r in rows if r["doc_id"] in doc_ids], query, max(k, 12) if target else k)
+        return select(hits, k, target)
 
     return search
 
@@ -55,7 +58,7 @@ def dense_search():
     return dense
 
 
-def compare(case, dense, *, k=K):
+def compare(case, dense, *, k=K, align_dates=True):
     import retrieve
 
     def vector(query, k, doc_ids):
@@ -63,23 +66,26 @@ def compare(case, dense, *, k=K):
 
     # Only substitute the persistence layer. Keep scoped top-k, fusion and re-ranking.
     with patch.multiple(retrieve, load_chunks=lambda: case.rows, ensure_indexed=lambda rows: None,
-                        ensure_bm25=lambda rows: None, search=vector, search_bm25=lexical(case.rows)):
+                        ensure_bm25=lambda rows: None, search=vector, search_bm25=lexical(case.rows, align_dates=False)):
         for mode in ("bm25", "vector", "rrf", "rrf_rerank"):
             def backend(query, k, doc_ids, method=mode):
-                return retrieve.retrieve(query, k=k, doc_ids=doc_ids, mode=method, rerank=method == "rrf_rerank")
+                return retrieve.retrieve(query, k=k, doc_ids=doc_ids, mode=method, rerank=method == "rrf_rerank",
+                                         align_dates=align_dates)
 
             hits = search_once(case, backend, k=k)
             ids = [h["id"] for h in hits]
-            yield dict(case=case.name, mode=mode, k=k, found=ids, required=case.required, coverage=coverage(case, ids))
+            yield dict(case=case.name, mode=mode, k=k, found=ids, required=case.required,
+                       align_dates=align_dates, coverage=coverage(case, ids))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--k", type=int, choices=range(1, 11), default=K)
+    parser.add_argument("--baseline", action="store_true", help="disable date and event alignment")
     args = parser.parse_args()
     dense = dense_search()
     for case in trials():
-        for row in compare(case, dense, k=args.k):
+        for row in compare(case, dense, k=args.k, align_dates=not args.baseline):
             print(json.dumps(row, ensure_ascii=False), flush=True)
 
 

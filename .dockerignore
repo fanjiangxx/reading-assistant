@@ -11,7 +11,9 @@
 !catalog_service.py
 !catalog_vectors.py
 !catalog_versions.py
+!calendar_dates.py
 !cite_check.py
+!dated_retrieval.py
 !conflict_scan.py
 !db.py
 !doc_catalog.py

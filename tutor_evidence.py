@@ -7,6 +7,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import ToolMessage
 
 from answer_evidence import source_window
+from dated_retrieval import initial_query
 from source_identity import identity, scoped_hits
 
 
@@ -52,13 +53,19 @@ def remember(bucket: list[dict], hits: list[dict]) -> None:
 
 
 class TutorEvidence(BaseCallbackHandler):
-    def __init__(self, candidate_hits: list[dict] | None = None, *, searches=None):
+    def __init__(self, candidate_hits: list[dict] | None = None, *, searches=None, question=""):
+        self._question = question
         self._searches = searches
         self._seen = set()
         self._candidate_hits = candidate_hits
         self._pending = {}
         self._shown = {}
         self._lock = Lock()
+
+    def first_search(self, query):
+        with self._lock:
+            question, self._question = self._question, ""
+        return initial_query(question, query)
 
     def record(self, bucket: list[dict], hits: list[dict], *, raw: list[dict] | None = None) -> None:
         with self._lock:

@@ -185,7 +185,7 @@ def _make_tools(
         q = (query or "").strip()
         if not q:
             return "query 不能为空。"
-        hits = search(q, _search_k())
+        hits = search(trace.first_search(q), _search_k())
         limit = 360
         return trace.track("search_book", _format_hits(hits, limit), hits, limit)
 
@@ -386,7 +386,8 @@ def stream_tutor(
     saved: list[dict] = []
     budget = TutorBudget(text, *_step_limits())
     started = perf_counter()
-    evidence = TutorEvidence(candidate_hits, searches=budget.calls.searches)
+    evidence = TutorEvidence(candidate_hits, searches=budget.calls.searches,
+                             question=text if count and not (teach or history) else "")
     feedback = []
     tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids, evidence=evidence, feedback=feedback,
                         owner_id=owner_id)

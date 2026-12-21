@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from bm25_store import ensure_bm25, search_bm25
+from dated_retrieval import focus, select
 from rerank import rerank_enabled, rerank_hits
 from retrieval_gate import looks_out_of_scope
 from rrf import rrf_fuse
@@ -77,19 +78,22 @@ def _unique(hits):
     return rows
 
 
-def _rank(problem, fused, sparse, k, trace):
+def _rank(problem, fused, sparse, k, trace, target=None):
     if trace is not None:
         trace["rerank_attempted"] = bool(fused and problem.strip())
-    ranked = rerank_hits(problem, fused, top_n=k)
+    ranked = rerank_hits(problem, fused, top_n=len(fused) if target else k)
+    protected = None
     if trace is not None:
         trace["reranked"] = trace["rerank_attempted"]
     if sparse:
         best = max(sparse, key=lambda h: float(h.get("bm25_score") or 0.0))
-        if float(best.get("bm25_score") or 0.0) >= _lexical_anchor() and key(best) not in {key(h) for h in ranked}:
-            ranked = ranked[:k - 1] + [dict(best)]
+        if float(best.get("bm25_score") or 0.0) >= _lexical_anchor():
+            protected = key(best)
+        if protected and protected not in {key(h) for h in ranked[:k]}:
+            ranked = ranked[:k - 1] + [dict(best)] + [h for h in ranked[k-1:] if key(h) != protected]
             if trace is not None:
                 trace["anchor_replaced"] = True
-    return ranked
+    return select(ranked, k, target, protected=protected, trace=trace)
 
 
 def retrieve(
@@ -101,6 +105,7 @@ def retrieve(
     doc_ids: list[str] | None = None,
     *,
     trace: dict | None = None,
+    align_dates: bool = True,
 ) -> list[dict]:
     """返回命中列表；每项至少含 id、doc_id、page、text。
 
@@ -132,9 +137,11 @@ def retrieve(
     if use != "vector":
         ensure_bm25(chunks)
 
+    target = focus(problem) if scopes and align_dates else None
     if not hybrid:
         lookup = search if use == "vector" else search_bm25
-        return _unique(lookup(problem, k=k, doc_ids=scopes or None))[:k]
+        rows = _unique(lookup(problem, k=max(k, 12) if target else k, doc_ids=scopes or None))
+        return select(rows, k, target, trace=trace)
 
     pool = max(k * 4, 20) if do_rerank else max(k * 2, 10)
     dense = _unique(search(problem, k=pool, doc_ids=scopes or None))
@@ -142,5 +149,7 @@ def retrieve(
     # 库外闸门按全库 BM25 分数标定，只在未限定书目时启用。
     if not scopes and looks_out_of_scope(dense, sparse):
         return []
-    fused = rrf_fuse([dense, sparse], k=_rrf_k(), top_n=pool if do_rerank else k)
-    return _rank(problem, fused, sparse, k, trace) if do_rerank else fused
+    fused = rrf_fuse([dense, sparse], k=_rrf_k(), top_n=pool if do_rerank or target else k)
+    if do_rerank:
+        return _rank(problem, fused, sparse, k, trace, target)
+    return select(fused, k, target, trace=trace)
