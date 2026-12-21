@@ -25,6 +25,7 @@ import metrics
 from answer_contract import FACT_RULE, REFUSAL_SENTENCE
 from bm25_store import ensure_bm25
 from book_view import book_locate, book_text
+from cite_check import tool_label
 from model_transport import ModelUnavailable, RequestModel, project_http
 from notes_store import save_note as persist_note
 from notes_store import scan_notes as list_saved_notes
@@ -79,7 +80,7 @@ _SYSTEM = f"""你是读书助手里的 Tutor。只能依据工具返回的原文
 9. Top K 是候选，不是必答清单；只引用真正支持结论的证据，不要为了展示检索结果罗列无关段落。
 10. 术语用书里的原词：原文怎么写就怎么写（例如原文说「快慢两个指针」就照这个说法，不要改写成别的叫法）。
 直接回答读者的问题，省略不影响结论的旁枝、结尾复述、搜索词、工具名称或执行日志。除非读者要求，避免固定的报告模板。
-在每个有依据的结论紧邻处用 [chunk_id p.页码] 标出处，照抄工具中的 id 和页码。不要另起一段统一列出来源。"""
+在每个有依据的结论紧邻处原样复制工具提供的 [chunk_id p.页码] 出处标签，勿添加字段名或自行拼接。不要另起一段统一列出来源。"""
 
 _TEACH_SUFFIX = {
     "feynman": """
@@ -141,7 +142,7 @@ def _format_hits(hits: list[dict], limit: int) -> str:
     for h in hits:
         text = excerpt(h, limit)
         lines.append(
-            f"- id={h.get('id')} doc={h.get('doc_id')} page={h.get('page')}\n  {text}"
+            f"- id={h.get('id')} doc={h.get('doc_id')} page={h.get('page')}{tool_label(h)}\n  {text}"
         )
     return "\n".join(lines)
 
@@ -221,7 +222,7 @@ def _make_tools(
         trace.record(bucket, [hit])
         result = (
             f"chunk_id={cid} doc={name} page={loc.get('page')} "
-            f"offset={loc['start']}-{loc['end']}\n"
+            f"offset={loc['start']}-{loc['end']}{tool_label(hit)}\n"
             f"—— 全书窗口 ——\n{window}"
         )
         return trace.track("open_passage", result, [hit], context_range=(start, end))
@@ -266,9 +267,7 @@ def _make_tools(
         limit = 280
         for i, h in enumerate(hits, 1):
             text = excerpt(h, limit)
-            lines.append(
-                f"{i}. [{h.get('id')} p.{h.get('page')}] {text}"
-            )
+            lines.append(f"{i}.{tool_label(h)} {text}")
         return trace.track("quiz_or_feynman", "\n".join(lines), hits, limit)
 
     return [search_book, open_passage, save_note, list_notes, quiz_or_feynman]

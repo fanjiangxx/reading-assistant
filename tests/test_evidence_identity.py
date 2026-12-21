@@ -75,6 +75,7 @@ def test_unique_search_opens_its_book_even_with_cross_book_collision(books):
     assert TARGET in search
     assert "doc=A" not in search
     assert "doc=B page=3" in opened
+    assert TAG not in opened
     assert TARGET in opened
     assert proof.A["text"] not in opened
     assert proof.A["text"] not in str(books.bodies)

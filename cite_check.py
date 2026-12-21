@@ -23,6 +23,20 @@ UNKNOWN_CITE_NOTE = (
 )
 
 
+def citation_label(hit: dict) -> str:
+    """One copyable spelling shared by ordinary evidence and tool results."""
+    return f"[{hit['id']} p.{hit['page']}]"
+
+
+def tool_label(hit: dict) -> str:
+    if hit.get("ambiguous") or not hit.get("id") or not hit.get("page"):
+        return ""
+    tag = citation_label(hit)
+    if any(c in str(hit["id"]) for c in "[]\r\n") or not CITE_RE.fullmatch(tag):
+        return ""
+    return f" {tag}"
+
+
 def find_cite_hit(cid: str, hits: list[dict]) -> tuple[dict | None, str]:
     """按 id 找证据：先精确，再唯一 `_后缀`。返回 (hit, 失败原因)。"""
     exact = [hit for hit in hits if str(hit.get("id") or "").strip() == cid]

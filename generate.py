@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from answer_contract import FACT_RULE, REFUSAL_SENTENCE
+from cite_check import citation_label
 from conflict_scan import conflict_block, scan_hits
 from prompt_windows import evidence_lines
 
@@ -54,7 +55,7 @@ def build_prompt(
     passage: str | None = None,
 ) -> tuple[str, str]:
     """返回 (user, system)。拆出来是为了能单测提示内容，不调模型。"""
-    labels = [f"[{hit['id']} p.{hit['page']}]" for hit in hits]
+    labels = [citation_label(hit) for hit in hits]
     lines = evidence_lines(hits, labels)
     allowed = "、".join(labels)
 
