@@ -43,6 +43,7 @@ with startup_environment(__name__, override=False):
     from eval import tutor_evidence
     from eval.answer_checks import location_status, support_status
     from eval.answer_checks import numeric_match as _numeric_match
+    from eval.date_checks import cited_date_gaps
     from eval.selection import select_cases
     from eval.tutor_calls import run_case
     from tutor_agent import run_tutor
@@ -354,8 +355,9 @@ def main() -> None:
                 verdict = "review"
             verdict = tutor_evidence.grounded_verdict(
                 verdict, citation, judge=judge, text=item.get("type") not in {"numeric", "refuse"})
+            gaps = cited_date_gaps(answer, cited)
             excerpt = tutor_evidence.excerpt_check(item, cited, calls.windows)
-            if verdict == "pass" and (excerpt == "missing" or len(cited) > 6 or item.get("type") not in {"text", "numeric", "refuse"}):
+            if verdict == "pass" and (gaps or excerpt == "missing" or len(cited) > 6 or item.get("type") not in {"text", "numeric", "refuse"}):
                 verdict = "review"
             counts[verdict] += 1
             bucket = by_category.setdefault(
@@ -403,6 +405,7 @@ def main() -> None:
                         "location_status": location,
                         "citation_status": citation,
                         "excerpt_keywords": excerpt,
+                        "unsupported_dates": gaps,
                         "judge_evidence": tutor_evidence.report_hits(tutor_evidence.judge_context(
                             cited, item.get("doc_id"), item.get("gold_pages")), 1400) if judge is not None else [],
                         "support_status": support_status(judge),
@@ -441,7 +444,7 @@ def main() -> None:
         "tag": args.tag,
         "case_ids": [item["id"] for item in items],
         "dataset_version": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
-        "grading_version": f"tutor-4:judge={not args.no_judge}:embed={not args.no_embed}",
+        "grading_version": f"tutor-5:judge={not args.no_judge}:embed={not args.no_embed}",
         "profile": profile,
         "verdicts": counts,
         "by_category": by_category,

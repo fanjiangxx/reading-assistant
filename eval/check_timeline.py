@@ -1,6 +1,8 @@
 """Opt-in online generation smoke check with fixed evidence, no user documents."""
 import re
 
+from eval.date_checks import unsupported_dates
+
 
 def cases():
     old = "第一封信（八月）。首班渡船清晨六点从北岸出发。"
@@ -16,6 +18,9 @@ def cases():
 
 def screen(case, answer):
     """Lexical tripwires only. Review the actual answers and citations separately."""
+    texts = next(row[2] for row in cases() if row[0] == case)
+    if unsupported_dates(answer, texts):
+        return False
     half = r"七[点點时時]半|0?7[:：]30"
     required = {
         "change": [half, "南岸", "二十七|27", "春汛", "九月一|9月1"],
