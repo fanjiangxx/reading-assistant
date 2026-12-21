@@ -1,4 +1,4 @@
-import { layoutText, readingTables } from "./reading-layout.js";
+import { layoutText, readingTables, reflowDocument } from "./reading-layout.js";
 import { refreshPageInfo } from "./page-preview.js";
 import {
   BOOK_WINDOW_RADIUS,
@@ -57,7 +57,7 @@ export function paintBookWindow(el,full,opts={}) {
   el.windowStart=opts.windowStart || 0;
   const doc=opts.doc;
   const tables=doc && full && bookTextCache.get(doc)===full ? bookTextCache.tables?.get(doc) || [] : [];
-  const flow=!!doc && /\.(?:pdf|docx|pptx)$/i.test(doc);
+  const flow=reflowDocument(doc);
   if (full && (tables.length || flow)) layoutText(el,full,opts.windowStart || 0,tables,flow);
   return mark;
 }

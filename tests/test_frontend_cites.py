@@ -109,3 +109,37 @@ console.log(JSON.stringify([
         ["原定九点开门", None],
         [None, None],
     ]
+
+
+def test_layout_keeps_clock_offsets_and_rejects_unrelated_numbers():
+    result = run_browser(r"""
+import fs from "node:fs";
+import vm from "node:vm";
+const document={
+  createElement:()=>({}),
+  createDocumentFragment:()=>({
+    pieces:[],append(...parts){this.pieces.push(...parts)},
+    get textContent(){return this.pieces.map(p=>p.textContent??p).join("")}
+  }),
+  createTreeWalker:el=>({nextNode(){if(this.currentNode)return false;this.currentNode=el.node;return true}})
+};
+const context=vm.createContext({document,NodeFilter:{SHOW_TEXT:4}});
+const layout=new vm.SourceTextModule(fs.readFileSync("static/js/reading-layout.js","utf8"),{context});
+await layout.link(()=>{throw Error("unexpected dependency")});
+await layout.evaluate();
+function clocks(data,doc="sample.docx") {
+  const flow=layout.namespace.reflowDocument(doc);
+  let pieces=[];
+  const node={data,length:data.length,parentElement:{classList:{contains:()=>false}},
+    replaceWith(fragment){pieces=fragment.pieces}};
+  layout.namespace.layoutText({ownerDocument:document,node},"📚"+data,2,[],flow);
+  if(pieces.length && pieces.map(p=>p.textContent??p).join("")!==data) throw Error("offsets changed");
+  return pieces.filter(p=>p.className==="reading-clock").map(p=>p.textContent);
+}
+const valid="07 \n \n时20 \n　\n分";
+console.log(JSON.stringify([
+  clocks("值班\n"+valid+"\n停止检票。\n9时\n05分\n开门。"),
+  clocks(valid,"sample.txt"),clocks("2025\n时20分\n24\n时21分\n07时\n68分\n12时30分\n08\n\n时15分")
+]));
+""")
+    assert result == [["07 \n \n时20 \n　\n分", "9时\n05分"], [], []]

@@ -16,6 +16,7 @@
 .reading-grid td.numeric {font-variant-numeric:tabular-nums;white-space:nowrap}
 .reading-grid tr:last-child td {border-block-end:none}
 .reading-grid tr:hover td {background:var(--paper)}
+.reading-clock {white-space:nowrap;font-variant-numeric:tabular-nums}
 .reading-wrap {white-space:normal;font-size:0;line-height:0}
 #evidence-hit {background:transparent;color:inherit;border-radius:0}
 #evidence-hit:not(:has(mark)) {border-inline-start:3px solid var(--amber);padding-inline-start:4px}

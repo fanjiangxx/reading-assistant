@@ -1,4 +1,4 @@
-import { layoutText, readingTables } from "./reading-layout.js";
+import { layoutText, readingTables, reflowDocument } from "./reading-layout.js";
 import { paintBoundText, paintRich } from "./markdown.js";
 import { state, thread } from "./state.js";
 
@@ -133,7 +133,7 @@ async function loadSource(ref,box,signal) {
     if (signal.aborted) return;
     box.textContent=part;
     const base=chars.slice(0,loc.start).join("").length;
-    layoutText(box,data.text,base,readingTables(data.text,data.tables),false);
+    layoutText(box,data.text,base,readingTables(data.text,data.tables),reflowDocument(ref.doc));
   }
 }
 

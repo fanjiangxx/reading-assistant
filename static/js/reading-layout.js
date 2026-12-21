@@ -47,6 +47,27 @@ function gridNode(text,grid) {
   return region;
 }
 
+export function reflowDocument(doc) {
+  return !!doc && /\.(?:pdf|docx|pptx)$/i.test(doc);
+}
+
+// Office PDF conversion may put the parts of a time on separate lines.
+// Group the original text so selections still address the stored character offsets.
+function appendClocks(fragment,value) {
+  let cursor=0;
+  const clock=/(?<!\d)(?:[01]?\d|2[0-3])[ \t\r\n\u3000]{0,8}时[ \t\r\n\u3000]{0,8}[0-5]?\d[ \t\r\n\u3000]{0,8}分/gu;
+  for (const match of value.matchAll(clock)) {
+    const raw=match[0];
+    if (!raw.includes("\n") || /\n\r?\n/u.test(raw)) continue;
+    const span=document.createElement("span");
+    span.className="reading-clock";
+    span.textContent=raw;
+    fragment.append(value.slice(cursor,match.index),span);
+    cursor=match.index+raw.length;
+  }
+  fragment.append(value.slice(cursor));
+}
+
 function flowingText(fragment,value,flow) {
   if (!flow || !value.includes("\n")) return fragment.append(value);
   // Retain the line break for range offsets. Collapse only a likely CJK line wrap visually.
@@ -57,10 +78,11 @@ function flowingText(fragment,value,flow) {
     const soft=document.createElement("span");
     soft.className="reading-wrap";
     soft.textContent="\n";
-    fragment.append(value.slice(cursor,pos),soft);
+    appendClocks(fragment,value.slice(cursor,pos));
+    fragment.append(soft);
     cursor=pos+1;
   }
-  fragment.append(value.slice(cursor));
+  appendClocks(fragment,value.slice(cursor));
 }
 
 export function layoutText(el,text,base,tables,flow) {
@@ -159,7 +181,9 @@ export function markSource(mark,quote,points,exact) {
     }
     start=end+1;
   }
+  const restoreClocks=mark.querySelector?.(".reading-clock");
   mark.replaceChildren(...parts);
+  if (restoreClocks) layoutText(mark,text,0,[],true);
   return focus;
 }
 
