@@ -388,6 +388,7 @@ def stream_tutor(
     started = perf_counter()
     evidence = TutorEvidence(candidate_hits, searches=budget.calls.searches,
                              question=text if count and not (teach or history) else "")
+    budget.evidence = evidence if count and not (teach or history) else None
     feedback = []
     tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids, evidence=evidence, feedback=feedback,
                         owner_id=owner_id)

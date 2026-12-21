@@ -135,16 +135,18 @@ graph LR
 
 用 `python -m eval.check_support --live` 可单独检查评审能否识别条件改写。先在进程中设置 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL` 和 `FINRAG_JUDGE_MODEL`。命令将六条合成样例发给配置的模型，可能产生费用。它只校准评审，不测检索效果。
 
-逐题报告中的 `searches` 按每次搜索去重，记录相对此前搜索新增和重复的片段数。首答计时排除工具调用前的过渡语。用量报告不完整时，`total_tokens` 为 `null`。报告可能包含原文和回答，请仅用获准公开的资料分享结果。
+深入查证在最后一次模型调用前检查本轮工具记录。只有单轮、已选资料、全程只搜书且返回了可核对片段时，才用原问题和去重后的摘录作答，最后一次不再调用工具。同文不同出处保留各自引用。同一编号对应不同来源、片段不明确、包含对话历史、展开原文、读写笔记或教学任务时沿用完整流程。模型默认上限仍为 12 次。最后一次整理后的正文通过输出检查再显示。
+
+逐题报告中的 `final_context` 记录最后一次合并前后的片段数，未触发时为空。这些计数不等同于节省的 Token。逐题报告中的 `searches` 按每次搜索去重，记录相对此前搜索新增和重复的片段数。首答计时排除工具调用前的过渡语。用量报告不完整时，`total_tokens` 为 `null`。报告可能包含原文和回答，请仅用获准公开的资料分享结果。
 
 ### 复现多步查证实验
 
 在项目根目录单独启动评测进程。七道合成题覆盖单书、双书、缺证、新旧安排、同日冲突，以及需要先找到代号或工单编号再查下去的两道题。
 
 - `python -m eval.evidence_ranking --k 3` 对比 BM25、向量、排名融合和重排序。可将 3 换为 5。加上 `--baseline` 可在相同返回条数下关闭日期和班次校正。需完整依赖和本地向量模型，可用 `FINRAG_EMBEDDING_MODEL`、`FINRAG_RERANK_MODEL` 指定模型目录。向量在内存中计算，重排模型缺失时可能触发下载。
-- `python -m eval.run_search_trials --live --repeats 2` 将七题分别交给一次检索和只开放搜书工具的 Agent，每题每种方式运行两次。请先在进程中设置模型连接参数，两条路径须使用同一模型。该命令会调用模型并产生用量。
+- `python -m eval.run_search_trials --live --repeats 2` 将七题分别交给一次检索和关闭末轮整理的只读 Agent 基线，每题每种方式运行两次。请先在进程中设置模型连接参数，两条路径须使用同一模型。该命令会调用模型并产生用量。
 - `python -m eval.run_search_trials --live --case attribution` 单独检查能否从未标明编号的邮戳推断某份申请的写作日期。该题不计入原七题对照。
-- `python -m eval.run_search_trials --live --reserve-only --case workorder` 单独试验将第 4 次调用留给回答。届时仅保留原问题与已返回的片段，移除工具和此前对话。此策略仅在实验中生效。
+- `python -m eval.run_search_trials --live --reserve-only --case workorder` 使用末轮整理策略。将 `--reserve-only` 换成 `--budget-pair --repeats 2` 可交替运行开关对照。实验限定只读搜书、每次最多三段、每题最多四次模型调用。
 
 实答实验每次搜索最多三段。每行 JSON 对应一次运行，`first_coverage`、`visible_coverage`、`cited_coverage` 分别统计指定证据在首搜、模型输入和引用中出现的比例。缺证题不计算覆盖率。失败保留错误状态且进程返回非零。对照题目的参考结论逐项检查事实与引用，覆盖率不能代替正确率。
 

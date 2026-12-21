@@ -28,6 +28,7 @@ class ToolReport:
             "tools": self.tools,
             "tools_source": "executions" if log is not None else source,
             "model_calls": log.model_calls if log is not None else None,
+            "final_context": log.final_context if log is not None else None,
             "tool_requests": log.requests if log is not None else self.legacy_requests,
             "tool_executions": log.executions if log is not None else None,
             "tool_results": log.results if log is not None else None,

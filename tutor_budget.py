@@ -25,6 +25,16 @@ from langchain_core.tools import StructuredTool
 from answer_contract import OUTPUT_LIMIT_NOTICE, OutputLimitError
 from model_transport import model_issue
 
+_TOOL_MARKUP = re.compile(
+    r"<\s*/?\s*(?:[|｜]\s*)?(?:DSML(?:[|｜]|$)|invoke\b|tool[_▁ -]?(?:calls?(?:\b|[▁|｜])|c(?:al?)?$))", re.I
+)
+
+
+def has_tool_markup(text: str) -> bool:
+    """Detect raw protocol fragments when a text-only completion is expected."""
+    return bool(_TOOL_MARKUP.search(text))
+
+
 _DIRECTIVE = r"(?:请|麻烦)?你?(?:帮我|给我|替我)?"
 _SUBJECT = r"(?:话|内容|要点|重点|解释|回答|答案|总结|笔记|知识点)"
 _SAVE_ACTION = re.compile(
@@ -64,6 +74,7 @@ class CallLog:
     searches: list[dict] = field(default_factory=list)
     usage: list[dict | None] = field(default_factory=list)
     first_answer_ms: float | None = None
+    final_context: dict | None = None
 
     def mark_answer(self, started, text):
         if self.first_answer_ms is None and text.strip():
@@ -152,6 +163,8 @@ class TutorBudget(AgentMiddleware):
         self.rounds = rounds
         self.tool_limit = tools
         self.can_save = _save_requested(text)
+        self.question = text
+        self.evidence = None
         self._lock = Lock()
         self._saves: dict[tuple[str, str], Future] = {}
 
@@ -166,6 +179,10 @@ class TutorBudget(AgentMiddleware):
         # continue 让同批剩余额度内的工具执行完，但越界后不能再发起模型请求。
         if len(self.calls.requests) > self.tool_limit:
             raise TutorFailure("tool_limit", self.calls)
+        if (self.evidence is not None and not self.can_save and self.calls.model_calls == self.rounds - 1
+                and self.calls.results and set(self.calls.results) == {"search_book"}
+                and self.calls.requests == self.calls.results):
+            request = self.evidence.prepare_final(request, self.question, self.calls)
         self.calls.model_calls += 1
         self.inputs.chunks.clear()
         self._saves.clear()
@@ -174,8 +191,12 @@ class TutorBudget(AgentMiddleware):
             if isinstance(message, AIMessage):
                 self.calls.requests.extend(call["name"] for call in message.tool_calls)
                 self.finish_reason = message.response_metadata.get("finish_reason")
+                if self.calls.final_context and (message.tool_calls or message.invalid_tool_calls or has_tool_markup(message.text)):
+                    raise TutorFailure("tool_error", self.calls)
                 if self.finish_reason == "length":
                     raise TutorOutputLimit(self.calls, message.text)
+                if self.calls.final_context and not message.text.strip():
+                    raise TutorFailure("tool_error", self.calls)
                 if not self.inputs.complete(message):
                     raise TutorFailure("tool_error", self.calls)
         return response
@@ -234,11 +255,21 @@ class TutorBudget(AgentMiddleware):
         return result
 
     def events(self, graph, messages, config):
+        # A tools-disabled completion can still contain raw tool markup. Only release
+        # its text after validation. Preserve valid partial output on length limits.
+        held = []
         try:
-            yield from graph.stream(
-                {"messages": messages}, config, stream_mode=["messages", "updates"], version="v2"
-            )
+            stream = graph.stream({"messages": messages}, config, stream_mode=["messages", "updates"], version="v2")
+            for item in stream:
+                if self.calls.final_context and item.get("type") == "messages":
+                    token, meta = item["data"]
+                    if (meta or {}).get("langgraph_node") == "model" and getattr(token, "content", None):
+                        held.append(item)
+                        continue
+                yield item
+            yield from held
         except TutorOutputLimit:
+            yield from held
             raise
         except TutorFailure as exc:
             raise TutorFailure(exc.status, self.calls) from None

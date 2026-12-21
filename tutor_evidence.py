@@ -4,7 +4,7 @@ from threading import Lock
 from time import perf_counter
 
 from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from answer_evidence import source_window
 from dated_retrieval import initial_query
@@ -59,6 +59,7 @@ class TutorEvidence(BaseCallbackHandler):
         self._seen = set()
         self._candidate_hits = candidate_hits
         self._pending = {}
+        self._final = None
         self._shown = {}
         self._lock = Lock()
 
@@ -106,13 +107,31 @@ class TutorEvidence(BaseCallbackHandler):
                 source["context_range"] = list(context_range)
             windows.append(source)
         with self._lock:
-            self._pending.setdefault((name, result), []).extend(windows)
+            pending = self._pending.setdefault((name, result), [])
+            for source in windows:
+                if source not in pending:
+                    pending.append(source)
         return result
+
+    def prepare_final(self, request, question, calls):
+        """Use only traceable excerpts from successful searches in this request."""
+        with self._lock:
+            evidence = {content: windows for (name, content), windows in self._pending.items()
+                        if name == "search_book"}
+            clean, shown = final_request(request, question, evidence)
+            if shown:
+                count = sum(len(evidence[m.content]) for m in request.messages if isinstance(m, ToolMessage))
+                calls.final_context = dict(returned=count, kept=len(shown), removed=count - len(shown))
+                self._final = clean.messages[-1].content, shown
+            return clean
 
     def on_chat_model_start(self, serialized, messages, **kwargs):
         with self._lock:
             for batch in messages:
                 for msg in batch:
+                    if self._final and isinstance(msg, HumanMessage) and msg.content == self._final[0]:
+                        for source in self._final[1]:
+                            self._merge(source)
                     if not isinstance(msg, ToolMessage) or not isinstance(msg.content, str):
                         continue
                     for source in self._pending.get((msg.name, msg.content), []):
@@ -134,3 +153,32 @@ class TutorEvidence(BaseCallbackHandler):
     def windows(self) -> list[dict]:
         with self._lock:
             return list(self._shown.values())
+
+
+def final_request(request, question, evidence):
+    """Collapse repeats of the same source version, never collapse by text alone."""
+    from generate import build_prompt
+
+    shown = {}
+    for msg in request.messages:
+        if not isinstance(msg, ToolMessage):
+            continue
+        if (msg.name != "search_book" or msg.status != "success" or not isinstance(msg.content, str)
+                or msg.content not in evidence):
+            return request, []
+        for hit in evidence[msg.content]:
+            cid = hit.get("id")
+            if (not cid or hit.get("ambiguous") or not hit.get("text")
+                    or any(ch in cid for ch in "[]\r\n") or not hit.get("page")):
+                return request, []
+            if cid in shown and shown[cid] != hit:
+                return request, []
+            shown[cid] = hit
+    if not shown:
+        return request, []
+    rows = [dict(id=h["id"], doc_id=h["doc_id"], page=h["page"], text=h.get("provided_text", h["text"]))
+            for h in shown.values()]
+    user, system = build_prompt(rows, question)
+    clean = request.override(tools=[], system_message=SystemMessage(content=system),
+                             messages=[HumanMessage(content=user)])
+    return clean, list(shown.values())

@@ -11,7 +11,7 @@ from eval.evidence_cases import attribution_trial, trials
 from eval.evidence_ranking import K, coverage, lexical, scope, search_once
 from eval.scoring import resolve_citations
 from eval.tutor_calls import ToolReport
-from tutor_budget import TutorBudget, TutorFailure, TutorOutputLimit
+from tutor_budget import TutorBudget, TutorFailure, TutorOutputLimit, has_tool_markup
 from tutor_evidence import TutorEvidence
 
 
@@ -35,7 +35,7 @@ def audit(case, answer, shown, steps):
 def output_error(answer, first):
     if not answer.strip() or first is None:
         return "empty"
-    if "<｜DSML｜" in answer or "<tool_call>" in answer:
+    if has_tool_markup(answer):
         return "tool_markup"
     return None
 
@@ -71,30 +71,13 @@ def single(case):
     return dict(row, error=error, cited_coverage=None) if error else dict(row, answer=answer)
 
 
-def _final_request(request, question, evidence):
-    from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
-
-    from generate import build_prompt
-
-    shown = {}
-    for msg in request.messages:
-        if isinstance(msg, ToolMessage) and msg.name == "search_book":
-            for h in evidence[msg.content]:
-                shown[h["id"]] = h
-    user, system = build_prompt(list(shown.values()), question)
-    clean = request.override(tools=[], system_message=SystemMessage(content=system),
-                             messages=[HumanMessage(content=user)])
-    return clean, list(shown.values())
-
-
 def agent_search(case, reserve=False):
     import tutor_agent as agent
-    from tutor_evidence import excerpt
 
-    steps, evidence = [], {}
+    steps = []
     docs = scope(case.rows)
     tools = agent._make_tools
-    final = trace = None
+    trace = None
 
     def readonly(*args, **kwargs):
         return [tool for tool in tools(*args, **kwargs) if tool.name == "search_book"]
@@ -107,19 +90,16 @@ def agent_search(case, reserve=False):
 
         def track(self, name, result, hits, limit=None, **kwargs):
             steps.append([h["id"] for h in hits])
-            evidence[result] = [dict(h, text=excerpt(h, limit)) for h in hits]
             return super().track(name, result, hits, limit, **kwargs)
 
-    class Reserve(TutorBudget):
+    class Baseline(TutorBudget):
         def wrap_model_call(self, request, handler):
-            nonlocal final
-            if self.calls.model_calls == self.rounds - 1 and "search_book" in self.calls.results:
-                request, final = _final_request(request, case.question, evidence)
+            self.evidence = None
             return super().wrap_model_call(request, handler)
 
     with patch.multiple(agent, load_chunks=lambda: case.rows, retrieve=lexical(case.rows),
                         ensure_indexed=lambda rows: None, ensure_bm25=lambda rows: None,
-                        TutorEvidence=Trace, TutorBudget=Reserve if reserve else TutorBudget, _make_tools=readonly):
+                        TutorEvidence=Trace, TutorBudget=TutorBudget if reserve else Baseline, _make_tools=readonly):
         start = perf_counter()
         try:
             event = next(e for e in agent.stream_tutor(case.question, doc_id=docs[0], doc_ids=docs)
@@ -132,20 +112,22 @@ def agent_search(case, reserve=False):
             stats = ToolReport(exc.calls).fields()
             error, answer = ("length" if isinstance(exc, TutorOutputLimit) else exc.status), ""
         elapsed = round((perf_counter() - start) * 1000, 1)
-        shown = final if final is not None else trace.windows() if trace else []
+        shown = trace.windows() if trace else []
         shown = [dict(h, text=h.get("provided_text", h["text"])) for h in shown]
         row = dict(first_ms=stats["first_answer_ms"] if not error else None, elapsed_ms=elapsed,
                    calls=stats["model_calls"], tokens=stats["usage"]["total_tokens"],
-                   reserved=final is not None, **audit(case, answer if not error else "", shown, steps))
+                   reserved=bool(stats["final_context"]), final_context=stats["final_context"],
+                   **audit(case, answer if not error else "", shown, steps))
         if error:
             return dict(row, error=error, cited_coverage=None)
         return dict(row, answer=answer)
 
 
-def plan(repeats, reserve_only=False, *, attribution=False):
+def plan(repeats, reserve_only=False, *, attribution=False, budget_pair=False):
+    pair = ("agent", "reserved") if budget_pair else ("single", "agent")
     for i in range(repeats):
         for n, case in enumerate([attribution_trial()] if attribution else trials()):
-            order = ("single", "agent") if (n + i) % 2 == 0 else ("agent", "single")
+            order = pair if (n + i) % 2 == 0 else pair[::-1]
             for method in (("reserved",) if reserve_only else order):
                 yield i + 1, case, method
 
@@ -155,7 +137,9 @@ def main():
     cli.add_argument("--live", action="store_true", required=True)
     cli.add_argument("--repeats", type=int, choices=(1, 2, 3), default=1)
     cli.add_argument("--case", choices=[case.name for case in trials()] + ['attribution'])
-    cli.add_argument("--reserve-only", action="store_true", help="only run the experimental search budget arm")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--reserve-only", action="store_true", help="use the final search answer policy")
+    mode.add_argument("--budget-pair", action="store_true", help="compare baseline and final search answer policy")
     args = cli.parse_args()
     os.environ.update(FINRAG_TUTOR_SEARCH_K=str(K), FINRAG_TUTOR_MAX_ROUNDS="4",
                       LANGSMITH_TRACING="false", LANGCHAIN_TRACING_V2="false", FINRAG_DB="off")
@@ -165,7 +149,8 @@ def main():
     if not model or model != os.environ.get("FINRAG_MODEL"):
         cli.error("Configure the same model for both paths")
     failed = False
-    for repeat, case, method in plan(args.repeats, args.reserve_only, attribution=args.case == "attribution"):
+    runs = plan(args.repeats, args.reserve_only, attribution=args.case == "attribution", budget_pair=args.budget_pair)
+    for repeat, case, method in runs:
         if args.case and args.case != case.name:
             continue
         row = dict(case=case.name, repeat=repeat, mode=method, model=model, k=K, required=case.required)

@@ -8,8 +8,9 @@ from langchain_core.messages import ToolMessage
 import tutor_agent
 from eval.evidence_cases import trials
 from eval.evidence_ranking import compare, coverage, lexical, scope, search_once
-from eval.run_search_trials import _final_request, agent_search, audit, plan
+from eval.run_search_trials import agent_search, audit, plan
 from tests.test_tutor_calls import LocalModel
+from tutor_evidence import final_request
 
 CASES = {c.name: c for c in trials()}
 
@@ -61,7 +62,7 @@ def test_last_answer_context_uses_only_returned_tool_messages():
     message = ToolMessage(name="search_book", content="result", tool_call_id="x")
     request = SimpleNamespace(messages=[message, message], override=Mock())
     rows = {"result": [CASES["one"].rows[0]], "unused": [CASES["one"].rows[-1]]}
-    _, shown = _final_request(request, "question", rows)
+    _, shown = final_request(request, "question", rows)
     assert shown == rows["result"]
     payload = request.override.call_args.kwargs
     assert payload["tools"] == []
