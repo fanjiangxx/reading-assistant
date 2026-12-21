@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -33,35 +34,15 @@ if str(_ROOT) not in sys.path:
 from project_env import startup_environment
 
 with startup_environment(__name__, override=False):
+    from eval import tutor_evidence
     from eval.answer_checks import location_status
     from eval.selection import select_cases
     from eval.tutor_calls import run_case
+    from eval.tutor_evidence import audit_citations
     from eval.tutor_evidence import evidence_ok as evidence_ok
     from tutor_agent import run_tutor
 
-_REFUSE_MARKERS = (
-    "拒答",
-    "无法回答",
-    "不能回答",
-    "无法从",
-    "无法根据",
-    "没有足够",
-    "知识库中",
-    "书库中",
-    "书库里",
-    "书中没有",
-    "未找到",
-    "不包含",
-    "无法确认",
-    "无法依据",
-)
-_CITE_RE = re.compile(r"\[[^\]]+?\s+p\.\d+\]")
-
-
-def _norm(text: str) -> str:
-    s = (text or "").replace("**", "").replace("`", "")
-    s = s.replace(" ", "").replace("\u3000", "").replace("\n", "")
-    return s
+_CITE_RE = re.compile(r"\[[^\]]+?\s+p\.\s*\d+\]")
 
 
 def answer_ok(item: dict, answer: str) -> bool:
@@ -71,15 +52,8 @@ def answer_ok(item: dict, answer: str) -> bool:
     「突破极限」和「越过/超出极限」误判成答错。
     """
     if item.get("type") == "refuse":
-        return any(m in answer for m in _REFUSE_MARKERS)
-    a = _norm(answer)
-    required = item.get("must_include") or []
-    alternatives = item.get("must_include_any") or []
-    if not a.strip() or not (required or alternatives):
-        return False
-    if not all(_norm(k).strip() and _norm(k) in a for k in required):
-        return False
-    return all(any(_norm(k).strip() and _norm(k) in a for k in group) for group in alternatives)
+        return tutor_evidence.refused(answer)
+    return tutor_evidence.keywords_ok(item, answer)
 
 
 def _safe_print(text: str) -> None:
@@ -103,7 +77,8 @@ def main() -> None:
     args = parser.parse_args()
 
     qpath = Path(__file__).with_name("tutor_questions.json")
-    items = json.loads(qpath.read_text(encoding="utf-8"))
+    raw = qpath.read_text(encoding="utf-8")
+    items = json.loads(raw)
     if args.category:
         items = [x for x in items if x.get("category") == args.category]
     items = select_cases(items, args.ids, args.limit)
@@ -144,7 +119,9 @@ def main() -> None:
             checked = status == "ok" and declared
             location = location_status(item, hits) if status == "ok" else "unmeasured"
             e_ok = location in {"exempt", "matched"}
-            strict = a_ok and e_ok
+            citation, cited = audit_citations(item, answer, hits, calls.windows) if status == "ok" else ("unmeasured", [])
+            excerpt = tutor_evidence.excerpt_check(item, cited, calls.windows)
+            strict = a_ok and e_ok and excerpt != "missing" and citation in {"matched", "exempt", "unmeasured"}
             tool_ok = status == "ok" and "search_book" in (calls.tools or [])
             citations = _CITE_RE.findall(answer)
             pages = [h.get("page") for h in hits]
@@ -182,6 +159,9 @@ def main() -> None:
                         "answer_status": ("matched" if a_ok else "miss") if checked else "unmeasured",
                         "evidence_ok": e_ok,
                         "location_status": location,
+                        "citation_status": citation,
+                        "excerpt_keywords": excerpt,
+                        "cited_windows": tutor_evidence.report_hits(cited, 1400),
                         "support_status": "unmeasured",
                         "strict_ok": strict,
                         "tool_ok": tool_ok,
@@ -190,16 +170,10 @@ def main() -> None:
                         "pages": pages,
                         "gold_pages": item.get("gold_pages") or [],
                         "must_include": item.get("must_include") or [],
+                        "must_include_any": item.get("must_include_any") or [],
+                        "require_citation": bool(item.get("require_citation")),
                         "answer": answer,
-                        "hits": [
-                            {
-                                "id": h.get("id"),
-                                "doc_id": h.get("doc_id"),
-                                "page": h.get("page"),
-                                "text": (h.get("text") or "")[:500],
-                            }
-                            for h in hits
-                        ],
+                        "hits": tutor_evidence.report_hits(hits, 500),
                     },
                     ensure_ascii=False,
                 )
@@ -208,6 +182,8 @@ def main() -> None:
             out.flush()
 
     summary = {
+        "grading_version": "tutor-basic-4",
+        "dataset_version": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
         "total": total,
         "answer_ok": answer_ok_n,
         "evidence_ok": evidence_ok_n,

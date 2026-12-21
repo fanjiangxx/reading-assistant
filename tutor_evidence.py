@@ -1,6 +1,7 @@
 """Trace only source-bearing tool results that reach the Tutor's model input."""
 
 from threading import Lock
+from time import perf_counter
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import ToolMessage
@@ -51,7 +52,9 @@ def remember(bucket: list[dict], hits: list[dict]) -> None:
 
 
 class TutorEvidence(BaseCallbackHandler):
-    def __init__(self, candidate_hits: list[dict] | None = None):
+    def __init__(self, candidate_hits: list[dict] | None = None, *, searches=None):
+        self._searches = searches
+        self._seen = set()
         self._candidate_hits = candidate_hits
         self._pending = {}
         self._shown = {}
@@ -62,6 +65,22 @@ class TutorEvidence(BaseCallbackHandler):
             remember(bucket, hits)
             if self._candidate_hits is not None:
                 remember(self._candidate_hits, hits if raw is None else raw)
+
+    def search(self, query, k, scopes, retrieve, chunks, bucket):
+        """Record only counts in retrieval completion order, never queries or source text."""
+        started = perf_counter()
+        hits, raw = search_sources(query, k, scopes, retrieve, chunks)
+        elapsed = round((perf_counter() - started) * 1000, 1)
+        self.record(bucket, hits, raw=raw)
+        if self._searches is not None:
+            ids = {identity(h) for h in hits}
+            with self._lock:
+                self._searches.append({
+                    "returned": len(ids), "new": len(ids - self._seen),
+                    "repeated": len(ids & self._seen), "retrieval_ms": elapsed,
+                })
+                self._seen.update(ids)
+        return hits
 
     def track(self, name: str, result: str, hits: list[dict], limit: int | None = None,
               *, context_range: tuple[int, int] | None = None) -> str:

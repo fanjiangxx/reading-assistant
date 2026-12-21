@@ -71,17 +71,24 @@ def extract_usage(chunk) -> dict | None:
     return _complete(usage_from_obj(_get(chunk, "usage")))
 
 
+def _consistent_usage(raw, counts):
+    total = _get(raw, "total_tokens")
+    if total is not None and (type(total) is not int or not counts or total != counts["total_tokens"]):
+        return None
+    return _complete(counts)
+
+
 def usage_from_langchain(response) -> tuple[dict | None, str]:
     output = _get(response, "llm_output")
     model = _get(output, "model_name") or _get(output, "model") or ""
     raw = _get(output, "token_usage")
     if raw is not None:
-        return _complete(usage_from_obj(raw)), model
+        return _consistent_usage(raw, usage_from_obj(raw)), model
     for generations in _get(response, "generations") or []:
         for gen in generations:
             message = _get(gen, "message")
             meta = _get(message, "usage_metadata")
-            usage = _complete(_tokens(_get(meta, "input_tokens"), _get(meta, "output_tokens")))
+            usage = _consistent_usage(meta, _tokens(_get(meta, "input_tokens"), _get(meta, "output_tokens")))
             if usage:
                 return usage, _get(_get(message, "response_metadata"), "model_name") or model
     return None, model
@@ -282,7 +289,7 @@ def snapshot() -> dict:
     }
 
 
-def usage_callback(*, custom: bool = False) -> list:
+def usage_callback(*, custom: bool = False, measurements: list | None = None) -> list:
     """Each model run owns one measurement, regardless of how many tools it requests."""
     try:
         from langchain_core.callbacks import BaseCallbackHandler
@@ -321,6 +328,8 @@ def usage_callback(*, custom: bool = False) -> list:
                         info = _get(gen, "generation_info")
                         call.finish_reason(_get(info, "finish_reason") or _get(meta, "finish_reason"))
             finally:
+                if measurements is not None:
+                    measurements.append(dict(call.usage) if call.usage else None)
                 call.finish(error)
 
         def on_llm_end(self, response, *, run_id=None, **kwargs):

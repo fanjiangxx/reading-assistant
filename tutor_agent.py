@@ -14,6 +14,7 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import partial
+from time import perf_counter
 from typing import Any, Literal
 
 from langchain.agents import create_agent
@@ -34,7 +35,7 @@ from store import load_chunks
 from thinking_mode import current as thinking_mode
 from thinking_mode import model_name
 from tutor_budget import CallLog, TutorBudget, TutorFailure, TutorNoteFailure
-from tutor_evidence import TutorEvidence, excerpt, search_sources
+from tutor_evidence import TutorEvidence, excerpt
 from tutor_usage import TutorChatOpenAI as ChatOpenAI
 from vector_store import ensure_indexed
 
@@ -105,6 +106,7 @@ class TutorRun:
     notes_saved: list[dict] = field(default_factory=list)
     calls: CallLog | None = None
     finish_reason: str | None = None
+    windows: list[dict] | None = None
 
 
 def _llm(connection: RequestModel | None = None) -> ChatOpenAI:
@@ -175,9 +177,7 @@ def _make_tools(
 
     def search(query, k):
         with _RETRIEVE_LOCK:
-            hits, results = search_sources(query, k, scopes, retrieve, load_chunks())
-            trace.record(bucket, hits, raw=results)
-            return hits
+            return trace.search(query, k, scopes, retrieve, load_chunks(), bucket)
 
     @tool
     def search_book(query: str) -> str:
@@ -385,11 +385,11 @@ def stream_tutor(
     bucket: list[dict] = []
     saved: list[dict] = []
     budget = TutorBudget(text, *_step_limits())
-    evidence = TutorEvidence(candidate_hits)
+    started = perf_counter()
+    evidence = TutorEvidence(candidate_hits, searches=budget.calls.searches)
     feedback = []
     tools = _make_tools(doc_id, bucket, saved, doc_ids=doc_ids, evidence=evidence, feedback=feedback,
                         owner_id=owner_id)
-    # 主线程先把索引暖起来，避免首个 tool 在线程池里撞 Chroma 初始化。
     chunks = load_chunks()
     ensure_indexed(chunks)
     ensure_bm25(chunks)
@@ -412,6 +412,7 @@ def stream_tutor(
             messages.append(AIMessage(content=content))
     messages.append(HumanMessage(content=text))
 
+    usage = metrics.usage_callback(custom=connection is not None, measurements=budget.calls.usage)
     config = {
         "run_name": "tutor",
         "tags": ["tutor", teach or "qa"],
@@ -419,13 +420,12 @@ def stream_tutor(
             "doc_id": (doc_id or "").strip(),
             "mode": teach or "",
         },
-        "callbacks": [budget.inputs, evidence, *metrics.usage_callback(custom=connection is not None)],
+        "callbacks": [budget.inputs, evidence, *usage],
     }
 
     answer_parts: list[str] = []
     final_text = ""
     sent_hits: list[dict] | None = None
-    # messages：token；updates：模型/tool 节点的完整消息（工具调用和执行结果）
     for item in _note_events(budget.events(graph, messages, config), feedback):
         kind = item.get("type")
         if kind == "updates":
@@ -439,6 +439,7 @@ def stream_tutor(
                     if isinstance(msg, AIMessage):
                         tool_calls = getattr(msg, "tool_calls", None) or []
                         if tool_calls:
+                            budget.calls.first_answer_ms = None
                             for tc in tool_calls:
                                 args = tc.get("args") or {}
                                 step = {
@@ -446,9 +447,7 @@ def stream_tutor(
                                     "step_type": "tool_call",
                                     "name": tc.get("name"),
                                     "args": args,
-                                    "label": _tool_call_label(
-                                        tc.get("name") or "", args
-                                    ),
+                                    "label": _tool_call_label(tc.get("name") or "", args),
                                 }
                                 yield step
                         else:
@@ -481,13 +480,14 @@ def stream_tutor(
             if sent_hits != bucket:
                 sent_hits = list(bucket)
                 yield {"type": "sources", "hits": sent_hits}
+            budget.calls.mark_answer(started, content)
             answer_parts.append(content)
             yield {"type": "token", "text": content}
-
     streamed = "".join(answer_parts).strip()
     final = final_text.strip() or streamed or "Tutor 没有产出可用回答。请换个问法再试。"
     if sent_hits != bucket:
         yield {"type": "sources", "hits": list(bucket)}
+    budget.calls.mark_answer(started, final_text)
     if streamed and final != streamed:
         # 模型若仍吐了过程话，用最终那一轮纯文本纠正，避免答案被污染。
         yield {"type": "replace", "text": final}
@@ -516,11 +516,9 @@ def run_tutor(
     hits: list[dict] = []
     notes: list[dict] = []
     calls = None
-    finish_reason = None
+    windows = finish_reason = None
     steps: list[dict] = []
-    for ev in stream_tutor(
-        problem, doc_id=doc_id, history=history, mode=mode, candidate_hits=hits
-    ):
+    for ev in stream_tutor(problem, doc_id=doc_id, history=history, mode=mode, candidate_hits=hits):
         kind = ev.get("type")
         if kind == "step":
             item = {"type": ev.get("step_type"), "name": ev.get("name")}
@@ -534,7 +532,7 @@ def run_tutor(
             hits = hits or ev.get("hits") or []
             notes = ev.get("notes_saved") or []
             calls = ev.get("calls")
-            finish_reason = ev.get("finish_reason")
+            windows, finish_reason = ev.get("windows"), ev.get("finish_reason")
     return TutorRun(
-        answer=answer, hits=hits, steps=steps, notes_saved=notes, calls=calls, finish_reason=finish_reason
+        answer=answer, hits=hits, steps=steps, notes_saved=notes, calls=calls, finish_reason=finish_reason, windows=windows
     )

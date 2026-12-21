@@ -8,6 +8,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from functools import wraps
 from threading import Lock
+from time import perf_counter
 
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -60,6 +61,13 @@ class CallLog:
     requests: list[str] = field(default_factory=list)
     executions: list[str] = field(default_factory=list)
     results: list[str] = field(default_factory=list)
+    searches: list[dict] = field(default_factory=list)
+    usage: list[dict | None] = field(default_factory=list)
+    first_answer_ms: float | None = None
+
+    def mark_answer(self, started, text):
+        if self.first_answer_ms is None and text.strip():
+            self.first_answer_ms = round((perf_counter() - started) * 1000, 1)
 
 
 class TutorOutputLimit(OutputLimitError):

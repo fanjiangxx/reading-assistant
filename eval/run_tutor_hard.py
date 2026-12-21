@@ -43,28 +43,10 @@ with startup_environment(__name__, override=False):
     from eval import tutor_evidence
     from eval.answer_checks import location_status, support_status
     from eval.answer_checks import numeric_match as _numeric_match
-    from eval.scoring import location_pair
     from eval.selection import select_cases
     from eval.tutor_calls import run_case
     from tutor_agent import run_tutor
 
-_REFUSE_MARKERS = (
-    "拒答",
-    "无法回答",
-    "不能回答",
-    "无法从",
-    "无法根据",
-    "没有足够",
-    "知识库中",
-    "书库中",
-    "书库里",
-    "书中没有",
-    "未找到",
-    "不包含",
-    "无法确认",
-    "无法依据",
-    "不在我能检索",
-)
 _CITE_RE = re.compile(r"\[([^\]]+?)\s+p\.(\d+)\]")
 _JSON_RE = re.compile(r"\{.*\}", re.S)
 
@@ -92,7 +74,7 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
 
 def _refused(answer: str) -> bool:
-    return any(m in answer for m in _REFUSE_MARKERS)
+    return tutor_evidence.refused(answer)
 
 
 def _judge(
@@ -112,6 +94,8 @@ def _judge(
     证据不能只取前 6 条并统一截 320 字：金标页的关键句可能在长页后段，
     截断会让 judge 误判“没有证据”。这里优先给金标页更多上下文。
     """
+    if len(answer) > 3000:
+        return {"error": "回答超过评审长度上限"}
     api_key = os.getenv("DEEPSEEK_API_KEY")
     base_url = os.getenv("DEEPSEEK_BASE_URL")
     model = (os.getenv("FINRAG_JUDGE_MODEL") or "deepseek-chat").strip()
@@ -129,21 +113,16 @@ def _judge(
         if lines:
             history_text = "对话历史：\n" + "\n".join(lines) + "\n\n"
 
-    gold = tutor_evidence.gold_locations(gold_doc_id, gold_pages)
-    ordered = sorted(hits, key=lambda h: location_pair(h) not in gold)
-    evidence_parts = []
-    for h in ordered[:6]:
-        is_gold = location_pair(h) in gold
-        limit = 1400 if is_gold else 320
-        evidence_parts.append(
-            f"[{h.get('id')} p.{h.get('page')}] {(h.get('text') or '')[:limit]}"
-        )
-    evidence = "\n\n".join(evidence_parts)
+    evidence = "\n\n".join(
+        f"[{h.get('id')} p.{h.get('page')}] {h['text']}"
+        for h in tutor_evidence.judge_context(hits, gold_doc_id, gold_pages)
+    )
     system = (
         "你是严格的 RAG 评测员。只判断三件事，不要被措辞/长度影响：\n"
         "1) correct：答案是否回答了问题，且与参考答案的事实/结论一致；同义表达算对；\n"
         "2) faithful：答案中的事实是否被给定证据支持，不能根据常识补书里没有的内容；\n"
         "3) complete：是否覆盖参考答案的关键要点。\n"
+        "逐条核对条件、否定、时间范围和逻辑关系。删去前提、把条件改为二选一、无依据加强断言均不忠实。"
         "只输出 JSON："
         '{"correct":0或1,"faithful":0或1,"complete":0或1,'
         '"verdict":"pass|review|fail","reason":"不超过80字"}。\n'
@@ -154,7 +133,7 @@ def _judge(
         f"问题：{question}\n\n"
         f"参考答案：{gold_answer}\n\n"
         f"证据：\n{evidence or '(无)'}\n\n"
-        f"待评答案：\n{answer[:3000]}"
+        f"待评答案：\n{answer}"
     )
     try:
         llm = ChatOpenAI(
@@ -172,17 +151,7 @@ def _judge(
         match = _JSON_RE.search(text)
         if not match:
             return {"error": f"judge 非 JSON：{text[:200]}"}
-        data = json.loads(match.group(0))
-        for key in ("correct", "faithful", "complete"):
-            data[key] = int(data.get(key) in (1, True))
-        if data.get("verdict") not in ("pass", "review", "fail"):
-            data["verdict"] = (
-                "pass"
-                if data["correct"] and data["faithful"]
-                else ("review" if data["correct"] else "fail")
-            )
-        data["model"] = model
-        return data
+        return tutor_evidence.judge_result(json.loads(match.group(0)), model)
     except Exception as exc:  # noqa: BLE001
         return {"error": f"{type(exc).__name__}: {exc}"}
 
@@ -198,6 +167,10 @@ def _fused(
     """融合判决：规则是硬门槛；数值题优先用确定性数字匹配；judge 只补语义。"""
     if not gate_ok:
         return "fail"
+    if judge and "error" not in judge and (judge.get("verdict") == "review" or (
+        judge.get("correct") and judge.get("faithful") and judge.get("complete") == 0
+    )):
+        return "review"
     if numeric_ok is True:
         if judge and "error" not in judge and (
             not judge.get("correct") or not judge.get("faithful") or judge.get("verdict") == "fail"
@@ -322,14 +295,12 @@ def main() -> None:
             gold_pages = [str(p) for p in (item.get("gold_pages") or [])]
             location = location_status(item, hits) if status == "ok" else "unmeasured"
             evidence_ok = location in {"exempt", "matched"}
+            citation, cited = tutor_evidence.audit_citations(item, answer, hits, calls.windows) if status == "ok" else ("unmeasured", [])
             if item.get("type") == "refuse":
                 refusal_ok = _refused(answer)
                 claim = 0.0
-                # 拒答题：拒答是硬门槛。
                 gate_ok = tool_ok and refusal_ok
             else:
-                # 文本题里「书中没有……」可能只是限定语，不是整句拒答；
-                # 不拿词表当硬门槛，让 judge 判它是否真的拒答/答偏。
                 refusal_ok = not _refused(answer)
                 claim = _bigram_recall(item.get("gold_answer") or "", answer)
                 gate_ok = tool_ok and evidence_ok and bool(answer.strip())
@@ -353,7 +324,7 @@ def main() -> None:
                     item["question"],
                     answer,
                     item.get("gold_answer") or "",
-                    hits,
+                    cited,
                     history=item.get("history") or None,
                     gold_pages=item.get("gold_pages"),
                     gold_doc_id=item.get("doc_id"),
@@ -380,6 +351,11 @@ def main() -> None:
             ):
                 verdict = "review"
             if location == "unmeasured" and tool_ok and answer.strip():
+                verdict = "review"
+            verdict = tutor_evidence.grounded_verdict(
+                verdict, citation, judge=judge, text=item.get("type") not in {"numeric", "refuse"})
+            excerpt = tutor_evidence.excerpt_check(item, cited, calls.windows)
+            if verdict == "pass" and (excerpt == "missing" or len(cited) > 6 or item.get("type") not in {"text", "numeric", "refuse"}):
                 verdict = "review"
             counts[verdict] += 1
             bucket = by_category.setdefault(
@@ -416,6 +392,7 @@ def main() -> None:
                         "history": item.get("history") or [],
                         "gold_answer": item.get("gold_answer"),
                         "gold_pages": gold_pages,
+                        "require_citation": bool(item.get("require_citation")),
                         "required_tools": required,
                         "run_status": status,
                         **calls.fields(),
@@ -424,6 +401,10 @@ def main() -> None:
                         "tool_ok": tool_ok,
                         "evidence_ok": evidence_ok,
                         "location_status": location,
+                        "citation_status": citation,
+                        "excerpt_keywords": excerpt,
+                        "judge_evidence": tutor_evidence.report_hits(tutor_evidence.judge_context(
+                            cited, item.get("doc_id"), item.get("gold_pages")), 1400) if judge is not None else [],
                         "support_status": support_status(judge),
                         "refusal_ok": refusal_ok,
                         "claim_score": claim,
@@ -432,15 +413,7 @@ def main() -> None:
                         "judge": judge,
                         "verdict": verdict,
                         "answer": answer,
-                        "hits": [
-                            {
-                                "id": h.get("id"),
-                                "doc_id": h.get("doc_id"),
-                                "page": h.get("page"),
-                                "text": (h.get("text") or "")[:600],
-                            }
-                            for h in hits
-                        ],
+                        "hits": tutor_evidence.report_hits(hits, 1400),
                     },
                     ensure_ascii=False,
                 )
@@ -468,7 +441,7 @@ def main() -> None:
         "tag": args.tag,
         "case_ids": [item["id"] for item in items],
         "dataset_version": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
-        "grading_version": f"tutor-3:judge={not args.no_judge}:embed={not args.no_embed}",
+        "grading_version": f"tutor-4:judge={not args.no_judge}:embed={not args.no_embed}",
         "profile": profile,
         "verdicts": counts,
         "by_category": by_category,
