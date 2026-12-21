@@ -9,6 +9,7 @@
 
 | 日期 | 纠结什么 | 采用了 | 行业来源 | 为什么不选别的 |
 |---|---|---|---|---|
+| 2026-12-21 | 如何区分引文命中和事实成立 | 普通问答与查证共用事实约束。评测按引文组检查日期、时刻及部分归属，单列题面条件与生效规则，风险留给复核 | [Ragas 忠实度](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/) · [LangSmith RAG 评测](https://docs.langchain.com/langsmith/evaluate-rag-tutorial) | 独立评估事实与材料的关系。具体规则为本地实现，未接入额外模型评委，不能根据关键词一致断定语义成立 |
 | 2026-12-21 | 日期和班次相近的记录挤占结果时如何找齐证据 | 在已选资料的候选内核对日期、班次与对象，同书有匹配记录时才替换冲突项。首次工具搜索若仅缩写原问题，可恢复原问。保留 `--baseline` 对照 | [Sentence Transformers 两阶段检索](https://www.sbert.net/examples/sentence_transformer/applications/retrieve_rerank/README.html) | 增加返回条数会带入更多相似记录。候选校正是本项目的中文启发式规则，不能推断跨期效力或保证所有证据齐全 |
 | 2026-12-21 | 搜书轮次即将耗尽时怎样比较回答策略 | 保持线上调用限制。在受控实验中，最后一次模型调用只输入原问题和已经查到的片段，单独报告失败与证据缺失 | [LangChain 自定义中间件](https://docs.langchain.com/oss/python/langchain/middleware/custom) · [模型调用限制](https://docs.langchain.com/oss/python/langchain/middleware/built-in) | 仅移除工具时模型仍可能输出工具标记。重新构造输入可以检验能否完成回答，对缺证和写操作尚无通用保证 |
 | 2026-12-20 | 如何让多篇摘记可重试、可恢复，并能用 Markdown 导出 | 沿用每个账号独立的 Markdown 目录。提交时校验基础版本、操作编号和内容，保留上一版再同目录替换。批量操作逐项确认，草稿留在当前浏览器标签页 | [条件写入](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/If-Match) · [文件替换](https://docs.python.org/3/library/os.html#os.replace) · [标签页存储](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage) · [Obsidian 属性](https://help.obsidian.md/properties) | 版本约束通过请求体传递。单机锁保护应用内并发，回收站保留正文。单篇成功立即可读，部分失败可单独重试。跨设备草稿与多机并发不在此保证内 |

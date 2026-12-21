@@ -36,7 +36,7 @@ from project_env import startup_environment
 with startup_environment(__name__, override=False):
     from eval import tutor_evidence
     from eval.answer_checks import location_status
-    from eval.date_checks import cited_date_gaps
+    from eval.date_checks import fact_review
     from eval.selection import select_cases
     from eval.tutor_calls import run_case
     from eval.tutor_evidence import audit_citations
@@ -121,9 +121,9 @@ def main() -> None:
             location = location_status(item, hits) if status == "ok" else "unmeasured"
             e_ok = location in {"exempt", "matched"}
             citation, cited = audit_citations(item, answer, hits, calls.windows) if status == "ok" else ("unmeasured", [])
-            gaps = cited_date_gaps(answer, cited)
+            review = fact_review(item["question"], answer, cited)
             excerpt = tutor_evidence.excerpt_check(item, cited, calls.windows)
-            strict = a_ok and e_ok and not gaps and excerpt != "missing" and citation in {"matched", "exempt", "unmeasured"}
+            strict = a_ok and e_ok and not any(review.values()) and excerpt != "missing" and citation in {"matched", "exempt", "unmeasured"}
             tool_ok = status == "ok" and "search_book" in (calls.tools or [])
             citations = _CITE_RE.findall(answer)
             pages = [h.get("page") for h in hits]
@@ -163,7 +163,7 @@ def main() -> None:
                         "location_status": location,
                         "citation_status": citation,
                         "excerpt_keywords": excerpt,
-                        "unsupported_dates": gaps,
+                        **review,
                         "cited_windows": tutor_evidence.report_hits(cited, 1400),
                         "support_status": "unmeasured",
                         "strict_ok": strict,
@@ -185,7 +185,7 @@ def main() -> None:
             out.flush()
 
     summary = {
-        "grading_version": "tutor-basic-5",
+        "grading_version": "tutor-basic-6",
         "dataset_version": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
         "total": total,
         "answer_ok": answer_ok_n,

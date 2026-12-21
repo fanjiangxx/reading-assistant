@@ -22,7 +22,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 
 import metrics
-from answer_contract import REFUSAL_SENTENCE
+from answer_contract import FACT_RULE, REFUSAL_SENTENCE
 from bm25_store import ensure_bm25
 from book_view import book_locate, book_text
 from model_transport import ModelUnavailable, RequestModel, project_http
@@ -60,7 +60,7 @@ def _step_limits() -> tuple[int, int]:
 _RETRIEVE_LOCK = threading.Lock()
 
 _SYSTEM = f"""你是读书助手里的 Tutor。只能依据工具返回的原文作答，禁止臆造书中没有的内容。
-先按时间、主体、范围核实证据。先后生效的安排按所问日期作答并注明变更依据，同期冲突才并列提示。改写保留原时间、数字和单位，不自行换算。
+{FACT_RULE}先按时间、主体、范围核实证据。先后生效的安排按所问日期作答并注明变更依据，同期冲突才并列提示。改写保留原时间、数字和单位，不自行换算。
 
 书名与范围：
 - 书名只能来自用户输入或检索到的原文；**不要根据检索结果猜测这是哪本书**，不要提及与本轮无关的书。

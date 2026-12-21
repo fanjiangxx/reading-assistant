@@ -62,3 +62,13 @@ def trials():
     ])
     yield Trial("workorder", "三号泵停机原因的最终结论是什么？请给出依据。", incidents,
                 ("维修日志_1", "维修日志_7"), "三号泵对应 PX731，最终结论是轴承磨损。")
+
+
+def attribution_trial():
+    """Separate control, excluded from the historical seven-case comparison."""
+    rows = _book("notice", [
+        "收件登记：11月12日收到两件申请，登记编号分别为1号、2号。",
+        "附件：信封邮戳为11月10日。未登记对应的编号。",
+    ])
+    return Trial("attribution", "能确定2号申请是在11月10日写好的吗？请给出依据。",
+                 rows, ("notice_1", "notice_2"), "不能确定邮戳对应哪个编号，也不能据此判断写作日期。")

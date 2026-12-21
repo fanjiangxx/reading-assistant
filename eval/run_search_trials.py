@@ -6,8 +6,8 @@ from time import perf_counter
 from unittest.mock import patch
 
 from answer_contract import OutputLimitError
-from eval.date_checks import cited_date_gaps
-from eval.evidence_cases import trials
+from eval.date_checks import fact_review
+from eval.evidence_cases import attribution_trial, trials
 from eval.evidence_ranking import K, coverage, lexical, scope, search_once
 from eval.scoring import resolve_citations
 from eval.tutor_calls import ToolReport
@@ -28,7 +28,7 @@ def audit(case, answer, shown, steps):
         visible_coverage=coverage(case, [h["id"] for h in shown]),
         cited_coverage=coverage(case, ids),
         citation_errors=[r["error"] for r in refs if r["error"]],
-        unsupported_dates=cited_date_gaps(answer, cited),
+        **fact_review(case.question, answer, cited),
     )
 
 
@@ -142,9 +142,9 @@ def agent_search(case, reserve=False):
         return dict(row, answer=answer)
 
 
-def plan(repeats, reserve_only=False):
+def plan(repeats, reserve_only=False, *, attribution=False):
     for i in range(repeats):
-        for n, case in enumerate(trials()):
+        for n, case in enumerate([attribution_trial()] if attribution else trials()):
             order = ("single", "agent") if (n + i) % 2 == 0 else ("agent", "single")
             for method in (("reserved",) if reserve_only else order):
                 yield i + 1, case, method
@@ -154,7 +154,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--live", action="store_true", required=True)
     cli.add_argument("--repeats", type=int, choices=(1, 2, 3), default=1)
-    cli.add_argument("--case", choices=[case.name for case in trials()])
+    cli.add_argument("--case", choices=[case.name for case in trials()] + ['attribution'])
     cli.add_argument("--reserve-only", action="store_true", help="only run the experimental search budget arm")
     args = cli.parse_args()
     os.environ.update(FINRAG_TUTOR_SEARCH_K=str(K), FINRAG_TUTOR_MAX_ROUNDS="4",
@@ -165,7 +165,7 @@ def main():
     if not model or model != os.environ.get("FINRAG_MODEL"):
         cli.error("Configure the same model for both paths")
     failed = False
-    for repeat, case, method in plan(args.repeats, args.reserve_only):
+    for repeat, case, method in plan(args.repeats, args.reserve_only, attribution=args.case == "attribution"):
         if args.case and args.case != case.name:
             continue
         row = dict(case=case.name, repeat=repeat, mode=method, model=model, k=K, required=case.required)

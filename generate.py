@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
-from answer_contract import REFUSAL_SENTENCE
+from answer_contract import FACT_RULE, REFUSAL_SENTENCE
 from conflict_scan import conflict_block, scan_hits
 from prompt_windows import evidence_lines
 
@@ -98,6 +98,7 @@ def build_prompt(
         "不要为了凑数列出与问题无关的段落。"
         f"本轮允许使用的出处只能来自：{allowed}。"
         + UNTRUSTED_EVIDENCE_RULE
+        + FACT_RULE
         + CONFLICT_RULE
         + INSTRUCTION_ECHO_RULE
         + "若证据中已有与问题直接对应的数字、日期或专有表述，应据此回答并标注出处，"
