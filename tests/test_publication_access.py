@@ -28,6 +28,7 @@ def status(d, job):
     return d.api.get("/upload/status", params={"job_id": job})
 
 
+
 def revision(d):
     current = d.db.snapshot().revision
     assert sum(q.startswith("UPDATE catalog_clock SET revision=") for q in d.sql.commands) == current
@@ -102,20 +103,6 @@ def mount(d, mp, names):
 @pytest.fixture
 def access(desk, monkeypatch):
     return mount(desk, monkeypatch, {A, B})
-
-
-def test_upload_progress_stays_pollable_while_worker_owns_job(desk, monkeypatch):
-    mount(desk, monkeypatch, {A})
-    headers = command()
-    job = upload(desk, OLD, A, headers=headers).json()["job_id"]
-    attempt = desk.db.claim(desk.db.lookup(job).request)
-    result = desk.api.get("/upload/status", params={"job_id": job}, headers=headers)
-    assert result.status_code == 200
-    assert attempt.owner not in result.text
-    assert result.json()["job"] == {
-        "job_id": job, "status": "running", "availability": "unpublished",
-        "doc_id": A, "operation": "put", "outcome": "running", "committed": False, "current": False,
-    }
 
 
 @pytest.mark.parametrize("sync", [True, False])

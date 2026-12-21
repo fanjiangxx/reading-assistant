@@ -152,6 +152,20 @@ def test_admitted_concurrent_replay(offline, monkeypatch):
         assert counts(d, c) == (2, 1, 1, 1, 1, 0)
 
 
+def test_upload_progress_stays_pollable_while_worker_owns_job(desk):
+    headers = intent()
+    name = "unit.txt"
+    job = desk.api.post("/upload", **prepare(headers, name)).json()["job_id"]
+    attempt = desk.db.claim(desk.db.lookup(job).request)
+    result = desk.api.get("/upload/status", params={"job_id": job}, headers=headers)
+    assert result.status_code == 200
+    assert attempt.owner not in result.text
+    assert result.json()["job"] == {
+        "job_id": job, "status": "running", "availability": "unpublished",
+        "doc_id": name, "operation": "put", "outcome": "running", "committed": False, "current": False,
+    }
+
+
 def test_queued_seven_arrivals_one_notification(queued, monkeypatch):
     d, permit, confirmed = queued
     key = intent()
