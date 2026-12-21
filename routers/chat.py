@@ -69,6 +69,21 @@ def _validate_passage(request: Request):
         page = checked(text, port.books(uid, reading=text))
         if "absent" in page or quote not in page["data"]["text"]:
             raise stale
+        body = page["data"]["text"]
+        offsets = params.getlist("passage_start")
+        if len(quote) > 800 or len(offsets) > 1:
+            raise stale
+        start = body.find(quote)
+        if offsets:
+            raw = offsets[0]
+            if not raw.isascii() or not raw.isdecimal() or len(raw) > 10:
+                raise stale
+            start = int(raw)
+            if not body.startswith(quote, start):
+                raise stale
+        elif body.find(quote, start + 1) >= 0:
+            start = None
+        request.state.passage_snapshot = dict(doc=name, version=version, quote=quote, start=start)
         stamp = Selection(doc_id=name, part="stamp", version=version)
         if "absent" in checked(stamp, port.books(uid, reading=stamp)):
             raise stale
@@ -94,6 +109,7 @@ def ask_api(
     doc_ids: str = "",
 ):
     lease = RunLease("ask", rid, session_id, doc_id, doc_ids)
+    lease.passage_snapshot = getattr(request.state, "passage_snapshot", None)
     yield from run_stream(request, problem, lease, _ask_stream, passage)
 
 
@@ -118,7 +134,8 @@ def _review(lease, text, review, model):
 
 def _ask_stream(lease, text, passage, model):
     focus = (passage or "").strip() or None
-    history = yield from start_turn(lease, text)
+    snapshot = getattr(lease, "passage_snapshot", None)
+    history = yield from start_turn(lease, text, meta={"passage_v1": snapshot} if snapshot else None)
     if history is None:
         return
     scope = lease.scope

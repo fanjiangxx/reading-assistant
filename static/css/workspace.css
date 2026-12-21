@@ -142,3 +142,13 @@
 }
 
 .proof-open .jump-bottom {display:none}
+
+.question-quote {
+  max-width: min(94%,36rem); margin:4px 0 6px auto; text-align:left;
+  border-inline-start:3px solid var(--mark); border-radius:3px 10px 10px 3px;
+  background:var(--mark-soft); padding:7px 12px; font-size:.88em;
+}
+.question-quote button {color:var(--mark);font-size:.92em;padding:4px 6px}
+.question-quote button:first-child {display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.question-quote blockquote {white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 6px;line-height:1.6;color:var(--ink)}
+.question-quote:not(.expanded) blockquote {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

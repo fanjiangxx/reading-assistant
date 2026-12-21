@@ -15,6 +15,9 @@ import { bindScopePicker } from "./scope.js";
 import { currentUserEl, state } from "./state.js";
 import { bindImportDrawer, bindImportFiles } from "./upload.js";
 
+import { bindPassageHistory } from "./passage-history.js";
+
+bindPassageHistory();
 bindDesk();
 bindCitationPreview();
 bindFollowups();

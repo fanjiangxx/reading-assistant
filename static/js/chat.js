@@ -128,6 +128,10 @@ export function bindComposer() {
     const label = follow ? "助手 · 追问" : useTutor ? "助手 · 深入查证" : "助手";
     const {passageRef,pendingPassage,bookLoadToken}=state;
     const passageVersion=passageRef?.origin?.version;
+    if (!follow && pendingPassage && Array.from(pendingPassage).length>800) {
+      showToast("选文超过 800 字，请缩短后再发。","err");
+      return;
+    }
     function unchangedPassage() {
       if (follow) return true;
       if (state.passageRef!==passageRef || state.pendingPassage!==pendingPassage ||
@@ -182,12 +186,14 @@ export function bindComposer() {
       } else if (state.following || input.value !== snapshot.text || snapshot.book !== state.selectedBook ||
                  state.deepMode !== snapshot.deepMode || JSON.stringify(state.scopeBooks)!==JSON.stringify(snapshot.extra)) return;
       if (!unchangedPassage()) return;
-      const passageToSend=!useTutor && !follow && pendingPassage ? pendingPassage.slice(0,800).replace(/[\uD800-\uDBFF]$/,"") : "";
+      const passageToSend=!useTutor && !follow && pendingPassage ? pendingPassage : "";
       const run = {
         sid,
         rid: newRequestId(),
         docId: state.selectedBook,
         question: problem,
+        passage:passageToSend ? {quote:passageToSend,doc:state.selectedBook,
+          version:passageVersion,start:passageRef.start ?? null} : null,
         draft:follow?null:{...snapshot,passage:pendingPassage,passageRef},
         parent:follow?.turn,
         base,
@@ -254,6 +260,7 @@ export function bindComposer() {
       if (passageToSend) {
         run.passageVersion=passageVersion;
         url += "&passage=" + encodeURIComponent(passageToSend);
+        if (run.passage.start!=null) url+="&passage_start="+run.passage.start;
       }
       // 显式加入的书只参与本轮检索。
       const docIdList = [];

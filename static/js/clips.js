@@ -130,7 +130,7 @@ function editor() {
     sheet.querySelector("small").textContent=clip.source || clip.doc;
     title.readOnly=body.readOnly=false;
     title.value=heading(clip.question || clip.answer);
-    body.value=clip.question ? "## 问题\n\n"+clip.question+"\n\n## 回答\n\n"+clip.answer : clip.answer;
+    body.value=clip.question ? (clip.passage || "")+ "## 问题\n\n"+clip.question+"\n\n## 回答\n\n"+clip.answer : clip.answer;
     sheet.showModal();
     title.select();
   };
@@ -199,7 +199,7 @@ function bindAnswers(edit) {
     const question=round?.question || "";
     const valid=()=>user===state.currentUser && sid===state.currentSessionId && doc===state.selectedBook && thread.contains(row);
     const origin={doc,label:heading(question || answer),session:sid || "",turn:turn || "",edition:state.reading?.doc===doc ? state.reading.version || "" : ""};
-    const clip={question,doc,valid,origin,get answer(){return this.excerpt.text},
+    const clip={question,doc,valid,origin,passage:state.passageForNote?.(round?.passage) || "",get answer(){return this.excerpt.text},
       get excerpt(){return answerExcerpt(turnProofs.get(row),answer)}};
     noteContent.set(row,clip);
     if (turn) row.dataset.noteTurn=turn;
@@ -314,7 +314,12 @@ function bindReaderPick(edit) {
       (main?doc===state.selectedBook && state.reading?.version===edition:article.dataset.edition===edition);
     const rect=range.getBoundingClientRect();
     if (!rect.height || rect.bottom<=0 || rect.top>=innerHeight) return hide();
-    picked={doc,edition,text,owner,valid};
+    const before=range.cloneRange();
+    before.selectNodeContents(article);
+    before.setEnd(range.startContainer,range.startOffset);
+    const preface=article.firstElementChild?.matches("p.empty") ? article.firstElementChild.textContent : "";
+    const offset=(article.windowStart || 0)+before.toString().length-preface.length+range.toString().indexOf(text);
+    picked={doc,edition,text,owner,valid,offset};
     ask.disabled=false;
     toolbar.hidden=false;
     placeSelection(toolbar,rect);
@@ -331,10 +336,17 @@ function bindReaderPick(edit) {
   };
   ask.addEventListener("click",async e=>{
     if (!picked) return;
-    const {doc,edition,text,valid,owner}=picked;
+    const {doc,edition,text,valid,owner,offset}=picked;
+    const capture=()=>{
+      const full=state.bookFullText;
+      const index=full.startsWith(text,offset)?offset:full.indexOf(text);
+      const exact=index>=0 && (index===offset || full.indexOf(text,index+1)<0);
+      state.selectionOffset={doc,edition,text,start:exact?Array.from(full.slice(0,index)).length:null};
+      state.liveSelection=text;
+    };
     if (!valid()) {e.stopImmediatePropagation();return hide();}
     hide();
-    if (state.selectedBook===doc) {state.liveSelection=text;return;}
+    if (state.selectedBook===doc) {capture();return;}
     e.stopImmediatePropagation();
     const switching=setSelectedBook(doc);
     const token=state.bookSwitchToken;
@@ -346,7 +358,7 @@ function bindReaderPick(edit) {
       showToast("原书已变化，请重新选取原文。","err");
       return;
     }
-    state.liveSelection=text;
+    capture();
     ask.disabled=false;
     ask.click();
   },true);

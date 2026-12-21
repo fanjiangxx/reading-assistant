@@ -54,6 +54,7 @@ function windowBounds(fullLen, center, radius) {
 
 export function paintBookWindow(el,full,opts={}) {
   const mark=paintTextWindow(el,full,opts);
+  el.windowStart=opts.windowStart || 0;
   const doc=opts.doc;
   const tables=doc && full && bookTextCache.get(doc)===full ? bookTextCache.tables?.get(doc) || [] : [];
   const flow=!!doc && /\.(?:pdf|docx|pptx)$/i.test(doc);
@@ -298,6 +299,10 @@ export function bindSelectionActions() {
     if (!text) return;
     const generated = state.passageRef?.suggestion===input.value;
     setPendingPassage(text);
+    const picked=state.selectionOffset;
+    if (picked?.text===text && picked.doc===state.selectedBook && picked.edition===state.reading?.version)
+      state.passageRef.start=picked.start;
+    state.selectionOffset=null;
     const suggest = !input.value.trim();
     if (suggest) input.value = "请解释我选中的这段话";
     if (suggest || generated) state.passageRef.suggestion=input.value;

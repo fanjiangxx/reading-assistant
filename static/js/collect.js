@@ -15,7 +15,7 @@ export function collect(anchor) {
     if (!c?.valid()) continue;
     if (c===anchor) opener=row.querySelector(".answer-more");
     const excerpt=c.excerpt;
-    options.push({question:c.question,answer:excerpt.text,excerpt,origin:c.origin,index:options.length,chosen:c===anchor,row});
+    options.push({question:c.question,passage:c.passage,answer:excerpt.text,excerpt,origin:c.origin,index:options.length,chosen:c===anchor,row});
   }
   if (!opener) return;
   const slot=draftSlot("collect."+JSON.stringify([state.selectedBook,state.currentSessionId]));
@@ -51,7 +51,7 @@ function previewTurns(selected,slot,opener,held,returnToSelection,finish) {
   let sourceBook=doc;
   const valid=()=>dialog.open && session===state.currentSessionId && user===state.currentUser && doc===state.selectedBook;
   let queue=null, stored=[], working=false, sequence=0, timer;
-  const text=c=>pairs.checked && c.question ? "## "+c.question+"\n\n"+c.answer : c.answer;
+  const text=c=>pairs.checked && c.question ? (c.passage || "")+"## "+c.question+"\n\n"+c.answer : c.answer;
   function close(event) {
     dialog.close();
     if (!event && returnToSelection && !queue && !discarded) returnToSelection();

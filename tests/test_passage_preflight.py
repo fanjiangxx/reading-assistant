@@ -278,3 +278,18 @@ def test_followup_with_selection_keeps_rewrite_separate(media, selection, monkey
     assert "用户框选段落：\n" + phrase in user
     assert len(history(media.api, ref)) == 4
     assert metrics.snapshot()["llm"]["calls"] == 3
+
+
+def test_question_snapshot_uses_selected_occurrence(media):
+    doc, quote = "river.txt", "九月一日起移至南岸"
+    submit(media.api, ("甲🦆" + quote + "\n乙" + quote).encode(), doc)
+    original = read(media.api, "text", doc)
+    version = original.headers[VERSION]
+    ref = session(media.api, doc)
+    pos = original.json()["text"].rindex(quote)
+    for wrong in (pos - 1, -1, "x"):
+        negative(media, ref, lambda wrong=wrong: ask(media, {**ref, "passage_start": wrong}, version, quote))
+    graph(media.api, ref, ask(media, {**ref, "passage_start": pos}, version, quote))
+    question = history(media.api, ref)[-2]
+    assert question["meta"]["passage_v1"] == dict(doc=doc, quote=quote, version=version, start=pos)
+    assert question["content"] == "晨间观察记载了什么？"

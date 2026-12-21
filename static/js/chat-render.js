@@ -121,6 +121,7 @@ export function historyTurn(m,entry) {
     if (!ev.target.closest("button, .cite-invalid, summary")) selectTurnHits(row,hits);
   });
   if (m.role !== "assistant" || entry?.blocked) {
+    if (m.role==="user") state.renderPassage?.(row,m.meta?.passage_v1);
     body.textContent = m.content || "";
     return row;
   }
@@ -332,7 +333,9 @@ export function renderRun(run) {
   (run.base || []).forEach((m,i) => {
     thread.appendChild(historyTurn(m,run.base.rounds?.[i]));
   });
-  thread.appendChild(messageTurn("user", run.question));
+  const question=messageTurn("user", run.question);
+  state.renderPassage?.(question,run.passage);
+  thread.appendChild(question);
   const ui = buildAssistantTurn(run);
   thread.appendChild(ui.turn);
   run.ui = ui;

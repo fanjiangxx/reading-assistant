@@ -63,7 +63,7 @@ export async function projectRounds(messages) {
     const hasAnswer=typeof message.content==="string" && storedText(message.content).length>0;
     row.blocked=!hasAnswer || !validGraph || (legacy ? has(message.meta,"actions_v1") : !paired);
     if (!legacy && !row.blocked) {
-      row.round={id,question:question.content,number:q.number,actions:actionLines(message.meta.actions_v1)};
+      row.round={id,question:question.content,...(question.meta.passage_v1 && {passage:question.meta.passage_v1}),number:q.number,actions:actionLines(message.meta.actions_v1)};
     }
   }
   return rows;
@@ -119,7 +119,7 @@ export async function receivedRound(run) {
   const stored=storedText(run.answer);
   const version=await answerDigest(stored);
   if (!stored || !version || receipt.answer_version!==version || !matchesRun(run,graph,receipt,version)) return null;
-  return {id,question:run.question,actions:actionLines(receipt.actions_v1)};
+  return {id,question:run.question,...(run.passage && {passage:run.passage}),actions:actionLines(receipt.actions_v1)};
 }
 
 export async function finishedRound(run,messages) {
