@@ -1,5 +1,26 @@
 # 知页 · Reading Assistant（FinRAG）
 
+[![unit tests](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml)
+
+知页是一款面向本地文档的阅读与问答工具。导入 PDF、TXT、Markdown、EPUB、DOCX 或 PPTX，选中一段文字提问，或把几份资料放在一起核对。点击回答中的编号可以查看原文和上下文。
+
+[首次部署](#首次部署与启动) · [开始阅读](#第一次用知页) · [界面预览](#界面预览) · [技术实现](#一眼看懂) · [测试与恢复](#测试)
+
+## 什么时候值得多查一步？
+
+如果停机记录只写了工单号，直接问原因可能只得到停机现象。开启「深入查证」后，Agent 可以用工单号继续查，找到结案页上的轴承磨损记录。资料里没写的事实，多查几次也无法确认。
+
+[18 道同题对照的原始回答与复算方法](eval/reports/reader_20261221/reader-study-20261221.md)
+
+| 最后一轮 | 核心要点答全 | 必要出处引全 | 总耗时中位数 | 模型调用总数 |
+|---|---:|---:|---:|---:|
+| 单次检索 | 15/18 | 13/16 | 2.84 秒 | 18 |
+| 深入查证 | 18/18 | 16/16 | 3.96 秒 | 43 |
+
+这组小样本使用相同的虚构材料，包含 4 个追问和 2 道缺证题。仅对 16 道有依据的问题核对出处。核心要点齐全时，附带解释仍可能出错。耗时只覆盖问答流程，未计入网页排队。测试限定使用 BM25 检索和搜书工具。
+
+## 本机启动与账号
+
 **Windows 已配置用户**　双击项目根目录的 `start_zhiye.cmd`。等窗口显示“本机端口已监听”，打开它给出的地址，默认是 <http://localhost:8610/>。更新后按 Ctrl+F5。首次使用请先看[首次部署与启动](#首次部署与启动)。
 
 启动器会尝试启动本机 Docker Desktop，使用项目 `.env` 中的三项模型配置，等待各服务健康，再核对实际映射和 Windows 监听端口。端口持续缺失时只重建一次网页服务。窗口保留结果，自动化调用可加 `--no-pause`。端口检查不涉及登录、书库读取或付费模型请求。
@@ -15,14 +36,6 @@ docker compose -p zhiye -f compose.zhiye.yml exec api python local_site.py setup
 如果部署前已设置 15 至 128 个字符的 `ZHIYE_READER_PASSWORD`，初始登录名为 `demo`，使用该密码登录后在设置中更改。修改环境变量不会覆盖已有登录信息。个人书库只支持一位拥有者。
 
 导入与阅读可在本机完成。此配置关闭 PDF 在线配图描述。在线提问会使用配置的模型服务，可能发送问题和相关原文并计费。启动后先验证登录和导入，再点开书核对正文。仅访问健康检查无法确认导入成功。
-
-[![unit tests](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml)
-
-[实测报告 · 什么时候值得多查一步？](eval/reports/reader_20261221/reader-study-20261221.md)　18 道同题对照，含四组追问、三轮原答、出处核对、耗时和调用量。可离线复算。
-
-面向本地文档的检索增强问答（RAG）阅读工具：将 PDF / TXT / Markdown / EPUB / DOCX / PPTX 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
-
-当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。历史固定评测集得分：**34/34**（bge-small-zh 直跑 `eval/runs/20261210_025746.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
 **已有账号且确认环境独享？** 登录后点「设置」→「模型服务」，跳过「测试当前连接」，选服务地址、填模型名、最后填新密钥，直接点「测试并保存」。共享账号只看状态，不填私人密钥。[首次启动前先看这里](#首次部署与启动)。
 
@@ -239,6 +252,14 @@ pip install -e .
 ## 测试
 
 开发环境可用 `python -m pytest -q` 运行测试。GitHub Actions 运行 Ruff 和最小依赖回归，覆盖引用、上传、权限、会话和启动边界。完整的 Docker 恢复演练需要单独运行。
+
+### 流式回答中断
+
+执行 `python -m pytest -q tests/test_round_endings.py` 可复现普通问答、深入查证和原文追问丢失结束事件的情况。浏览器收到保存回执后，用问题编号和答案摘要核对会话记录。只有匹配的完整回答可以恢复。恢复只读取历史，不重新提交问题。笔记写入结果不确定时，请先检查笔记列表。
+
+### 历史固定题集
+
+这组年报题与上方的开放问答对照采用不同的语料、评分标准和运行环境。当前示例语料为美的集团年报（PDF 需自备），并附带 TXT / MD 样例。也可在网页直接导入小说等书籍。历史固定评测集得分：**34/34**（bge-small-zh 直跑 `eval/runs/20261210_025746.jsonl`；路径 18→27→29→30→31→33→34；见 `eval/fail_triage_20261202.md`）。检索后默认把同页邻近切块拼进证据（`FINRAG_PAGE_EXPAND`，可关）。
 
 ### 在空卷中验证恢复与回退
 
