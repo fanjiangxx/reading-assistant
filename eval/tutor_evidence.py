@@ -23,6 +23,17 @@ def evidence_ok(item: dict, hits: list[dict]) -> bool:
 
 
 def audit_citations(item: dict, answer: str, hits: list[dict], windows=None) -> tuple[str, list[dict]]:
+    # Older page-only runs lack chunk identities. Preserve the location check,
+    # without upgrading an unverifiable reference into a matched citation.
+    if (windows is None and not item.get("require_citation") and item.get("type") == "text"
+            and item.get("gold_pages") and hits and all(not h.get("id") and not h.get("ambiguous") for h in hits)):
+        pages = {location_pair(h) for h in hits}
+        doc = item.get("doc_id")
+        refs = resolve_citations(answer, hits)
+        if doc and refs and all(
+            ref["claimed_id"].startswith(doc + "_") and (doc, ref["claimed_page"]) in pages for ref in refs
+        ):
+            return "unmeasured", []
     status, cited = _resolve(item, answer, hits)
     if windows is None or status not in {"matched", "unmeasured", "exempt"}:
         return status, cited

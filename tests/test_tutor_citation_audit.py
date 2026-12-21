@@ -77,3 +77,15 @@ def test_report_preserves_the_exact_limits_used_by_judge():
         [dict(HIT, page=p, text="x" * 1600) for p in range(1, 9)], "A", [8])
     assert [len(h["text"]) for h in excerpts] == [1400] + [320] * 5
     assert excerpts[0]["page"] == 8
+
+
+@pytest.mark.parametrize(("tag", "required", "compatible"), [
+    ("A_001 p.1", False, True), ("A_001 p.1", True, False),
+    ("A_001 p.2", False, False), ("B_001 p.1", False, False),
+])
+def test_page_only_legacy_result_cannot_certify_a_chunk(monkeypatch, tag, required, compatible):
+    reply = answer(f"8元 [{tag}]", hits=[dict(doc_id="A", page=1)])
+    row = assess(monkeypatch, basic, dict(CASE, require_citation=required), reply, GOOD)
+    assert row["strict_ok"] is compatible
+    assert (row["citation_status"] == "unmeasured") is compatible
+    assert row["cited_windows"] == []
