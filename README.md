@@ -77,11 +77,32 @@ docker compose -p zhiye -f compose.zhiye.yml exec api python local_site.py setup
 
 ## 首次部署与启动
 
-首次获取项目可运行 `git clone https://github.com/fanjiangxx/reading-assistant.git`，再执行 `cd reading-assistant`。已有项目直接进入根目录。
+首次获取项目可运行 `git clone https://github.com/fanjiangxx/reading-assistant.git`，再进入 `reading-assistant` 目录。已有项目请保留原来的 `.env`、模型目录和数据卷。
 
-1. **准备环境。** 安装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，使用本机 Linux 容器。站点只供本人使用，请勿对外转发端口。仅当根目录没有 `.env` 时，用 `Copy-Item env.example .env` 创建，保留已有配置。
-2. **指定检索模型。** 将 `ZHIYE_BGE_DIR` 指向完整的本地 BGE-small-zh-v1.5 模型目录，包含分词文件和 model.safetensors。已有默认挂载可省略。若 8610 已占用，用 `ZHIYE_PORT` 指定空闲端口。
-3. **启动独立书库。** Windows 双击页首启动器。若 Docker Desktop 不支持命令行自动启动，请先手动打开它。其他环境在引擎就绪后执行 `docker compose -p zhiye --env-file .env -f compose.zhiye.yml up -d --build --wait`。手动执行时留意终端同名变量优先于文件。书库、数据库、身份和笔记使用独立卷，不要删除。按页首“全新书库”设置登录，已有账号沿用原凭据。
+**Windows 新安装**　准备 [Docker Desktop](https://www.docker.com/products/docker-desktop/) 的 Linux 容器环境和 Python 3.11 以上版本。检索模型准备工具只用 Python 标准库。打开项目根目录的 PowerShell，逐条执行。若出现错误，请先处理再继续。
+
+```powershell
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item env.example .env }
+python tools/prepare_model.py
+.\start_zhiye.cmd --check
+.\start_zhiye.cmd
+```
+
+检查成功后再启动。看到“本机端口已监听”后，按页首“全新书库”设置自己的账号并打开网页。先导入一份小文档，确认可以阅读。在线问答另需配置自己可用的服务地址、密钥和模型名。示例文件中的模型名仅供参考。
+
+**Linux 新安装**　准备 Python 3.11 以上版本、本机 Docker 引擎与 Compose 插件。进入项目目录后逐条执行，失败时先排查再继续。
+
+```sh
+test -e .env || cp env.example .env
+python3 tools/prepare_model.py
+docker compose -p zhiye --env-file .env -f compose.zhiye.yml up -d --build --wait
+```
+
+**检索模型**　准备工具从 [BAAI/bge-small-zh-v1.5 固定版本](https://huggingface.co/BAAI/bge-small-zh-v1.5/tree/7999e1d3359715c523056ef9478215996d62a620) 下载约 96 MB 到项目下的 `.models/bge-small-zh-v1.5`。10 个文件全部校验通过后启用，重复执行时只核验已有目录。下载受限时，可从另一台机器复制完整模型目录，再用 `python tools/prepare_model.py --check "目录路径"` 离线核对该版本。目录已存在但内容不完整时，先保留原目录并改名，再重新准备。已有完整自定义模型可直接在 `.env` 指定 `ZHIYE_BGE_DIR`，Windows 建议用正斜杠。配置了自定义目录时，启动器只检查必要文件，不能保证模型兼容。
+
+**启动排查**　`--check` 可启动 Docker 引擎，核对 Compose 实际解析出的检索模型目录，不构建站点、不登录、不请求付费模型。未找到 Docker 时先安装或启动 Docker Desktop。镜像拉取或构建失败时，依次核对 Docker Hub、Debian、PyTorch 和 PyPI 连接。8610 被占用时，在 `.env` 设置空闲的 `ZHIYE_PORT`。容器仅绑定本机，请勿对外转发端口。手动执行 Compose 时留意同名终端变量优先于文件。
+
+[Clean Docker install](https://github.com/fanjiangxx/reading-assistant/actions/workflows/cold-start.yml) 可在 GitHub Actions 手动触发。在独立的 Ubuntu 环境下载模型、无缓存构建容器，并用合成资料验证导入、检索、恢复及回退。无需账户密钥。此检查不覆盖 Windows 图形环境或在线模型服务。
 
 **可选的配置预检**　 Windows PowerShell 进入项目根目录。需已有 Python 3.13+ 的 `.venv` 和项目依赖（含 `python-dotenv`，使用 uv 时先完成 `uv sync`）。在启动容器前运行下面的命令。
 
@@ -221,7 +242,7 @@ pip install -e .
 
 ### 在空卷中验证恢复与回退
 
-先按[首次部署与启动](#首次部署与启动)准备本机 Docker Linux 引擎、知页镜像、MySQL 8.4、Redis 镜像和检索模型。使用 Python 3.13+，从项目根目录运行下面的命令。若使用自定义模型目录，在当前终端设置 `ZHIYE_BGE_DIR`。
+先按[首次部署与启动](#首次部署与启动)准备本机 Docker Linux 引擎、知页镜像、MySQL 8.4、Redis 镜像和检索模型。使用 Python 3.13+，从项目根目录运行下面的命令。演练不加载 `.env`，请在当前终端显式设置 `ZHIYE_BGE_DIR`。使用上述新安装目录时，PowerShell 执行 `$env:ZHIYE_BGE_DIR=(Resolve-Path .models/bge-small-zh-v1.5).Path`，Linux 执行 `export ZHIYE_BGE_DIR="$PWD/.models/bge-small-zh-v1.5"`。
 
 ```powershell
 python tools/rehearse_restore.py

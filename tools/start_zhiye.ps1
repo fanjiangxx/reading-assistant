@@ -1,13 +1,23 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$CheckOnly)
+
+$ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
 function Start-ZhiyeEngine {
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
         throw '未找到 Docker 命令。请安装 Docker Desktop，重新打开启动器。'
     }
-    $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
-    if ($LASTEXITCODE -ne 0 -or $endpoint -notin @('npipe:////./pipe/dockerDesktopLinuxEngine','npipe:////./pipe/docker_engine') -or $env:DOCKER_HOST) {
-        throw '请使用本机 Docker Desktop 的 Linux 容器环境，并清除外部 DOCKER_HOST 设置。'
+    if ($env:DOCKER_HOST) {
+        throw '请清除外部 DOCKER_HOST 设置后再启动本机站点。'
+    }
+    try {
+        $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
+        if ($LASTEXITCODE -ne 0 -or -not $endpoint) { throw 'context' }
+    } catch {
+        throw '无法读取 Docker 上下文。请确认 Docker Desktop 能正常运行，检查内存和磁盘空间后重试。'
+    }
+    if ($endpoint -notin @('npipe:////./pipe/dockerDesktopLinuxEngine','npipe:////./pipe/docker_engine')) {
+        throw '请切换到本机 Docker Desktop 的 Linux 容器环境。'
     }
     # Windows PowerShell 5.1 turns redirected native stderr into a terminating error under Stop.
     $ErrorActionPreference = 'Continue'
@@ -56,17 +66,86 @@ function Get-ZhiyePort {
     if (Test-ZhiyeListener $port) { return $port }
 }
 
+function Get-ZhiyeModelDirectory {
+    # Ask Compose to resolve .env, process overrides and relative paths just as it will for up.
+    # The worker's configuration excludes the API credentials. Never print the resolved JSON.
+    $previous = [Console]::OutputEncoding
+    $ErrorActionPreference = 'Continue'
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $json = docker @compose config --format json worker 2>$null
+        if ($LASTEXITCODE -ne 0) { throw 'Compose config' }
+        $ErrorActionPreference = 'Stop'
+        $config = ($json -join [Environment]::NewLine) | ConvertFrom-Json
+        $model = @($config.services.worker.volumes | Where-Object {
+            $_.type -eq 'bind' -and $_.target -eq '/models/bge-small-zh-v1.5' -and $_.read_only
+        })
+        if ($model.Count -ne 1 -or -not $model[0].source) { throw 'model mount' }
+        return $model[0].source
+    } catch {
+        throw '无法解析检索模型挂载。请检查 Docker Compose 版本、.env 及 compose.zhiye.yml。'
+    } finally {
+        [Console]::OutputEncoding = $previous
+    }
+}
+
+function Get-ZhiyeFileDigest([string]$Path) {
+    $file = [IO.File]::OpenRead($Path)
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($hash.ComputeHash($file)).Replace('-', '')
+    } finally {
+        $hash.Dispose()
+        $file.Dispose()
+    }
+}
+
+function Assert-ZhiyeModel {
+    $folder = Get-ZhiyeModelDirectory
+    $hint = '首次安装请按 README 运行 python tools/prepare_model.py，并核对 ZHIYE_BGE_DIR。'
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) {
+        throw "检索模型目录不存在。$hint"
+    }
+    $portable = Join-Path (Get-Location).Path '.models\bge-small-zh-v1.5'
+    $pinned = [IO.Path]::GetFullPath($folder).TrimEnd('\','/') -eq $portable
+    $files = (Get-Content -LiteralPath "$PSScriptRoot/bge.json" -Encoding UTF8 -Raw | ConvertFrom-Json).files
+    if ($pinned) {
+        $required = $files.PSObject.Properties.Name
+    } else {
+        $required = @('config.json', 'model.safetensors')
+        if (-not (Test-Path -LiteralPath (Join-Path $folder 'tokenizer.json') -PathType Leaf)) {
+            $required += 'vocab.txt'
+        } else { $required += 'tokenizer.json' }
+    }
+    foreach ($name in $required) {
+        $path = Join-Path $folder $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+            throw "检索模型文件缺失或为空 $name。$hint"
+        }
+        if ($pinned -and (Get-ZhiyeFileDigest $path) -ne $files.$name) {
+            throw "检索模型文件校验失败 $name。请保留原目录，检查模型版本或重新准备干净目录。"
+        }
+    }
+    if ($pinned) { Write-Host '本地检索模型版本和文件校验通过。' }
+    else { Write-Host '自定义检索模型的必需文件存在，未核对版本。' }
+}
+
 function Start-ZhiyeSite {
-    if (-not (Test-Path -LiteralPath '.env' -PathType Leaf)) { throw '项目目录中缺少 .env，请先恢复本机配置。' }
+    if (-not (Test-Path -LiteralPath '.env' -PathType Leaf)) { throw '项目目录中缺少 .env。首次安装请运行 Copy-Item env.example .env，已有书库请恢复原配置。' }
     # Only this child process uses the project's model settings.
     $env:DEEPSEEK_API_KEY = $null
     $env:DEEPSEEK_BASE_URL = $null
     $env:FINRAG_MODEL = $null
     $compose = @('compose','-p','zhiye','--env-file','.env','-f','compose.zhiye.yml')
     Start-ZhiyeEngine
+    Assert-ZhiyeModel
+    if ($CheckOnly) {
+        Write-Host '启动环境检查通过。未构建或启动站点，未调用在线模型。'
+        return
+    }
     Write-Host '正在启动知页，首次构建耗时较长…'
     docker @compose up -d --build --wait --wait-timeout 240 | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw '启动失败。请查看上方报错，检查端口占用、模型目录和 Docker 状态。' }
+    if ($LASTEXITCODE -ne 0) { throw '启动失败。若拉取或安装超时，请检查 Docker Hub、Debian、PyTorch 与 PyPI 的网络连接。若网页端口被占用，请检查 ZHIYE_PORT。' }
     foreach ($attempt in 1,2) {
         foreach ($poll in 1..5) {
             $port = Get-ZhiyePort

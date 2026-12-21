@@ -18,7 +18,11 @@ function docker {
     $script:calls += $line
     $global:LASTEXITCODE = 0
     switch -Wildcard ($line) {
-        'context inspect *' { return 'npipe:////./pipe/dockerDesktopLinuxEngine' }
+        'context inspect *' {
+            if ($script:case -eq 'context-fail') { $global:LASTEXITCODE = 1; return }
+            if ($script:case -eq 'remote') { return 'tcp://example.invalid:2376' }
+            return 'npipe:////./pipe/dockerDesktopLinuxEngine'
+        }
         'info *' {
             if ($script:case -eq 'windows') { return 'windows' }
             if ($script:case -like 'cold*' -and -not $script:started) { $global:LASTEXITCODE = 1; return }
@@ -28,6 +32,17 @@ function docker {
             $script:started = $true
             if ($script:case -eq 'cold-fail') { $global:LASTEXITCODE = 1 }
             return
+        }
+        'compose -p zhiye --env-file .env -f compose.zhiye.yml config --format json worker' {
+            if ($script:case -eq 'bad-config') { $global:LASTEXITCODE=1; return }
+            $folder = switch ($script:case) {
+                'missing-folder' { 'missing' }
+                'partial' { 'partial' }
+                'bad-hash' { '.models/bge-small-zh-v1.5' }
+                default { 'custom' }
+            }
+            $bind = @{type='bind'; target='/models/bge-small-zh-v1.5'; source=(Join-Path $PWD $folder); read_only=$true}
+            return (@{services=@{worker=@{volumes=@($bind)}}} | ConvertTo-Json -Depth 7)
         }
         'compose -p zhiye --env-file .env -f compose.zhiye.yml up -d --build --wait --wait-timeout 240' {
             if ($script:case -eq 'build-fail') { $global:LASTEXITCODE = 1 }
@@ -66,16 +81,39 @@ function Assert-ZhiyeCase($Name, $Success, $Repairs, $Checks, $Started = $false)
         $script:started -ne $Started -or $reason -like 'unexpected*') {
         throw "Failed $Name ($ok / $script:repairs / $script:checks / $script:started) $reason"
     }
+    if ($Name -eq 'context-fail' -and ($reason -like '*DOCKER_HOST*' -or $script:calls.Count -ne 1)) {
+        throw "Unexpected context diagnosis: $reason"
+    }
+    if ($Name -eq 'bad-hash' -and $reason -notlike '*1_Pooling/config.json*') { throw "Hash check: $reason" }
+    if ($Name -eq 'partial' -and $reason -notlike '*model.safetensors*') { throw "File check: $reason" }
     if ($Name -eq 'missing-env') {
         if ($script:calls.Count) { throw 'Docker invoked without project configuration' }
     } elseif ($env:DEEPSEEK_API_KEY -or $env:DEEPSEEK_BASE_URL -or $env:FINRAG_MODEL) { throw 'model override' }
 }
 Assert-ZhiyeCase missing-env $false 0 0
 New-Item -ItemType File -Path '.env' | Out-Null
+foreach ($folder in 'partial','custom','.models/bge-small-zh-v1.5') {
+    New-Item -ItemType Directory -Path "$folder/1_Pooling" -Force | Out-Null
+    $manifest = Get-Content "$PSScriptRoot/../tools/bge.json" -Raw | ConvertFrom-Json
+    foreach ($name in $manifest.files.PSObject.Properties.Name) {
+        if ($folder -eq 'partial' -and $name -eq 'model.safetensors') { continue }
+        Set-Content -LiteralPath "$folder/$name" -Value 'fixture'
+    }
+}
+foreach ($caseName in 'missing-folder','partial','bad-hash','bad-config') {
+    Assert-ZhiyeCase $caseName $false 0 0
+    if ($script:calls -match ' up ') { throw "startup attempted after failed check: $caseName" }
+}
+$CheckOnly = $true
+Assert-ZhiyeCase healthy $true 0 0
+if ($script:calls -match ' up ') { throw 'check started the site' }
+$CheckOnly = $false
 Assert-ZhiyeCase healthy $true 0 1
 Assert-ZhiyeCase cold $true 0 1 $true
 Assert-ZhiyeCase cold-fail $false 0 0 $true
 Assert-ZhiyeCase windows $false 0 0
+Assert-ZhiyeCase context-fail $false 0 0
+Assert-ZhiyeCase remote $false 0 0
 Assert-ZhiyeCase build-fail $false 0 0
 Assert-ZhiyeCase missing $true 1 6
 Assert-ZhiyeCase delayed $true 0 3

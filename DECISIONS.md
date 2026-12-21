@@ -9,6 +9,7 @@
 
 | 日期 | 纠结什么 | 采用了 | 行业来源 | 为什么不选别的 |
 |---|---|---|---|---|
+| 2026-12-21 | 如何验证全新部署 | 固定检索模型版本并逐件校验，按需在独立 Ubuntu 机器无缓存构建和恢复 | [模型版本](https://huggingface.co/BAAI/bge-small-zh-v1.5/tree/7999e1d3359715c523056ef9478215996d62a620) · [GitHub 托管环境](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) | 本机缓存会掩盖依赖缺失。将大体积联网构建独立于普通单测，避免每次提交重复下载。 |
 | 2026-12-21 | 搜书用完轮次仍没有答案时怎么办 | 单轮有明确资料范围、只执行过搜书且有可追溯片段时，最后一次调用保留给回答。按来源身份和版本去重，完整工具轨迹仍留在原图中 | [LangChain 自定义中间件](https://docs.langchain.com/oss/python/langchain/middleware/custom) · [模型上下文](https://docs.langchain.com/oss/python/langchain/context-engineering) | 达到上限后再搜也没有剩余调用来阅读结果。提前停止可能丢掉多跳线索。覆盖下行仅做实验的决策，混合工具与历史对话仍保留原流程 |
 | 2026-12-21 | 如何区分引文命中和事实成立 | 普通问答与查证共用事实约束。评测按引文组检查日期、时刻及部分归属，单列题面条件与生效规则，风险留给复核 | [Ragas 忠实度](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/) · [LangSmith RAG 评测](https://docs.langchain.com/langsmith/evaluate-rag-tutorial) | 独立评估事实与材料的关系。具体规则为本地实现，未接入额外模型评委，不能根据关键词一致断定语义成立 |
 | 2026-12-21 | 日期和班次相近的记录挤占结果时如何找齐证据 | 在已选资料的候选内核对日期、班次与对象，同书有匹配记录时才替换冲突项。首次工具搜索若仅缩写原问题，可恢复原问。保留 `--baseline` 对照 | [Sentence Transformers 两阶段检索](https://www.sbert.net/examples/sentence_transformer/applications/retrieve_rerank/README.html) | 增加返回条数会带入更多相似记录。候选校正是本项目的中文启发式规则，不能推断跨期效力或保证所有证据齐全 |
