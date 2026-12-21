@@ -14,8 +14,11 @@ from typing import Any
 
 from source_identity import identity
 
-# 与 static/index.html 的 CITE_RE 同形
-CITE_RE = re.compile(r"\[([^\]\n]+?)\s+p\.\s*(\d+)\]")
+# Match paired delimiters without rewriting the raw answer, identifier or page.
+CITE_RE = re.compile(
+    r"(?:\[(?=[^\[\]［］\r\n]*\])|［(?=[^\[\]［］\r\n]*］))"
+    r"([^\[\]［］\r\n]+?)[ \t　]+p\.[ \t　]*(\d+)[\]］]"
+)
 
 UNKNOWN_CITE_NOTE = (
     "\n\n【引用校验】回答中有 {n} 处出处无法核实：{items}。"
@@ -32,7 +35,7 @@ def tool_label(hit: dict) -> str:
     if hit.get("ambiguous") or not hit.get("id") or not hit.get("page"):
         return ""
     tag = citation_label(hit)
-    if any(c in str(hit["id"]) for c in "[]\r\n") or not CITE_RE.fullmatch(tag):
+    if any(c in str(hit["id"]) for c in "[]［］\r\n") or not CITE_RE.fullmatch(tag):
         return ""
     return f" {tag}"
 

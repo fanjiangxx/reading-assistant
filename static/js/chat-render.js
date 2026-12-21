@@ -4,6 +4,7 @@ import { openEvidence, renderHits } from "./evidence.js";
 import { queueAnswer } from "./answer.js";
 import { bindPreview, paintRich, stripCiteNote } from "./markdown.js";
 import {
+  CITE_RE,
   MAX_CACHED_RUNS,
   button,
   clearEvidence,
@@ -441,7 +442,7 @@ export function bindThreadScroll() {
 
 function needsProjection(raw,record,hits) {
   if (record && (hits?.length || record.turn_id || record.answer_version || record.sources)) return true;
-  const prose=raw.replace(/\[[^\]\n]+?\s+p\.\s*\d+\]/gu,"");
+  const prose=raw.replace(CITE_RE,"");
   return /[\x60\\$<]|\]\(|^(\s*\|| {4}|\t|~~~)|\]\s*\[.*\]:/mu.test(prose) || /\]\(|^ {0,3}\[[^\]]+\]:/mu.test(raw);
 }
 

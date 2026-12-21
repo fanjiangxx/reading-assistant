@@ -70,6 +70,9 @@ def _ref(label: str, source: dict, prose: str, text: str) -> dict:
     ref = {"source_id": source["id"], "label": label, "support": None}
     phrases = sorted((s.strip() for s in _PHRASE.split(prose)), key=len, reverse=True)
     for quote in phrases:
+        # A bold or italic wrapper belongs to the answer, not to the source.
+        if quote not in source["text"] and (emphasis := re.fullmatch(r"(\*{1,3})([^*]+)\1", quote)):
+            quote = emphasis[2].strip()
         if 4 <= len(quote) <= 180 and quote in text and (start := unique_start(source["text"], quote)) is not None:
             if not continuous(source.get("window_breaks", ()), start, start + len(quote)):
                 continue

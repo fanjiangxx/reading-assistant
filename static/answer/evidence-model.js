@@ -1,5 +1,5 @@
 // Tag recognition alone grants no inline action. Only an AST text range can do that.
-export const CITE_RE = /\[([^\]\n]+?)\s+p\.\s*(\p{Decimal_Number}+)\]/gu;
+export const CITE_RE = /(?:\[(?=[^\[\]［］\r\n]*\])|［(?=[^\[\]［］\r\n]*］))([^\[\]［］\r\n]+?)[ \t　]+p\.[ \t　]*(\p{Decimal_Number}+)[\]］]/gu;
 const nonempty = value => typeof value === "string" && value.trim().length > 0;
 const array = value => Array.isArray(value) ? value : [];
 function pageOf(row) {

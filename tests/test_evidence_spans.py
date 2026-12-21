@@ -145,3 +145,16 @@ def test_history_and_review_keep_row_offsets_and_ownership(desk, route):
     assert reviewed["scope"] == ["B"]
     assert proof.history(desk)[1]["meta"]["evidence_v1"] == data
     proof.sdk.check_usage(desk, 3 if route == "/tutor" else 2)
+
+
+def test_fullwidth_labels_keep_unicode_offsets_and_markdown_boundaries():
+    tag = "［A_001 p.3］"
+    quote = "仅属甲方原文"
+    answer = f"🌙：**{quote}**。{tag}\n另一句。{B}"
+    data = check(answer, [(answer.splitlines()[0], "A"), (answer.splitlines()[1], "B")])
+    ref = data["claims"][0]["refs"][0]
+    assert ref["label"] == tag
+    assert ref["quote"] == quote
+    for raw in (f"示例 `{tag}`", f"示例 [{tag}](book)", f"示例 ${tag}$",
+                f"~~~\n{tag}\n~~~", f"来源：{tag}", "仅属甲方原文［A_001 p.4］"):
+        assert not any(s["cited"] for s in parse(raw)["sources"]), raw

@@ -153,7 +153,7 @@ export function accountKey(name) {
   return name+":"+id;
 }
 
-export const CITE_RE = /\[([^\]\n]+?)\s+p\.\s*(\p{Decimal_Number}+)\]/gu;
+export const CITE_RE = /(?:\[(?=[^\[\]［］\r\n]*\])|［(?=[^\[\]［］\r\n]*］))([^\[\]［］\r\n]+?)[ \t　]+p\.[ \t　]*(\p{Decimal_Number}+)[\]］]/gu;
 
 export const DEFERRED_EXT = /\.(mobi|azw3?)$/i;
 

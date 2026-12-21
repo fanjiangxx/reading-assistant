@@ -72,6 +72,7 @@
 .source-status {display:block;color:var(--muted);font-size:11px;margin-top:4px}
 #evidence-body {padding:14px 20px;font-size:15px}
 #evidence-hit {background:color-mix(in srgb,var(--glow) 66%,transparent)}
+#evidence-hit .quote-context {background:color-mix(in srgb,var(--glow) 65%,transparent);color:var(--ink)}
 #evidence-hit mark {background:var(--glow);color:var(--ink);font-weight:650;box-shadow:inset 0 -2px var(--amber)}
 #relation-status,#proof-hint {font:11px/1.55 var(--sans);color:var(--muted);overflow-wrap:anywhere}
 #relation-status:not(:empty) {padding:5px 14px}

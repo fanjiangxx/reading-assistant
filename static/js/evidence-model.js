@@ -26,7 +26,7 @@ export function indexSourceLists(view,input) {
     collect(node);
     const original=raw.slice(node.from,node.to);
     for (const line of original.matchAll(/[^\r\n]+/gu)) {
-      if (!line[0].includes("[")) continue;
+      if (!/[\[［]/u.test(line[0])) continue;
       const tags=resolveCitations(line[0],input.hits).items;
       if (!tags.length) continue;
       let tail=0,title="";

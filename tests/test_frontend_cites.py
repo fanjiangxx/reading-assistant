@@ -23,8 +23,13 @@ modules.set("./reading-layout.js",load("reading-layout"));
 const evidence = load("evidence");
 await evidence.link(id => modules.get(id));
 await evidence.evaluate();
+const deployed = load("../answer/evidence-model");
+await deployed.link(()=>{ throw Error("unexpected dependency"); });
+await deployed.evaluate();
 const results = samples.map(({answer,hits})=>{
   const {items,unknown,mismatches} = evidence.namespace.resolveCitations(answer,hits);
+  const projected = deployed.namespace.resolveCitations(answer,hits);
+  if (JSON.stringify(projected.items) !== JSON.stringify(items)) throw Error(answer);
   return {unknown,mismatches,ids:items.map(c=>c.hit?.id || null)};
 });
 console.log(JSON.stringify(results));
@@ -49,6 +54,10 @@ def test_desk_and_guard_resolve_the_same_tags():
         ("[ht p.2] [ht p. 2] [ghost p.2] [ghost p.2]", [None] * 4),
         ("[epub_161 p. 3] [161 p.3] [161 p.4]", ["A_epub_161", None, None]),
         ("[23 p.2] [123 p.02] [123 p.2]", [None, None, "B_123"]),
+        ("🌙［ht p.7］ [aq p.2]［B_ht p.2］", ["ht", "aq", "B_ht"]),
+        ("［ht p.2］［161 p.3］［ghost p.2］", [None, None, None]),
+        ("［ht p.7] [ht p.7］ ［ht p.７］", [None]),
+        ("［普通文本］ ［ht p. 7］ [aq p.2]", ["ht", "aq"]),
         ("[a&b p.8] [B_ht p.2] [aq p.2]", ["a&b", "B_ht", "aq"]),
         ("[  ht  p.7] [ht p. 7] [no\nmatch p.3]", ["ht", "ht"]),
     ]
@@ -60,3 +69,43 @@ def test_desk_and_guard_resolve_the_same_tags():
         assert result["unknown"] == report["unknown_cites"], answer
         assert result["mismatches"] == report["page_mismatches"], answer
         assert result["ids"] == ids, answer
+
+
+def test_highlight_keeps_the_exact_quote_inside_one_bounded_context():
+    result = run_browser(r"""
+import fs from "node:fs";
+import vm from "node:vm";
+class Element {
+  constructor() {this.nodes=[]}
+  setAttribute() {}
+  append(...parts){this.nodes.push(...parts)}
+  replaceChildren(...parts){this.nodes=parts}
+  set textContent(value){this.nodes=[value]}
+  get textContent(){return this.nodes.map(n=>typeof n==="string"?n:n.textContent).join("")}
+}
+const context=vm.createContext({document:{createElement:()=>new Element()}});
+const layout=new vm.SourceTextModule(fs.readFileSync("static/js/reading-layout.js","utf8"),{context});
+await layout.link(()=>{throw Error("unexpected dependency")});
+await layout.evaluate();
+const quote="原定九点开门";
+function review(text,points=[],exact=true){
+  const mark=new Element();
+  mark.textContent=text;
+  const focus=layout.namespace.markSource(mark,quote,points,exact);
+  if (mark.textContent!==text) throw Error("source changed");
+  const context=mark.nodes.find(n=>n.className==="quote-context");
+  return [focus===mark ? null : focus.textContent,context?.textContent??null];
+}
+console.log(JSON.stringify([
+  review("前一句。🌙原定九点开门，改为九点四十。无关句。"),
+  review("原定九点开门，改为九点四十",[6]),
+  review("原定九点开门，"+"长".repeat(200)),
+  review("原定九点开门；原定九点开门",[],false),
+]));
+""")
+    assert result == [
+        ["原定九点开门", "🌙原定九点开门，改为九点四十"],
+        ["原定九点开门", None],
+        ["原定九点开门", None],
+        [None, None],
+    ]

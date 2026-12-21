@@ -12,7 +12,7 @@ from tests.replay_desk import static_files
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "static/answer"
 SOURCES = {
-    "evidence-model.js": "1944459429a02c9c0d473fc6721c5e9822549d7f4e7255be4ff9aba557f98dad",
+    "evidence-model.js": "07076eb4bf454190f82b3c7a28cf87db60674b4f67819c40acc027156f815dd4",
     "test_evidence_model.py": "7e9922d79946f3a4df389dd71bc2fee89188e22a17e71dc049b6038c89f9087b",
     "test_evidence_model.mjs": "5e23e11157d17cc82e4c3f3b4135de553636524cba849636eb4770ea5d24a319",
     "answer-tree.js": "a67c33dbf2a4c1a58a4b7578101b4ff817f786e6979ae104b2ae9d468b4c03c8",
@@ -27,8 +27,8 @@ SOURCES = {
 }
 ASSETS = {
     "answer-NM6U7OPI.js": "1acc3aeab271c2130aa7eb71c94f60b584818eb470e5ed5bc869bb5b8f8c7843",
-    "evidence-model.js": "1944459429a02c9c0d473fc6721c5e9822549d7f4e7255be4ff9aba557f98dad",
-    "manifest.json": "901eeba23d7da90bca6b28737666883bfa28396563a04220052fe30d2c5aaa79",
+    "evidence-model.js": "07076eb4bf454190f82b3c7a28cf87db60674b4f67819c40acc027156f815dd4",
+    "manifest.json": "7ceb6de785bcdcf5287f0e9d54b5140dd7bf76b5935aa632dcfac17e7ea63c6d",
     "NOTICES.txt": "f8675690f6bddd44a3cbb814eca37b97323539bf6f0feece228996a54a023072",
     "part-AYHZPDM5.js": "9dbaaa1b267ebd74b96fc498735a78d76804f1e96e532871291c937cf83694e7",
     "part-MBUL5SJA.js": "049408c617dccce6a7546afd21a31df29e6219b9cce385240f68676d280588c3",

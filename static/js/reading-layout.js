@@ -117,6 +117,20 @@ export function tableMarkdown(grid) {
   return rows.map(row=>"| "+row.join(" | ")+" |").join("\n");
 }
 
+// Keep exact offsets for quoting. Tint only the enclosing sentence in this source fragment.
+function contextualMark(chars,anchor,stop,lo,hi,focus) {
+  const boundary=i=>/[。！？；!?;\r\n|]/u.test(chars[i]) ||
+    (chars[i]==="." && (i+1===hi || /\s/u.test(chars[i+1])));
+  let left=anchor,right=stop;
+  while (left>lo && !boundary(left-1) && stop-left<=180) left--;
+  while (right<hi && !boundary(right-1) && !boundary(right) && right-left<=180) right++;
+  if (right-left>180 || (left===anchor && right===stop)) return [anchor,focus,stop];
+  const context=document.createElement("span");
+  context.className="quote-context";
+  context.append(chars.slice(left,anchor).join(""),focus,chars.slice(stop,right).join(""));
+  return [left,context,right];
+}
+
 export function markSource(mark,quote,points,exact) {
   const text=mark.textContent;
   if (mark.querySelector?.("table,.reading-wrap") && !points.length) return sourceGridFocus(mark,exact && quote);
@@ -129,8 +143,10 @@ export function markSource(mark,quote,points,exact) {
     if (start<=anchor && anchor+Array.from(quote).length<=end) {
       focus=document.createElement("mark");
       focus.textContent=quote;
-      parts.push(chars.slice(start,anchor).join(""),focus);
-      start=anchor+Array.from(quote).length;
+      const stop=anchor+Array.from(quote).length;
+      const [from,node,to]=contextualMark(chars,anchor,stop,start,end,focus);
+      parts.push(chars.slice(start,from).join(""),node);
+      start=to;
     }
     if (start<end) parts.push(chars.slice(start,end).join(""));
     if (end<chars.length) {

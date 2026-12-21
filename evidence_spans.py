@@ -65,7 +65,7 @@ def _boundaries(text: str) -> Iterator[int]:
             if not stack:
                 terminal = view[i - 1] in "。！？!?."
                 view[first:i + 1] = " " * (i + 1 - first)
-                if terminal and text[i + 1:].lstrip().startswith("["):
+                if terminal and text[i + 1:].lstrip().startswith(("[", "［")):
                     view[i] = "。"
         elif char in _PAIRS:
             stack.append((_PAIRS[char], i))
