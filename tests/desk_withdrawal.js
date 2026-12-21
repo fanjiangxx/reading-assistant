@@ -176,7 +176,13 @@ await selected("reject","account-wins",async d=>{
 await test("transport","unicode",async d=>{
   const quote="首行 \n  é"+"山".repeat(791)+"🌊末";
   const doc={...revised,version:rev,text:quote};await jump(d,peer);await jump(d,doc);
-  pick(d,quote);await send(d);sent(d,quote.slice(0,799));
+  pick(d,quote);await send(d);
+  assert.equal(d.wire.length,0);
+  assert.equal(d.snap().draft,question);
+  assert.match(d.snap().toast,/800/);
+  const exact=quote.slice(0,-1);
+  assert.equal(Array.from(exact).length,800);
+  pick(d,exact);await send(d);sent(d,exact);
   assert.equal(versionHeader(d),rev);
 });
 await selected("transport","mismatch",async d=>{
