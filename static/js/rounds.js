@@ -123,7 +123,10 @@ export async function receivedRound(run) {
 }
 
 export async function finishedRound(run,messages) {
-  const {stopId:id,digest,receipt,turn}=run;
+  const {receipt,turn}=run;
+  const fromReceipt=run.disconnected && !run.committed && turn && receipt;
+  const id=fromReceipt ? receipt.question_id : run.stopId;
+  const digest=fromReceipt ? receipt.answer_version : run.digest;
   if (!validId(id) || !digest || run.invalidRound || turn && turn.question_id!==id ||
       receipt && (receipt.question_id!==id || receipt.answer_version!==digest)) return null;
   const rows=await projectRounds(messages);

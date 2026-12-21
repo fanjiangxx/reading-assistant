@@ -59,7 +59,7 @@ function retryStop(run) {
 }
 
 export async function stopRun(run) {
-  if (!live(run) || run.stopping) return;
+  if (!live(run) || run.stopping || run.recovery) return;
   if (run.committed) {
     if (visible(run)) showToast("回答已保存，正在接收剩余内容");
     return;
@@ -98,7 +98,8 @@ export async function stopRun(run) {
 }
 
 async function verifiedAnswer(run) {
-  if (!run.stopId || !run.digest || !window.crypto?.subtle) return null;
+  if (!window.crypto?.subtle || run.invalidRound) return null;
+  if (run.committed && (!run.stopId || !run.digest)) return null;
   const params = new URLSearchParams({session_id:run.sid, doc_id:run.docId});
   const {body,ok} = await boundedRequest("/sessions/messages?" + params, "GET");
   if (!ok || !Array.isArray(body?.messages) || "ok" in body && body.ok!==true ||
@@ -168,7 +169,8 @@ async function complete(run,status) {
 function failStorage(run,issue) {
   run.sessionIssue=issue;
   run.outcome="error";
-  returnQuestion(run);
+  // A retry could repeat a tool write even when the chat transcript is unavailable.
+  if (!run.noteWriteReported) returnQuestion(run);
   finalizeRun(run,"error");
 }
 
@@ -388,8 +390,12 @@ export function bindRun(run, url, payload, pending) {
     if (run.noteStatus || !["unconfirmed", "incomplete", "failed", "invalid", "saved"].includes(result?.status)) return;
     run.noteStatus = result.status;
     run.pendingNoteNotice = ["unconfirmed", "incomplete", "saved"].includes(result.status);
+    if (run.pendingNoteNotice) run.noteWriteReported = true;
   });
-  listen("notes", () => refreshNotes());
+  listen("notes", () => {
+    run.noteWriteReported = true;
+    refreshNotes();
+  });
   listenJson("near_miss", (hits) => {
     run.nearMiss = Array.isArray(hits) ? hits : [];
     if (isCurrent()) renderSourcesFor(run);
@@ -408,6 +414,11 @@ export function bindRun(run, url, payload, pending) {
       return;
     }
     if (run.stopping || run.stopFailed) return;
+    // The server persists before receipt. A lost final event still needs history confirmation.
+    if (run.turn && run.receipt?.answer_version && !run.invalidRound) {
+      recoverTail(run);
+      return;
+    }
     run.answer += run.noteStatus === "saved"
       ? "\n\n（连接中断，回答记录尚未确认）"
       : "\n\n（连接中断，保存未确认）";
