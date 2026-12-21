@@ -1,3 +1,4 @@
+import { pairLibrary } from "./docking.js";
 import { syncReading, bindReading, bindDivider, panes, workspaceColumns, panel, readPrefs, savePrefs, toggleFocus } from "./layout.js";
 import { icon, landscape, populateIcons } from "./illustrations.js";
 import { bindWorkbench } from "./workbench.js";
@@ -31,7 +32,8 @@ function buttonLabel(button, name, selected) {
 }
 
 function markNavigation() {
-  const notebook=$("#note-sheet").classList.contains("open");
+  const note=$("#note-sheet").classList;
+  const notebook=note.contains("open") && !note.contains("in-place");
   $(".primary [data-go=reader]").setAttribute("aria-pressed",!notebook && view==="desk");
   $(".primary [data-go=library]").setAttribute("aria-pressed",!notebook && view==="library");
 }
@@ -46,6 +48,7 @@ function paint() {
     document.dispatchEvent(new Event("reading-leave"));
   }
   root.dataset.panel=visible;
+  syncShelf();
   root.style.setProperty("--proof",fitted.proof+"px");
   readerBody.style.setProperty("--page-inset-reduction",visible==="all" && fitted.proof?fitted.squeeze/2+"px":"0px");
   syncReading(prefs);
@@ -102,11 +105,21 @@ function navigate(target, reveal=true) {
 
 function setShelf(which) {
   shelf = which;
-  $("#books-pane").hidden = shelf !== "books";
-  $("#notes-pane").hidden = shelf !== "notes";
-  all("[data-shelf]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.shelf===shelf));
+  if (root.dataset.panel==="library" && innerWidth>=980) expanded=which;
+  syncShelf();
 }
-
+let expanded="";
+function syncShelf() {
+  const wide=root.dataset.panel==="library" && innerWidth>=980 && !!state.currentUser;
+  const dual=wide && !expanded;
+  root.toggleAttribute("data-dual",dual);
+  const back=$("#library-pair");
+  if (back) back.hidden=!wide || dual;
+  $("#books-pane").hidden = !dual && (wide?expanded:shelf)!=="books";
+  $("#notes-pane").hidden = !dual && (wide?expanded:shelf)!=="notes";
+  all("[data-shelf]").forEach(b=>b.setAttribute("aria-pressed",String(dual || b.dataset.shelf===(wide?expanded:shelf))));
+  state.alignEditor?.();
+}
 function search() {
   const list = all(".book-node");
   const q = $("#book-search").value.trim().toLowerCase();
@@ -139,6 +152,7 @@ function bookChanged() {
 }
 
 function bindShelf() {
+  pairLibrary($,()=>{expanded="";syncShelf();});
   all("[data-shelf]").forEach(b=>b.onclick=()=>setShelf(b.dataset.shelf));
   const noteSearch=$("#note-search"), notes=$("#notes-list");
   const category=document.createElement("select");
@@ -328,7 +342,7 @@ function bindOverlays() {
     const target = overlays.find(([id])=>$("#"+id).classList.contains("open"));
     if (target && !shown) previous = document.activeElement;
     if (target?.[0] === "auth-gate" && $("#settings").open) $("#settings").close();
-    $(".app").inert = !!target;
+    $(".app").inert = !!target && !(target[0]==="page-sheet" && $("#page-sheet").classList.contains("docked"));
     for (const [id] of overlays) $("#"+id).inert = id!==target?.[0];
     if (target === shown) return;
     shown=target;

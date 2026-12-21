@@ -16,7 +16,7 @@ STATIC = Path(__file__).resolve().parents[1] / "static"
 STYLES = "notebook clips desk dialogs preferences reading sidebar workspace workbench answer"
 SCRIPTS = (
     "account-stream passage-history app auth chat-render chat-stream chat desk evidence illustrations layout library "
-    "markdown model-settings credentials notes journal notebook collect note-links note-context note-navigation select-turns page-preview position reader rounds scope sessions state upload "
+    "markdown model-settings credentials notes journal notebook collect note-links note-context note-navigation select-turns page-layout page-preview position reader rounds scope sessions state upload "
     "docking reading-layout clips reading-view split-layout workbench answer relations evidence-model"
 )
 ANSWER_ASSETS = frozenset({

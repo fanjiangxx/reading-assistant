@@ -190,3 +190,42 @@ export function bindColumns(grid,choose,save) {
   }
   return {arrange,locate,get order(){return order}};
 }
+
+export function pairLibrary($,restore) {
+  const pair=document.createElement("button"), divider=document.createElement("div");
+  pair.id="library-pair";
+  pair.textContent="并排";
+  pair.hidden=true;
+  pair.onclick=restore;
+  $("#open-import").before(pair);
+  divider.id="library-divider";
+  divider.tabIndex=0;
+  divider.setAttribute("role","separator");
+  divider.setAttribute("aria-label","调整书籍与笔记宽度");
+  divider.setAttribute("aria-orientation","vertical");
+  divider.setAttribute("aria-valuemin","35");
+  divider.setAttribute("aria-valuemax","65");
+  let size;
+  function set(value) {
+    size=Math.max(35,Math.min(65,Math.round(value)));
+    divider.setAttribute("aria-valuenow",size);
+    $("#shelf").style.setProperty("--books",size+"%");
+  }
+  set(50);
+  divider.onpointerdown=e=>divider.setPointerCapture(e.pointerId);
+  divider.onpointermove=e=>{
+    if (!divider.hasPointerCapture(e.pointerId)) return;
+    const left=$("#books-pane").getBoundingClientRect().left;
+    set(100*(e.clientX-left)/($("#notes-pane").getBoundingClientRect().right-left));
+  };
+  divider.ondblclick=()=>set(50);
+  divider.onkeydown=e=>{
+    if (["ArrowLeft","ArrowRight","Enter"].includes(e.key)) {
+      e.preventDefault();
+      set(e.key==="Enter"?50:size+(e.key==="ArrowLeft"?-3:3));
+    }
+  };
+  $("#notes-pane").before(divider);
+  document.addEventListener("account-clearing",()=>{restore();set(50);});
+
+}

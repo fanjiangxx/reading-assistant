@@ -1,9 +1,9 @@
 /* Full-height notebook within the reader's navigation. */
 #note-sheet {display:none;flex:1;min-height:0;grid-template-columns:clamp(285px,26vw,392px) minmax(0,1fr);background:var(--card)}
 #note-sheet.open {display:grid}
-.app:has(#note-sheet.open) :is(.workspace-main,.mobile-tabs,.desk-tools) {display:none}
-.app:has(#note-sheet.open) .masthead {display:flex}
-.app:has(#note-sheet.open) .primary [data-go] {background:none;color:var(--muted);font-weight:400}
+.app:has(#note-sheet.open:not(.in-place)) :is(.workspace-main,.mobile-tabs,.desk-tools) {display:none}
+.app:has(#note-sheet.open:not(.in-place)) .masthead {display:flex}
+.app:has(#note-sheet.open:not(.in-place)) .primary [data-go] {background:none;color:var(--muted);font-weight:400}
 .note-controls {display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:10px}
 .note-controls button {padding:6px 8px;min-height:34px;color:var(--mark);font-size:14px}
 .note-controls button:hover {background:var(--mark-soft)}
@@ -121,7 +121,7 @@
   #journal-bar {min-height:40px;padding-block:2px}
 }
 
-.app:has(#note-sheet.open) .primary [data-go]::after {display:none}
+.app:has(#note-sheet.open:not(.in-place)) .primary [data-go]::after {display:none}
 #journal-actions .glyph {width:19px;height:19px}
 #journal-actions button[aria-label="版本历史"] {padding-inline:8px}
 #journal-bar .journal-tools {overflow-wrap:anywhere}
@@ -191,7 +191,7 @@
   .app .journal-notice {top:3px}
 }
 @media (max-height:400px) and (max-width:1023px) {
-  [data-panel=chat] .app:not(:has(#note-sheet.open)) .journal-notice {
+  [data-panel=chat] .app:not(:has(#note-sheet.open:not(.in-place))) .journal-notice {
     position:static;align-self:center;margin:2px auto;flex:none
   }
 }
@@ -199,7 +199,7 @@
 
 
 @media (min-width:1024px) {
-  .app:has(.view-strip:not([hidden])):not(:has(#note-sheet.open)) .journal-notice {bottom:60px}
+  .app:has(.view-strip:not([hidden])):not(:has(#note-sheet.open:not(.in-place))) .journal-notice {bottom:60px}
 }
 @media (max-width:445px) {
   .app:has(.journal-notice) #focus-mode span {display:none}
@@ -211,4 +211,19 @@
   align-self:flex-start;width:min(100%,460px);margin-top:7px;min-height:32px;padding:3px 6px;
   color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;
   font-size:13px;text-overflow:ellipsis
+}
+
+#note-sheet.open.in-place {position:fixed;z-index:9;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);overflow:hidden;container-type:inline-size}
+#note-sheet.in-place :is(#journal-show,#journal-list) {display:none}
+#note-sheet.in-place #journal-page {display:flex;min-height:0;flex-direction:column}
+#note-sheet.in-place #journal-scroll {flex:1;min-height:0}
+#note-sheet.in-place #journal-bar {padding:5px 9px;flex-wrap:wrap;gap:4px}
+#note-sheet.in-place #journal-paper {padding:14px clamp(14px,4cqw,40px)}
+#note-sheet.in-place #journal-text {min-height:160px;height:calc(100dvh - 370px)}
+#notes-list button.entry-more {width:26px;flex:none;display:inline-flex;align-items:center;justify-content:center;padding:0;height:34px}
+#notes-list button.entry-more:hover {background:var(--mark-soft);color:var(--mark)}
+@container (max-width:430px) {
+  #journal-bar button {padding:5px;font-size:14px}
+  #journal-actions {gap:2px;flex-wrap:wrap}
+  #journal-paper #journal-title {font-size:20px}
 }

@@ -17,7 +17,7 @@ export function restoreTree(data,opened) {
   return parse(data.tree || legacy);
 }
 
-function replace(node,from,to) {
+export function replace(node,from,to) {
   if (!node || leaf(node)) return node===from?to:node;
   return join(node,replace(node.a,from,to),replace(node.b,from,to));
 }

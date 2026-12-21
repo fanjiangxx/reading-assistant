@@ -207,7 +207,13 @@ exports.check=async({js,click,load,drag,shot,press,settle,size,until,text,send,t
   await click("[data-shelf=notes]");
   await move("[data-note-id]","#reader-body",.5);
   await wait(".companion[data-kind=note] .book-stream","textContent.includes('港口笔记')");
+  assert.equal(await num(pane),2,"drop into the center replaces one pane");
+  await click(".exit-split");
   assert.equal(await num(pane),1);
+  await click(".arrange-views");
+  await click("[data-open=restore]");
+  assert.equal(await num(pane),2);
+  await click(".exit-split");
   assert.equal(count("/notes/itinerary"),1);
   assert.equal(await num(".view-tab"),3);
   await click("[data-shelf=books]");
@@ -238,10 +244,16 @@ exports.check=async({js,click,load,drag,shot,press,settle,size,until,text,send,t
     if(w<500)assert.equal(await num(pane),1);
     assert.equal(await js("document.documentElement.scrollWidth"),w);
     assert(await read(note,"clientHeight"));
-    await click(northTab);
+    async function switchTo(selector) {
+      if (await read(selector,"offsetWidth")) return click(selector);
+      const label=await read(selector+" span","textContent");
+      await click(".all-tabs");
+      await click(".view-choices .choice[title="+JSON.stringify(label)+"]");
+    }
+    await switchTo(northTab);
     assert(!await read("#reader-body","offsetWidth"));
     assert.equal(await read("#scope-name","title"),south);
-    await click(noteTab);
+    await switchTo(noteTab);
     if(w===320) {
       await shot("compact");
       const close=await box(noteTab+" + .close-view"),strip=await box(".view-tabs");

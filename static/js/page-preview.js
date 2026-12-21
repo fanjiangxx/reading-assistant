@@ -122,22 +122,25 @@ async function loadPageStructure(doc, page, request) {
     if (data.doc_id!=null && data.doc_id!==doc || data.page!=null && data.page!==page) return;
     state.pageStructBlocks = data.blocks;
     if (pageStructureEl) paintPageBlocks(pageStructureEl,data.blocks);
-    if (pageStructureBtn) pageStructureBtn.disabled = !data.blocks.length;
+    if (pageStructureBtn) pageStructureBtn.disabled = !data.blocks.length || activeSheet?.cursor!==page;
   } catch {
     if (request.current()) clearStructure();
   }
 }
 
-function releasePage() {
+function releasePage(keep=false) {
   pageRequest?.abort();
   pageRequest = null;
   clearStructure();
+  if (keep) return;
+  state.originalLayout?.clear();
   imageElement.removeAttribute("src");
   if (pageImage) URL.revokeObjectURL(pageImage);
   pageImage = null;
 }
 
 async function loadPageImage(doc, page, request) {
+  let next;
   try {
     const query = new URLSearchParams({doc_id:doc, page, dpi:130});
     const response = await fetch("/book/page?" + query, request.options);
@@ -146,15 +149,38 @@ async function loadPageImage(doc, page, request) {
     if (!request.current()) return;
     // An error queued on the previous image carries no request identity.
     const image = imageElement.cloneNode(false);
+    next=URL.createObjectURL(blob);
+    image.src=next;
+    if (image.decode) await image.decode();
+    if (!request.current()) return;
+    image.hidden=false;
+    image.alt="第 "+page+" 页";
+    state.originalLayout?.clear();
     imageElement.replaceWith(image);
+    if (pageImage) URL.revokeObjectURL(pageImage);
+    pageImage=next;
+    next=null;
     imageElement = image;
     image.addEventListener("error", () => {
       if (request.current()) pageSheetMeta.textContent = "原件页加载失败（可能还在转换，稍后再试）。";
     }, {once:true});
-    pageImage = URL.createObjectURL(blob);
-    image.src = pageImage;
+    pageSheetMeta.textContent="第 "+page+" / "+activeSheet.total+" 页";
+    pagePos.textContent=page+" / "+activeSheet.total;
+    state.originalLayout?.paint(activeSheet,image,request,goPage,n=>{
+      if (activeSheet.version) positions.set(positionId(doc,activeSheet.version),n);
+      if (!activeSheet.source) state.bookPageCurrent=n;
+    });
   } catch {
-    if (request.current()) pageSheetMeta.textContent = "原件页加载失败，请稍后再试。";
+    if (request.current()) {
+      state.originalLayout?.clear();
+      imageElement.removeAttribute("src");
+      imageElement.alt="";
+      imageElement.hidden=true;
+      pageSheetMeta.textContent = "原件页加载失败，请稍后再试。";
+      pagePos.textContent=page+" / "+activeSheet.total;
+    }
+  } finally {
+    if (next) URL.revokeObjectURL(next);
   }
 }
 
@@ -165,23 +191,28 @@ function renderPageSheet() {
   const page=activeSheet.page=Math.min(Math.max(1,activeSheet.page),total);
   if (!source) state.bookPageCurrent=page;
   if (version) positions.set(positionId(doc,version),page);
-  const fmt=(doc.split(".").pop() || "").toUpperCase();
+  activeSheet.cursor=page;
   pageSheetTitle.textContent=doc;
-  pageSheetMeta.textContent=(fmt?fmt+" 原件 · ":"")+"第 "+page+" / "+total+" 页";
-  releasePage();
+  pageSheetMeta.textContent="正在打开第 "+page+" 页…";
+  releasePage(true);
   const request=beginRequest(doc,version,source);
   pageRequest=request.controller;
   loadPageImage(doc,page,request);
-  imageElement.alt="第 "+page+" 页";
-  pagePos.textContent=page+" / "+total;
+  pagePos.textContent="加载中…";
   const focus=document.activeElement;
   pagePrevBtn.disabled=page<=1;
   pageNextBtn.disabled=page>=total;
   if (focus===pageNextBtn && pageNextBtn.disabled) pagePrevBtn.focus();
   if (focus===pagePrevBtn && pagePrevBtn.disabled) pageNextBtn.focus();
   const scroll=document.querySelector("#page-sheet-body");
-  if (scroll) scroll.scrollTop=scroll.scrollLeft=0;
+  if (scroll && !pageImage) scroll.scrollTop=scroll.scrollLeft=0;
   loadPageStructure(doc,page,request);
+}
+
+function goPage(n) {
+  if (!activeSheet || !activeSheet.total) return;
+  activeSheet.page=n;
+  renderPageSheet();
 }
 
 function showSheet(sheet) {
@@ -238,6 +269,7 @@ export function closePageSheet() {
   activeSheet=null;
   if (!pageSheet) return;
   releasePage();
+  state.originalLayout?.close();
   pageSheet.classList.remove("open");
   pageSheet.setAttribute("aria-hidden", "true");
   if (pageSheetBackdrop) {
@@ -270,14 +302,12 @@ export function bindOriginalPage() {
   if (pageSheetBackdrop) pageSheetBackdrop.addEventListener("click", closePageSheet);
   if (pagePrevBtn) {
     pagePrevBtn.addEventListener("click", () => {
-      if (activeSheet) activeSheet.page--;
-      renderPageSheet();
+      if (activeSheet) goPage(activeSheet.cursor-(activeSheet.step || 1));
     });
   }
   if (pageNextBtn) {
     pageNextBtn.addEventListener("click", () => {
-      if (activeSheet) activeSheet.page++;
-      renderPageSheet();
+      if (activeSheet) goPage(activeSheet.cursor+(activeSheet.step || 1));
     });
   }
   if (pageStructureBtn) {

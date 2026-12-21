@@ -133,6 +133,7 @@
 !static/js/select-turns.js
 !static/css/notebook.css
 !static/js/passage-history.js
+!static/js/page-layout.js
 !static/js/page-preview.js
 !static/js/position.js
 !static/js/practice-view.js

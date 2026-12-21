@@ -6,6 +6,11 @@ let mode="mixed", pending, writes=0, details=0;
 exports.label="Note receipts";
 exports.fixture=(url,req,res)=>{
   const path=url.pathname;
+  if (path==="/notebook") {
+    res.writeHead(200,{"Content-Type":"application/json"});
+    res.end(JSON.stringify({ok:true,notes:rows,books:[],tags:[],total:rows.length,skipped:0}));
+    return true;
+  }
   if (!path.startsWith("/notes")) return layout.fixture(url,req,res);
   const reply=(value,status=200)=>{
     res.writeHead(status,{"Content-Type":"application/json"});

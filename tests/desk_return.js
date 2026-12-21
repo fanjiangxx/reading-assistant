@@ -55,7 +55,7 @@ function hide(d) {
   vm.runInContext(`(()=>{
     const $=s=>document.querySelector(s),all=()=>[],root=$("#root"),readerBody=$("#reader-body");
     const view="library",tab="reader",prefs={},maximized=false,comparison=null,panes={left:{},right:{}};
-    const columns=()=>({}),width=()=>320,panel=()=>"library",syncReading=()=>{};
+    const columns=()=>({}),width=()=>320,panel=()=>"library",syncReading=()=>{},syncShelf=()=>{};
     ${fn}
     paint();
   })()`,d.context);

@@ -64,7 +64,8 @@ function context() {
     state.sessionChoice === sessionChoice;
 }
 
-async function openNoteById(id, savedAnswer) {
+async function openNoteById(id, savedAnswer, edit=false) {
+  if (state.editBusy?.()) return;
   closeNoteSheet();
   selectedId = id;
   const ticket = selection, matches = context();
@@ -79,6 +80,7 @@ async function openNoteById(id, savedAnswer) {
     const note = data?.note;
     if (!response.ok || data?.ok !== true || typeof note?.body !== "string" ||
         (note.id != null && note.id !== id)) throw new Error();
+    if (edit && note.version && state.editNote) {setNotesStatus("");return state.editNote(note);}
     openNoteSheet(note);
     markSelection();
     setNotesStatus(prefix + "正在阅读：" + (note.title || id), "ok");
@@ -130,6 +132,7 @@ function noteRow(note) {
   meta.textContent = [note.doc_id, ...(note.tags || []).map(t=>"#"+t),
     String(note.updated || note.created || "").slice(0, 10)].filter(Boolean).join(" · ");
   meta.title=meta.textContent;
+  if (note.pinned) btn.insertAdjacentHTML("afterbegin",icon("pin"));
   btn.append(meta);
   btn.title = note.preview || "";
   btn.addEventListener("click", () => {
@@ -139,13 +142,14 @@ function noteRow(note) {
   const manage=document.createElement("button");
   manage.className="manage-entry";
   manage.type="button";
-  manage.title="管理 · "+(note.title || note.id);
+  manage.title="编辑 · "+(note.title || note.id);
   manage.setAttribute("aria-label",manage.title);
   manage.innerHTML=icon("new");
   manage.addEventListener("click",()=>{
-    if (row.parentElement===notesList) openNoteById(note.id);
+    if (row.parentElement===notesList) openNoteById(note.id,null,true);
   });
   row.append(btn,manage);
+  state.noteMenu?.(note,btn,row,manage);
   notesList.appendChild(row);
 }
 
@@ -164,7 +168,7 @@ function showCatalog(items, complete, skipped, message) {
     detail:{kind:"note", items, complete, skipped}
   }));
   notesList.replaceChildren();
-  items.forEach(noteRow);
+  [...items].sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)).forEach(noteRow);
   if (message) listMessage(message);
   markSelection();
 }
@@ -255,6 +259,10 @@ function resetSheet() {
 
 export function bindNoteSheet() {
   document.addEventListener("book-changed", resetSheet);
+  document.addEventListener("click",e=>{
+    if (selectedId && e.target.closest?.(".primary [data-go],.mobile-tabs [data-go],[data-shelf],#quick-note,#open-journal"))
+      cancelNoteRead();
+  },true);
   document.addEventListener("note-view-selected", closeNoteSheet);
   document.addEventListener("account-clearing", () => {
     listRequest++;

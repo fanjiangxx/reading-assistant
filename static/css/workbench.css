@@ -90,8 +90,8 @@
 #reader .bar .tab-group:has([aria-pressed=true]) {box-shadow:inset 0 -2px var(--mark)}
 #reader .bar:has(.view-strip:not([hidden])) :is(#view-original,#reference-original) {font-size:0;gap:0;min-width:30px}
 #reader .bar:has(.view-strip:not([hidden])) :is(#view-original,#reference-original) .glyph {display:block}
-.view-tabs {overflow-x:auto;min-width:0;gap:3px;flex:1;overscroll-behavior:contain}
-.tab-group {flex:none;max-width:min(88%,15em);border-radius:7px 7px 0 0;color:var(--muted)}
+.view-tabs {overflow:hidden;min-width:0;gap:3px;flex:1;overscroll-behavior:contain}
+.tab-group {flex:1 1 0;min-width:0;max-width:15em;border-radius:7px 7px 0 0;color:var(--muted)}
 .tab-group:has([data-visible]) {background:var(--paper);color:var(--ink)}
 .tab-group:has([aria-pressed=true]) {box-shadow:inset 0 2px var(--mark);color:var(--mark)}
 .view-tab {height:36px;min-width:0;cursor:grab;font-size:13px;padding-inline:9px 2px;touch-action:pan-x}
@@ -157,3 +157,8 @@
   #reader:has(.view-strip:not([hidden])) ~ #assistant #scope-name:not(:empty)::before {content:"问 "}
 }
 #reader:has(.view-strip:not([hidden])) ~ #assistant .ask-block:has(#scope-name[title=""]) {display:none}
+
+#reader .view-strip :is(.all-tabs,.exit-split) {flex:none;color:var(--mark);font:600 13px var(--sans);padding:3px 5px;min-height:32px;margin:0}
+#reader .view-strip .all-tabs {font-size:18px}
+#reader .view-strip :is(.all-tabs,.exit-split):hover {background:var(--mark-soft)}
+.view-choices .choice {overflow-wrap:anywhere;text-align:left}

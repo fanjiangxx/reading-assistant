@@ -1,4 +1,4 @@
-import { bindSplits, keys, measure, placeRect, restoreTree, splitAt, without } from "./split-layout.js";
+import { bindSplits, keys, measure, placeRect, replace, restoreTree, splitAt, without } from "./split-layout.js";
 import { accountKey, currentBookTitle, readerBody, state, bookTextCache } from "./state.js";
 import { action, bindChoices, bindColumns, bindDocking, contains } from "./docking.js";
 import { createCompanion } from "./reading-view.js";
@@ -18,7 +18,11 @@ export function bindWorkbench(reveal,available,readingChanged) {
   tabs.className="view-tabs";
   const arrange=action("arrange-views","调整并读与标签顺序","split");
   arrange.setAttribute("aria-haspopup","dialog");
-  strip.append(tabs,arrange);
+  const more=action("all-tabs","全部标签","more");
+  more.textContent="⋯";
+  const exit=action("exit-split","退出分屏，保留标签","page");
+  exit.textContent="退出分屏";
+  strip.append(tabs,more,exit,arrange);
   const stage=document.createElement("div");
   stage.id="reading-stage";
   const main=document.createElement("section");
@@ -34,7 +38,7 @@ export function bindWorkbench(reveal,available,readingChanged) {
   const columns=bindColumns(grid,choose,save);
   const catalog=new Map(),views=new Map(),buttons=new Map();
   let owner="",active="",opened=[],tree=null,pending;
-  let ready=false;
+  let ready=false, previousTree=null;
   const storageKey=()=>accountKey("view-set-v1");
   const title=key=>catalog.get(key)?.title || "";
   function snapshot() {
@@ -88,6 +92,7 @@ export function bindWorkbench(reveal,available,readingChanged) {
     if (!opened.length && owner && catalog.has(owner)) opened=[active=owner];
   }
   function reset() {
+    previousTree=null;
     ready=false;
     state.clearReferenceMark();
     splits.finish();
@@ -156,6 +161,7 @@ export function bindWorkbench(reveal,available,readingChanged) {
   function layout() {
     const {panes,bars}=geometry();
     const shown=[...panes.keys()];
+    exit.hidden=!bars.length;
     stage.classList.toggle("parallel",!!bars.length);
     splits.draw(bars);
     main.hidden=!!active && !shown.includes(owner);
@@ -190,16 +196,24 @@ export function bindWorkbench(reveal,available,readingChanged) {
     for (const btn of $("#notes-list").querySelectorAll("[data-note-id]"))
       btn.setAttribute("aria-current",String(keyOf("note",btn.dataset.noteRef)===active));
     revealTab();
+    state.alignEditor?.();
+    state.alignOriginal?.();
   }
+  state.notePane=id=>{
+    const pair=[...catalog].find(([,v])=>v.kind==="note" && v.id===id);
+    if (pair && pair[0]!==active) open(pair[0],"tab");
+    return views.get(active)?.el || main;
+  };
   document.addEventListener("original-closed",revealTab);
   function revealTab() {
-    const selected=buttons.get(active)?.parentElement;
-    if (selected && tabs.clientWidth) {
-      const rect=selected.getBoundingClientRect(), box=tabs.getBoundingClientRect();
-      if (rect.left<box.left) tabs.scrollLeft+=rect.left-box.left;
-      else if (rect.right>box.right) tabs.scrollLeft+=rect.right-box.right;
-    }
+    if (!strip.clientWidth) return;
+    const width=strip.clientWidth-arrange.offsetWidth-exit.offsetWidth-12;
+    more.hidden=opened.length*104<=width || opened.length<2;
+    const slots=Math.max(1,Math.floor((width-(more.hidden?0:36))/104));
+    const first=clamp(opened.indexOf(active)-slots+1,0,Math.max(0,opened.length-slots));
+    opened.forEach((key,i)=>{buttons.get(key).parentElement.hidden=i<first || i>=first+slots;});
   }
+  new ResizeObserver(revealTab).observe(strip);
   new ResizeObserver(layout).observe(stage);
   document.addEventListener("type-changed",layout);
   function focusActive() {
@@ -306,14 +320,33 @@ export function bindWorkbench(reveal,available,readingChanged) {
     }
     return actions;
   }
+  exit.onclick=()=>{
+    previousTree=tree;tree=null;paint();focusActive();
+  };
+  more.onclick=()=>choose("全部标签",opened.map((key,i)=>["view-"+i,title(key),
+    catalog.get(key).kind==="note"?"page":"book",()=>{select(key);focusActive();}]));
+  function substitute(target,key) {
+    if (!keys(tree).includes(target) || keys(tree).includes(key) || !catalog.has(key)) return;
+    tree=replace(tree,target,key);
+    open(key,"tab");
+  }
   arrange.onclick=()=>{
     const actions=choices(active);
     if (geometry().bars.length) {
-      actions[0]=["tab","仅看此页","page",()=>{tree=null;paint();focusActive()}];
+      actions[0]=["tab","仅看此页","page",exit.onclick];
+      const other=[...catalog.keys()].filter(k=>!keys(tree).includes(k) && !catalog.get(k).unverified);
+      if (other.length) actions.push(["replace","替换当前窗格","book",()=>choose("替换当前窗格",
+        other.map((key,i)=>["pick-"+i,title(key),catalog.get(key).kind==="note"?"page":"book",()=>substitute(active,key)]))]);
       actions.push(["swap",tree.axis==="x"?"交换左右":"交换上下","restore",()=>{
         tree={...tree,a:tree.b,b:tree.a,ratio:1-tree.ratio};paint();
       }]);
     }
+    if (previousTree && !geometry().bars.length && keys(previousTree).every(k=>opened.includes(k)) &&
+        measure(previousTree,bounds(),unit())) actions.push(["restore","恢复分屏","restore",()=>{
+      tree=previousTree;previousTree=null;
+      if (!keys(tree).includes(active)) active=keys(tree)[0];
+      paint();focusActive();
+    }]);
     if (opened.length>1) actions.push(["first","移到标签首位","arrow",()=>moveTab(active,0)]);
     if (!opened.includes(owner) && owner) actions.push(["owner","打开当前问答书","book",()=>open(owner,"tab")]);
     choose(title(active),actions);
@@ -507,10 +540,11 @@ export function bindWorkbench(reveal,available,readingChanged) {
     const [side,distance]=edges.sort((a,b)=>a[1]-b[1])[0];
     const next=distance<.27 && target!=="empty" && splitAt(tree,target,key,side);
     const dest=next && measure(next,bounds(),unit())?.panes.get(key);
-    const spot=dest || panes.get(key) || bounds();
+    const swap=!dest && distance>=.27 && panes.size>1 && !panes.has(key);
+    const spot=dest || (swap?r:panes.get(key)) || bounds();
     const prefix=dest?{left:"左侧并读",right:"右侧并读",top:"上方并读",bottom:"下方并读"}[side]:
-      opened.includes(key)?"切换标签":"新标签";
+      swap?"替换此格":opened.includes(key)?"切换标签":"新标签";
     return {...spot,left:box.left+spot.left,top:box.top+spot.top,
-      label:prefix,run:()=>open(key,dest?side:"tab",target)};
+      label:prefix,run:()=>swap?substitute(target,key):open(key,dest?side:"tab",target)};
   });
 }

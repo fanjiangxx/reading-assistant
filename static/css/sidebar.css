@@ -106,3 +106,18 @@
 #books-pane:has(.library-notice) .search,
 #shelf:has(#books-pane:not([hidden]) .choose-import) #open-import {display:none}
 #books-pane:has(.library-notice) #book-list {grid-row:1/-1}
+
+#library-divider {display:none}
+[data-dual] #shelf {display:grid;grid-template-columns:minmax(0,calc(var(--books) - 14px)) 28px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+[data-dual] .shelf-head {grid-column:1/-1}
+[data-dual] #books-pane {grid-column:1;display:flex;flex-direction:column;gap:12px;min-width:0}
+[data-dual] #notes-pane {grid-column:3;min-width:0}
+[data-dual] #book-list {grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:22px 16px}
+[data-dual] #notes-pane .search {max-width:none}
+[data-dual] #library-divider {display:block;cursor:col-resize;touch-action:none;background:linear-gradient(var(--line),var(--line)) center/1px 100% no-repeat}
+[data-dual] #library-divider:is(:hover,:focus-visible) {background-image:linear-gradient(var(--mark),var(--mark));background-size:3px 100%}
+#library-pair {color:var(--mark);padding:6px 10px}
+
+[data-dual] .shelf-head {display:grid;grid-template-columns:calc(var(--books) - 14px) 28px 1fr auto;gap:0;justify-items:start}
+[data-dual] .shelf-head [data-shelf=notes] {grid-column:3}
+[data-dual] .shelf-head #open-import {grid-column:4;grid-row:1}

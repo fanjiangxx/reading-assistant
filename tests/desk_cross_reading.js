@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 const layout=require("./desk_layout");
 const version=doc=>doc.startsWith("北岸")?"b".repeat(64):"a".repeat(64);
-let changed="";
+let changed="", pause=false, release;
 const images=[];
 exports.label="Cross-book reading";
 exports.fixture=(url,req,res)=>{
@@ -20,6 +20,18 @@ exports.fixture=(url,req,res)=>{
       }else data.doc_id=doc;
       json(data);
     }});
+  }
+  if(route==="/sessions/messages")return layout.fixture(url,req,{writeHead(){},end(raw){
+    const data=JSON.parse(raw),doc="南岸年鉴与航道观察.pdf";
+    const pair=(quote,start)=>({role:"user",content:"解释这段。",meta:{passage_v1:{doc,version:version(doc),quote,start}}});
+    data.messages.push(pair("早晨出发",0),{role:"assistant",content:"出发。"},pair("顺着河岸",6),
+      {role:"assistant",content:"沿河。"});
+    json(data);
+  }});
+  if(route==="/book/pages" && pause) {
+    pause=false;
+    release=()=>json({ok:true,doc_id:doc,pages:9});
+    return true;
   }
   if(route==="/book/pages")return json({ok:true,doc_id:doc,pages:9});
   if(route==="/book/structure")return json({ok:true,doc_id:doc,page,blocks:["【表格】\n| 书页 | 站名 |\n|---|---|\n| "+page+" | 渡口记录 |"]});
@@ -52,6 +64,15 @@ exports.check=async({js,click,load,until,press,text,shot,asks})=>{
   await load("cross_reading",1540,890);
   const owner=await current();
   assert(owner.startsWith("南岸"));
+  await until("document.querySelectorAll('.question-quote').length===2");
+  pause=true;
+  await js("document.querySelector('.question-quote button').click()");
+  await until("document.querySelector('.question-quote button').disabled");
+  await js("document.querySelectorAll('.question-quote')[1].querySelector('button').click()");
+  await until(el("#mid-hit")+"?.textContent.includes('顺着河岸')");
+  release();
+  await until("!document.querySelector('.question-quote button').disabled");
+  assert.equal(await js(el("#mid-hit")+".textContent"),"顺着河岸");
   await click("#problem");
   await text("草稿未发送");
   await open();
@@ -68,6 +89,23 @@ exports.check=async({js,click,load,until,press,text,shot,asks})=>{
   await click(".view-tab[data-owner]");
   await click("#view-original");
   await checkPage("南岸",1);
+  const mode=value=>js("(()=>{const s=document.querySelector('.original-tools select');s.value='"+
+    value+"';s.dispatchEvent(new Event('change'));})()");
+  await mode("pair");
+  await until(el("#page-sheet-body [data-page='2']")+"?.naturalWidth>0");
+  await click("#page-next");
+  await until(el("#page-pos")+".textContent==='3 / 9'");
+  await mode("flow");
+  await until(el("#page-sheet-body [data-page='4']")+"?.naturalWidth>0");
+  await js(el("#page-sheet-body [data-page='4']")+".scrollIntoView({block:'start'})");
+  await until(el("#page-pos")+".textContent==='4 / 9'");
+  await click(".original-tools [title=放大]");
+  await mode("fit");
+  await until(el("#page-sheet-img")+".offsetHeight>0 && "+el("#page-pos")+".textContent==='4 / 9'");
+  await click(".original-tools button:last-child");
+  await until(el("#page-sheet")+".classList.contains('docked') && !document.querySelector('.app').inert");
+  await click(".original-tools button:last-child");
+  await until("document.querySelector('.app').inert");
   await press("Escape");
   await click(".view-tab:not([data-owner])");
   await click("#reference-original");
@@ -84,6 +122,7 @@ exports.check=async({js,click,load,until,press,text,shot,asks})=>{
   changed="/book/page";
   await click("#page-next");
   await until(el("#page-sheet-meta")+".textContent.includes('失败')");
+  assert(await js(el("#page-sheet-meta")+".offsetHeight>0"));
   assert(!await js(el("#page-sheet-img")+".hasAttribute('src')"));
   await press("Escape");
   changed="/book/locate";

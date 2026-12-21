@@ -88,6 +88,17 @@ exports.check=async({js,click,load,size,until,settle,shot})=>{
   await click("#collect-save");
   await saved();
   await click("[data-shelf=notes]");
+  await show("#notes-list [data-note-id]");
+  await js(q("#notes-list [data-note-id]")+".dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
+  await click(".note-context [data-action=edit]");
+  await show("#note-sheet.in-place #journal-text");
+  assert(await js(q("#reader")+".offsetWidth>0"));
+  assert(await js(q("#journal-title")+".value.includes('九月手记')"));
+  await close();
+  await click("#quick-note");
+  await show("#note-sheet.in-place #journal-title");
+  assert.equal(await js(q("#journal-title")+".value"),"");
+  await close();
   await click("#open-journal");
   await has("#note-sheet-title","九月手记");
   const notes="#note-sheet-body";
