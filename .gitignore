@@ -20,3 +20,4 @@ eval/chroma_db/
 *.log
 
 data/previews/
+/.models/

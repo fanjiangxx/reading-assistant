@@ -1,0 +1,31 @@
+name: Clean Docker install
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cold-start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare public retrieval model
+        run: |
+          test ! -e .env
+          test ! -e .models
+          cp env.example .env
+          python3 tools/prepare_model.py
+          docker compose -f compose.zhiye.yml config --quiet
+      - name: Pull database and queue images
+        run: docker compose -f compose.zhiye.yml pull mysql redis
+      - name: Build runtime from source
+        run: docker build --pull --no-cache -t zhiye-reader:local .
+      - name: Import, search, restore and verify rollback
+        env:
+          ZHIYE_BGE_DIR: ${{ github.workspace }}/.models/bge-small-zh-v1.5
+        run: python3 tools/rehearse_restore.py
