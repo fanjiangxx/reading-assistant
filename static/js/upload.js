@@ -300,11 +300,21 @@ function interpret(item, response, lookup) {
   return "unknown";
 }
 
+// Uploads can finish together. Only one refresh per account queue may update the
+// same library at a time, or the newer request invalidates the first receipt.
+const refreshTails = new WeakMap();
 function refreshReceipt(item, prefer = "") {
-  return refreshLibrary(prefer, {
-    background:true, token:item.switchToken,
-    withdrawn:item.confirmed?.withdrawn ? item : null
+  const queue = state.queue;
+  const previous = refreshTails.get(queue) || Promise.resolve();
+  const refresh = previous.then(() => {
+    if (!owns(item)) return;
+    return refreshLibrary(prefer, {
+      background:true, token:item.switchToken,
+      withdrawn:item.confirmed?.withdrawn ? item : null
+    });
   });
+  refreshTails.set(queue, refresh.then(() => {}, () => {}));
+  return refresh;
 }
 
 async function run(item, operation) {

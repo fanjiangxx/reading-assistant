@@ -41,6 +41,19 @@ async function once(label,post,replies=[],list=catalog(),name=x){
 await once("pending",pending("j1","3"),[pending("j1","4"),done]);
 await once("date",pending("j1",new Date(6000).toUTCString()),[done]);
 await once("queue",queued(),[receipt("queued"),receipt("running"),done]);
+{
+  const d=await desk(),y="another.txt",hold=defer();
+  d.posts.push(sync(),sync("j2",y));
+  d.lists.push(hold.wait,catalog([a,b,x,y]));
+  d.upload(x,y);
+  await flush();
+  hold.resolve(catalog([a,b,x]));
+  await d.drain();
+  for (const index of [0,1]) {
+    assert.equal(d.snap(index).status,"done");
+    assert.equal(d.snap(index).action,undefined,"parallel receipts must not invalidate each other's refresh");
+  }
+}
 await once("ready",reply(200,{ok:true,...job("j1")}));
 await once("sync",sync());
 await once("refreshFail",sync(),[],reply(503,{}));
