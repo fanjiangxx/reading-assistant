@@ -89,3 +89,15 @@ def test_page_only_legacy_result_cannot_certify_a_chunk(monkeypatch, tag, requir
     assert row["strict_ok"] is compatible
     assert (row["citation_status"] == "unmeasured") is compatible
     assert row["cited_windows"] == []
+
+
+@pytest.mark.parametrize(("tag", "other"), [
+    ("A_001 p.2", dict(doc_id="A", page=2)), ("A_B_001 p.1", dict(doc_id="A_B", page=1))
+])
+@pytest.mark.parametrize("runner", [basic, hard])
+def test_legacy_cannot_borrow_a_gold_page_or_share_a_prefix(monkeypatch, runner, tag, other):
+    reply = answer(f"8元 [{tag}]", hits=[dict(doc_id="A", page=1), other])
+    row = assess(monkeypatch, runner, CASE, reply, GOOD)
+    assert row["citation_status"] != "unmeasured"
+    assert not row.get("strict_ok")
+    assert row.get("verdict") != "pass"

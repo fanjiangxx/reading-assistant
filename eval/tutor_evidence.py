@@ -30,8 +30,10 @@ def audit_citations(item: dict, answer: str, hits: list[dict], windows=None) -> 
         pages = {location_pair(h) for h in hits}
         doc = item.get("doc_id")
         refs = resolve_citations(answer, hits)
-        if doc and refs and all(
-            ref["claimed_id"].startswith(doc + "_") and (doc, ref["claimed_page"]) in pages for ref in refs
+        targets = gold_locations(doc, item["gold_pages"])
+        if doc and refs and all(name == doc for name, _ in pages) and all(
+            ref["claimed_id"].startswith(doc + "_") and (doc, ref["claimed_page"]) in pages & targets
+            for ref in refs
         ):
             return "unmeasured", []
     status, cited = _resolve(item, answer, hits)
