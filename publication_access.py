@@ -90,7 +90,7 @@ def _project(reader, job_id, name, reopen):
     elif status not in {"queued", "running", "failed"} or availability != "unpublished":
         raise Pending
     if status == "running":
-        return dict(job_id=job_id, status=status)
+        return dict(job_id=job_id, status=status, availability=availability)
     return dict(public_job(job_id, row), availability=availability)
 
 

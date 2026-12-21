@@ -73,6 +73,12 @@ exports.check=async({js,click,load,until,press,text,shot,asks})=>{
   release();
   await until("!document.querySelector('.question-quote button').disabled");
   assert.equal(await js(el("#mid-hit")+".textContent"),"顺着河岸");
+  const highlight=await js(`(()=>{
+    const mark=document.querySelector("#mid-hit"),style=getComputedStyle(mark);
+    return [style.backgroundColor,style.borderInlineStartWidth,style.paddingInlineStart];
+  })()`);
+  assert.notEqual(highlight[0],"rgba(0, 0, 0, 0)");
+  assert.deepEqual(highlight.slice(1),["0px","0px"]);
   await click("#problem");
   await text("草稿未发送");
   await open();

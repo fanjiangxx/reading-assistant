@@ -17,8 +17,8 @@
 .reading-grid tr:last-child td {border-block-end:none}
 .reading-grid tr:hover td {background:var(--paper)}
 .reading-wrap {white-space:normal;font-size:0;line-height:0}
-#evidence-hit,#mid-hit {background:transparent;color:inherit;border-radius:0}
-#evidence-hit:not(:has(mark)),#mid-hit {border-inline-start:3px solid var(--amber);padding-inline-start:4px}
+#evidence-hit {background:transparent;color:inherit;border-radius:0}
+#evidence-hit:not(:has(mark)) {border-inline-start:3px solid var(--amber);padding-inline-start:4px}
 .compact .hit[data-usage=other] button {border-style:dashed;color:var(--muted)}
 .compact .hit.active[data-usage=other] button {color:var(--card)}
 .compact .hit[data-usage=other]::before {content:"其他";font-size:12px;margin:0 7px;color:var(--muted)}

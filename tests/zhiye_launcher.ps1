@@ -10,6 +10,11 @@ function Test-ZhiyeListener([int]$Port) {
 function Start-Sleep([int]$Seconds) { }
 function docker {
     $line = $args -join ' '
+    if ($line -like 'compose *') {
+        foreach ($key in 'DEEPSEEK_API_KEY','DEEPSEEK_BASE_URL','FINRAG_MODEL') {
+            if (Test-Path -LiteralPath "Env:$key") { throw "Inherited setting reached Compose: $key" }
+        }
+    }
     $script:calls += $line
     $global:LASTEXITCODE = 0
     switch -Wildcard ($line) {
