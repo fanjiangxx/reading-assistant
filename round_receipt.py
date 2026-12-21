@@ -40,7 +40,10 @@ def saved_reply(parent, text, meta):
 def with_receipt(events, lease):
     sent = False
     for event in events:
-        if event.event in {"evidence", "done"} and not sent and lease.receipt:
-            yield ServerSentEvent(event="receipt", data=lease.receipt)
-            sent = True
+        if not sent and (receipt := lease.receipt):
+            # A withheld graph ends with an error. Never announce its saved copy as recoverable.
+            trigger = "evidence" if "turn_id" in receipt else "done"
+            if event.event == trigger:
+                yield ServerSentEvent(event="receipt", data=receipt)
+                sent = True
         yield event

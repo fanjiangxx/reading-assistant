@@ -342,7 +342,7 @@ def run_stream(request, problem, lease, stream, extra):
     events = _leased_events(request, text, lease, stream, extra)
     if cleanup := getattr(request.state, "stream_cleanup", None):
         cleanup.callback(events.close)
-    yield from lease.delivery.events(with_receipt(events, lease))
+    yield from with_receipt(lease.delivery.events(events), lease)
 
 
 def _leased_events(request, text, lease, stream, extra):

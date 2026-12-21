@@ -223,3 +223,31 @@ console.log(JSON.stringify(results));
         assert sid == ("b" if mode == "switch" else "a"), mode
         assert streams == 1
         assert stops == 0
+
+
+def test_expired_evidence_does_not_release_receipt(desk, monkeypatch):
+    from evidence_delivery import Delivery, Expired
+
+    class Revoked:
+        names = {"A"}
+
+        def authorize(self):
+            raise Expired
+
+    deliver = Delivery.events
+
+    def revoke_at_delivery(self, events):
+        def expire():
+            for event in events:
+                if event.event == "evidence":
+                    self.corpus = Revoked()
+                yield event
+
+        yield from deliver(self, expire())
+
+    monkeypatch.setattr(Delivery, "events", revoke_at_delivery)
+    response = proof.first(desk)
+    assert "evidence_v1" in proof.history(desk)[-1]["meta"]
+    events = proof.events(response)
+    assert events[-1] == ("done", "error")
+    assert not ({"receipt", "evidence"} & {name for name, _ in events})
