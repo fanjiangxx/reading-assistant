@@ -40,7 +40,7 @@ def output_error(answer, first):
     return None
 
 
-def single(case):
+def single(case, *, history=None):
     import metrics
     from gateway import chat, delta_text
     from generate import build_prompt
@@ -48,7 +48,7 @@ def single(case):
     metrics.reset()
     start = perf_counter()
     shown = search_once(case, lexical(case.rows))
-    user, system = build_prompt(shown, case.question)
+    user, system = build_prompt(shown, case.question, history=history)
     first = None
     parts = []
     error = None
@@ -71,7 +71,7 @@ def single(case):
     return dict(row, error=error, cited_coverage=None) if error else dict(row, answer=answer)
 
 
-def agent_search(case, reserve=False):
+def agent_search(case, reserve=False, *, history=None):
     import tutor_agent as agent
 
     steps = []
@@ -102,7 +102,7 @@ def agent_search(case, reserve=False):
                         TutorEvidence=Trace, TutorBudget=TutorBudget if reserve else Baseline, _make_tools=readonly):
         start = perf_counter()
         try:
-            event = next(e for e in agent.stream_tutor(case.question, doc_id=docs[0], doc_ids=docs)
+            event = next(e for e in agent.stream_tutor(case.question, doc_id=docs[0], doc_ids=docs, history=history)
                          if e["type"] == "end")
             stats = ToolReport(event["calls"]).fields()
             error = "length" if event.get("finish_reason") == "length" else None

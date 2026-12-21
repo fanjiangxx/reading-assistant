@@ -1,0 +1,72 @@
+{"case": "one", "mode": "bm25", "k": 3, "found": ["值班记录_1", "值班记录_3", "值班记录_8"], "required": ["值班记录_1"], "align_dates": true, "coverage": 1.0}
+{"case": "one", "mode": "vector", "k": 3, "found": ["值班记录_1", "值班记录_3", "值班记录_2"], "required": ["值班记录_1"], "align_dates": true, "coverage": 1.0}
+{"case": "one", "mode": "rrf", "k": 3, "found": ["值班记录_1", "值班记录_3", "值班记录_8"], "required": ["值班记录_1"], "align_dates": true, "coverage": 1.0}
+{"case": "one", "mode": "rrf_rerank", "k": 3, "found": ["值班记录_1", "值班记录_3", "值班记录_2"], "required": ["值班记录_1"], "align_dates": true, "coverage": 1.0}
+{"case": "pair", "mode": "bm25", "k": 3, "found": ["两封信_2", "值班记录_1", "两封信_1"], "required": ["两封信_1", "两封信_2", "值班记录_1"], "align_dates": true, "coverage": 1.0}
+{"case": "pair", "mode": "vector", "k": 3, "found": ["两封信_2", "值班记录_1", "两封信_1"], "required": ["两封信_1", "两封信_2", "值班记录_1"], "align_dates": true, "coverage": 1.0}
+{"case": "pair", "mode": "rrf", "k": 3, "found": ["两封信_1", "值班记录_1", "两封信_2"], "required": ["两封信_1", "两封信_2", "值班记录_1"], "align_dates": true, "coverage": 1.0}
+{"case": "pair", "mode": "rrf_rerank", "k": 3, "found": ["两封信_2", "值班记录_1", "值班记录_4"], "required": ["两封信_1", "两封信_2", "值班记录_1"], "align_dates": true, "coverage": 0.6666666666666666}
+{"case": "missing", "mode": "bm25", "k": 3, "found": ["两封信_3", "两封信_1", "两封信_6"], "required": [], "align_dates": true, "coverage": null}
+{"case": "missing", "mode": "vector", "k": 3, "found": ["两封信_1", "两封信_4", "两封信_2"], "required": [], "align_dates": true, "coverage": null}
+{"case": "missing", "mode": "rrf", "k": 3, "found": ["两封信_1", "两封信_3", "两封信_4"], "required": [], "align_dates": true, "coverage": null}
+{"case": "missing", "mode": "rrf_rerank", "k": 3, "found": ["两封信_3", "两封信_1", "两封信_2"], "required": [], "align_dates": true, "coverage": null}
+{"case": "change", "mode": "bm25", "k": 3, "found": ["两封信_2", "两封信_3", "两封信_1"], "required": ["两封信_1", "两封信_2"], "align_dates": true, "coverage": 1.0}
+{"case": "change", "mode": "vector", "k": 3, "found": ["两封信_2", "两封信_1", "两封信_3"], "required": ["两封信_1", "两封信_2"], "align_dates": true, "coverage": 1.0}
+{"case": "change", "mode": "rrf", "k": 3, "found": ["两封信_2", "两封信_1", "两封信_3"], "required": ["两封信_1", "两封信_2"], "align_dates": true, "coverage": 1.0}
+{"case": "change", "mode": "rrf_rerank", "k": 3, "found": ["两封信_2", "两封信_1", "两封信_4"], "required": ["两封信_1", "两封信_2"], "align_dates": true, "coverage": 1.0}
+{"case": "conflict", "mode": "bm25", "k": 3, "found": ["现场记录_2", "当天记录_1", "现场记录_1"], "required": ["当天记录_1", "现场记录_1"], "align_dates": true, "coverage": 1.0}
+{"case": "conflict", "mode": "vector", "k": 3, "found": ["现场记录_2", "当天记录_1", "当天记录_2"], "required": ["当天记录_1", "现场记录_1"], "align_dates": true, "coverage": 0.5}
+{"case": "conflict", "mode": "rrf", "k": 3, "found": ["现场记录_2", "当天记录_1", "当天记录_2"], "required": ["当天记录_1", "现场记录_1"], "align_dates": true, "coverage": 0.5}
+{"case": "conflict", "mode": "rrf_rerank", "k": 3, "found": ["当天记录_1", "现场记录_1", "现场记录_2"], "required": ["当天记录_1", "现场记录_1"], "align_dates": true, "coverage": 1.0}
+{"case": "lookup", "mode": "bm25", "k": 3, "found": ["交接单_1", "交接单_3", "场地索引_5"], "required": ["交接单_1", "场地索引_1"], "align_dates": true, "coverage": 0.5}
+{"case": "lookup", "mode": "vector", "k": 3, "found": ["交接单_1", "交接单_4", "场地索引_5"], "required": ["交接单_1", "场地索引_1"], "align_dates": true, "coverage": 0.5}
+{"case": "lookup", "mode": "rrf", "k": 3, "found": ["交接单_1", "交接单_4", "场地索引_5"], "required": ["交接单_1", "场地索引_1"], "align_dates": true, "coverage": 0.5}
+{"case": "lookup", "mode": "rrf_rerank", "k": 3, "found": ["交接单_1", "交接单_2", "场地索引_5"], "required": ["交接单_1", "场地索引_1"], "align_dates": true, "coverage": 0.5}
+{"case": "workorder", "mode": "bm25", "k": 3, "found": ["维修日志_1", "维修日志_4", "维修日志_3"], "required": ["维修日志_1", "维修日志_7"], "align_dates": true, "coverage": 0.5}
+{"case": "workorder", "mode": "vector", "k": 3, "found": ["维修日志_1", "维修日志_2", "维修日志_3"], "required": ["维修日志_1", "维修日志_7"], "align_dates": true, "coverage": 0.5}
+{"case": "workorder", "mode": "rrf", "k": 3, "found": ["维修日志_1", "维修日志_2", "维修日志_4"], "required": ["维修日志_1", "维修日志_7"], "align_dates": true, "coverage": 0.5}
+{"case": "workorder", "mode": "rrf_rerank", "k": 3, "found": ["维修日志_1", "维修日志_2", "维修日志_3"], "required": ["维修日志_1", "维修日志_7"], "align_dates": true, "coverage": 0.5}
+{"case": "attribution", "mode": "bm25", "k": 3, "found": ["notice_1", "notice_2"], "required": ["notice_1", "notice_2"], "align_dates": true, "coverage": 1.0}
+{"case": "attribution", "mode": "vector", "k": 3, "found": ["notice_1", "notice_2"], "required": ["notice_1", "notice_2"], "align_dates": true, "coverage": 1.0}
+{"case": "attribution", "mode": "rrf", "k": 3, "found": ["notice_1", "notice_2"], "required": ["notice_1", "notice_2"], "align_dates": true, "coverage": 1.0}
+{"case": "attribution", "mode": "rrf_rerank", "k": 3, "found": ["notice_2", "notice_1"], "required": ["notice_1", "notice_2"], "align_dates": true, "coverage": 1.0}
+{"case": "open", "mode": "bm25", "k": 3, "found": ["log_1", "letter_2", "letter_1"], "required": ["letter_1", "letter_2", "log_1"], "align_dates": true, "coverage": 1.0}
+{"case": "open", "mode": "vector", "k": 3, "found": ["letter_1", "log_1", "letter_2"], "required": ["letter_1", "letter_2", "log_1"], "align_dates": true, "coverage": 1.0}
+{"case": "open", "mode": "rrf", "k": 3, "found": ["log_1", "letter_1", "letter_2"], "required": ["letter_1", "letter_2", "log_1"], "align_dates": true, "coverage": 1.0}
+{"case": "open", "mode": "rrf_rerank", "k": 3, "found": ["log_1", "letter_1", "letter_2"], "required": ["letter_1", "letter_2", "log_1"], "align_dates": true, "coverage": 1.0}
+{"case": "survey", "mode": "bm25", "k": 3, "found": ["survey_1", "survey_2"], "required": ["survey_1"], "align_dates": true, "coverage": 1.0}
+{"case": "survey", "mode": "vector", "k": 3, "found": ["survey_1", "survey_2"], "required": ["survey_1"], "align_dates": true, "coverage": 1.0}
+{"case": "survey", "mode": "rrf", "k": 3, "found": ["survey_1", "survey_2"], "required": ["survey_1"], "align_dates": true, "coverage": 1.0}
+{"case": "survey", "mode": "rrf_rerank", "k": 3, "found": ["survey_1", "survey_2"], "required": ["survey_1"], "align_dates": true, "coverage": 1.0}
+{"case": "sensor", "mode": "bm25", "k": 3, "found": ["sensor_1", "sensor_2", "sensor_3"], "required": ["sensor_1", "sensor_2"], "align_dates": true, "coverage": 1.0}
+{"case": "sensor", "mode": "vector", "k": 3, "found": ["sensor_2", "sensor_1", "sensor_3"], "required": ["sensor_1", "sensor_2"], "align_dates": true, "coverage": 1.0}
+{"case": "sensor", "mode": "rrf", "k": 3, "found": ["sensor_2", "sensor_1", "sensor_3"], "required": ["sensor_1", "sensor_2"], "align_dates": true, "coverage": 1.0}
+{"case": "sensor", "mode": "rrf_rerank", "k": 3, "found": ["sensor_2", "sensor_3", "sensor_1"], "required": ["sensor_1", "sensor_2"], "align_dates": true, "coverage": 1.0}
+{"case": "permit", "mode": "bm25", "k": 3, "found": ["permit_2", "permit_1", "permit_3"], "required": ["permit_1", "permit_2"], "align_dates": true, "coverage": 1.0}
+{"case": "permit", "mode": "vector", "k": 3, "found": ["permit_2", "permit_1", "permit_3"], "required": ["permit_1", "permit_2"], "align_dates": true, "coverage": 1.0}
+{"case": "permit", "mode": "rrf", "k": 3, "found": ["permit_2", "permit_1", "permit_3"], "required": ["permit_1", "permit_2"], "align_dates": true, "coverage": 1.0}
+{"case": "permit", "mode": "rrf_rerank", "k": 3, "found": ["permit_2", "permit_1", "permit_3"], "required": ["permit_1", "permit_2"], "align_dates": true, "coverage": 1.0}
+{"case": "list", "mode": "bm25", "k": 3, "found": ["list_1", "list_2"], "required": ["list_1"], "align_dates": true, "coverage": 1.0}
+{"case": "list", "mode": "vector", "k": 3, "found": ["list_1", "list_2"], "required": ["list_1"], "align_dates": true, "coverage": 1.0}
+{"case": "list", "mode": "rrf", "k": 3, "found": ["list_1", "list_2"], "required": ["list_1"], "align_dates": true, "coverage": 1.0}
+{"case": "list", "mode": "rrf_rerank", "k": 3, "found": ["list_1", "list_2"], "required": ["list_1"], "align_dates": true, "coverage": 1.0}
+{"case": "override", "mode": "bm25", "k": 3, "found": ["override_1", "override_2"], "required": ["override_1"], "align_dates": true, "coverage": 1.0}
+{"case": "override", "mode": "vector", "k": 3, "found": ["override_2", "override_1"], "required": ["override_1"], "align_dates": true, "coverage": 1.0}
+{"case": "override", "mode": "rrf", "k": 3, "found": ["override_2", "override_1"], "required": ["override_1"], "align_dates": true, "coverage": 1.0}
+{"case": "override", "mode": "rrf_rerank", "k": 3, "found": ["override_2", "override_1"], "required": ["override_1"], "align_dates": true, "coverage": 1.0}
+{"case": "clock", "mode": "bm25", "k": 3, "found": ["letter_2", "log_1", "letter_1"], "required": ["letter_2", "log_1"], "align_dates": true, "coverage": 1.0}
+{"case": "clock", "mode": "vector", "k": 3, "found": ["log_1", "letter_2", "letter_1"], "required": ["letter_2", "log_1"], "align_dates": true, "coverage": 1.0}
+{"case": "clock", "mode": "rrf", "k": 3, "found": ["log_1", "letter_2", "letter_1"], "required": ["letter_2", "log_1"], "align_dates": true, "coverage": 1.0}
+{"case": "clock", "mode": "rrf_rerank", "k": 3, "found": ["log_1", "letter_2", "letter_1"], "required": ["letter_2", "log_1"], "align_dates": true, "coverage": 1.0}
+{"case": "ticket", "mode": "bm25", "k": 3, "found": ["值班记录_7", "值班记录_1", "两封信_7"], "required": [], "align_dates": true, "coverage": null}
+{"case": "ticket", "mode": "vector", "k": 3, "found": ["值班记录_7", "值班记录_1", "两封信_7"], "required": [], "align_dates": true, "coverage": null}
+{"case": "ticket", "mode": "rrf", "k": 3, "found": ["值班记录_7", "值班记录_1", "两封信_7"], "required": [], "align_dates": true, "coverage": null}
+{"case": "ticket", "mode": "rrf_rerank", "k": 3, "found": ["值班记录_7", "两封信_3", "两封信_7"], "required": [], "align_dates": true, "coverage": null}
+{"case": "repair", "mode": "bm25", "k": 3, "found": ["维修日志_2", "维修日志_3", "维修日志_1"], "required": ["维修日志_1", "维修日志_2", "维修日志_7"], "align_dates": true, "coverage": 0.6666666666666666}
+{"case": "repair", "mode": "vector", "k": 3, "found": ["维修日志_2", "维修日志_1", "维修日志_6"], "required": ["维修日志_1", "维修日志_2", "维修日志_7"], "align_dates": true, "coverage": 0.6666666666666666}
+{"case": "repair", "mode": "rrf", "k": 3, "found": ["维修日志_2", "维修日志_1", "维修日志_3"], "required": ["维修日志_1", "维修日志_2", "维修日志_7"], "align_dates": true, "coverage": 0.6666666666666666}
+{"case": "repair", "mode": "rrf_rerank", "k": 3, "found": ["维修日志_2", "维修日志_6", "维修日志_8"], "required": ["维修日志_1", "维修日志_2", "维修日志_7"], "align_dates": true, "coverage": 0.3333333333333333}
+{"case": "rate", "mode": "bm25", "k": 3, "found": ["survey_1", "survey_2"], "required": ["survey_1"], "align_dates": true, "coverage": 1.0}
+{"case": "rate", "mode": "vector", "k": 3, "found": ["survey_1", "survey_2"], "required": ["survey_1"], "align_dates": true, "coverage": 1.0}
+{"case": "rate", "mode": "rrf", "k": 3, "found": ["survey_1", "survey_2"], "required": ["survey_1"], "align_dates": true, "coverage": 1.0}
+{"case": "rate", "mode": "rrf_rerank", "k": 3, "found": ["survey_1", "survey_2"], "required": ["survey_1"], "align_dates": true, "coverage": 1.0}

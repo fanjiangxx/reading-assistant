@@ -82,9 +82,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--k", type=int, choices=range(1, 11), default=K)
     parser.add_argument("--baseline", action="store_true", help="disable date and event alignment")
+    parser.add_argument("--reader", action="store_true", help="use the paired reader questions without history")
     args = parser.parse_args()
+    if args.reader:
+        from eval.run_reader_trials import cases
+    else:
+        cases = trials
     dense = dense_search()
-    for case in trials():
+    for case in cases():
         for row in compare(case, dense, k=args.k, align_dates=not args.baseline):
             print(json.dumps(row, ensure_ascii=False), flush=True)
 
