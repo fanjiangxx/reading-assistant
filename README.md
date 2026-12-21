@@ -18,7 +18,7 @@ docker compose -p zhiye -f compose.zhiye.yml exec api python local_site.py setup
 
 [![unit tests](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/fanjiangxx/reading-assistant/actions/workflows/tests.yml)
 
-[实测报告 · 什么时候值得多查一步？](eval/reports/reader_20261221/README.md)　18 道同题对照，含四组追问、三轮原答、出处核对、耗时和调用量。可离线复算。
+[实测报告 · 什么时候值得多查一步？](eval/reports/reader_20261221/reader-study-20261221.md)　18 道同题对照，含四组追问、三轮原答、出处核对、耗时和调用量。可离线复算。
 
 面向本地文档的检索增强问答（RAG）阅读工具：将 PDF / TXT / Markdown / EPUB / DOCX / PPTX 切块并写入向量库，提问时先检索相关段落再生成回答。Web 端支持流式输出、三栏阅读区，并在侧栏展示命中原文（含页码）；部分表格类问题走程序抽数与计算，而不是依赖模型心算。
 
